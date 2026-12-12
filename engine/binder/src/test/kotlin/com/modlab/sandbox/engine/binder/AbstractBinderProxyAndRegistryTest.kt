@@ -21,6 +21,7 @@ import com.modlab.sandbox.engine.binder.proxies.ShortcutManagerProxy
 import com.modlab.sandbox.engine.binder.proxies.StorageManagerProxy
 import com.modlab.sandbox.engine.binder.proxies.UriGrantsManagerProxy
 import com.modlab.sandbox.engine.binder.proxies.UserManagerProxy
+import com.modlab.sandbox.engine.binder.proxies.WifiManagerProxy
 import com.modlab.sandbox.engine.binder.proxies.WindowManagerProxy
 import io.mockk.every
 import io.mockk.mockk
@@ -201,6 +202,7 @@ class AbstractBinderProxyAndRegistryTest {
             UriGrantsManagerProxy.SERVICE_NAME,
             ShortcutManagerProxy.SERVICE_NAME,
             LocaleManagerProxy.SERVICE_NAME,
+            WifiManagerProxy.SERVICE_NAME,
             ActivityThreadHandlerProxy.SERVICE_NAME,
         )
 
