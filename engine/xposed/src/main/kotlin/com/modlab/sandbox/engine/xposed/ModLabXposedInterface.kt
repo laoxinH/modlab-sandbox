@@ -1,0 +1,136 @@
+package com.modlab.sandbox.engine.xposed
+
+import android.content.SharedPreferences
+import android.content.pm.ApplicationInfo
+import android.os.ParcelFileDescriptor
+import com.modlab.sandbox.core.error.AppResult
+import io.github.libxposed.api.XposedInterface
+import io.github.libxposed.api.error.HookFailedError
+import java.io.FileNotFoundException
+import java.lang.reflect.Constructor
+import java.lang.reflect.Executable
+import java.lang.reflect.Method
+import java.util.concurrent.CopyOnWriteArrayList
+
+internal class ModuleHookRegistry {
+    private val handles = CopyOnWriteArrayList<XposedInterface.HookHandle>()
+
+    fun record(handle: XposedInterface.HookHandle) {
+        handles.add(handle)
+    }
+
+    fun detachAll() {
+        val snapshot = handles.toList()
+        handles.clear()
+        snapshot.forEach { handle -> handle.unhook() }
+    }
+
+    fun snapshot(): List<XposedInterface.HookHandle> = handles.toList()
+}
+
+/**
+ * Per-module implementation of [XposedInterface] aligned with libxposed API 102 (`102.0.0`).
+ */
+class ModLabXposedInterface internal constructor(
+    private val modulePackage: String,
+    private val moduleAppInfo: ApplicationInfo,
+    private val dispatcher: XposedChainDispatcher,
+    private val backend: ArtHookBackend,
+    private val logSink: XposedLogSink = XposedLogSink { _, _, _, _ -> },
+    private val remotePrefsProvider: ((String) -> SharedPreferences)? = null,
+    internal val hookRegistry: ModuleHookRegistry = ModuleHookRegistry(),
+) : XposedInterface {
+    constructor(
+        modulePackage: String,
+        moduleAppInfo: ApplicationInfo,
+        dispatcher: XposedChainDispatcher,
+        backend: ArtHookBackend,
+        logSink: XposedLogSink = XposedLogSink { _, _, _, _ -> },
+        remotePrefsProvider: ((String) -> SharedPreferences)? = null,
+    ) : this(
+        modulePackage = modulePackage,
+        moduleAppInfo = moduleAppInfo,
+        dispatcher = dispatcher,
+        backend = backend,
+        logSink = logSink,
+        remotePrefsProvider = remotePrefsProvider,
+        hookRegistry = ModuleHookRegistry(),
+    )
+
+    override fun getFrameworkName(): String = FRAMEWORK_NAME
+
+    override fun getFrameworkVersion(): String = FRAMEWORK_VERSION
+
+    override fun getFrameworkVersionCode(): Long = FRAMEWORK_VERSION_CODE
+
+    override fun getFrameworkProperties(): Long = 0L
+
+    override fun hook(origin: Executable): XposedInterface.HookBuilder = ModuleHookBuilder(origin)
+
+    override fun hookClassInitializer(origin: Class<*>): XposedInterface.HookBuilder =
+        throw HookFailedError("Class initializer hooking is not supported for ${origin.name}")
+
+    override fun deoptimize(executable: Executable): Boolean = backend.deoptimize(executable) is AppResult.Success
+
+    override fun getInvoker(method: Method): XposedInterface.Invoker<*, Method> = MethodInvokerImpl(method, dispatcher)
+
+    override fun <T : Any?> getInvoker(constructor: Constructor<T>): XposedInterface.CtorInvoker<T> =
+        CtorInvokerImpl(constructor, dispatcher)
+
+    override fun log(priority: Int, tag: String?, msg: String) {
+        logSink.log(priority, tag ?: modulePackage, msg, null)
+    }
+
+    override fun log(priority: Int, tag: String?, msg: String, tr: Throwable?) {
+        logSink.log(priority, tag ?: modulePackage, msg, tr)
+    }
+
+    override fun getModuleApplicationInfo(): ApplicationInfo = moduleAppInfo
+
+    override fun getRemotePreferences(group: String): SharedPreferences = remotePrefsProvider?.invoke(group)
+        ?: throw UnsupportedOperationException("Remote preferences are unavailable for $modulePackage/$group")
+
+    override fun listRemoteFiles(): Array<String> = emptyArray()
+
+    override fun openRemoteFile(name: String): ParcelFileDescriptor =
+        throw FileNotFoundException("Remote file '$name' not found for module $modulePackage")
+
+    private inner class ModuleHookBuilder(private val target: Executable) : XposedInterface.HookBuilder {
+        private var priority: Int = XposedInterface.PRIORITY_DEFAULT
+        private var exceptionMode: XposedInterface.ExceptionMode = XposedInterface.ExceptionMode.DEFAULT
+        private var id: String? = null
+
+        override fun setPriority(priority: Int): XposedInterface.HookBuilder {
+            this.priority = priority
+            return this
+        }
+
+        override fun setExceptionMode(mode: XposedInterface.ExceptionMode): XposedInterface.HookBuilder {
+            this.exceptionMode = mode
+            return this
+        }
+
+        override fun setId(id: String?): XposedInterface.HookBuilder {
+            this.id = id
+            return this
+        }
+
+        override fun intercept(hooker: XposedInterface.Hooker): XposedInterface.HookHandle {
+            val spec = HookRegistrationSpec(
+                modulePackage = modulePackage,
+                priority = priority,
+                exceptionMode = exceptionMode,
+                id = id,
+            )
+            val handle = dispatcher.registerHook(target, spec, hooker)
+            hookRegistry.record(handle)
+            return handle
+        }
+    }
+
+    companion object {
+        const val FRAMEWORK_NAME = "ModLab Sandbox"
+        const val FRAMEWORK_VERSION = "0.1.0"
+        const val FRAMEWORK_VERSION_CODE = 100L
+    }
+}

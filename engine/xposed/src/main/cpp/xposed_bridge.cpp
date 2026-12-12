@@ -2,14 +2,284 @@
 #include <jni.h>
 #include <lsplant.hpp>
 
+#include <atomic>
+#include <mutex>
+#include <string_view>
+
+#include "elf_symbol_resolver.h"
+#include "inline_hook_engine.h"
+#include "scoped_local_ref.h"
+
 namespace {
+
 constexpr const char* kLogTag = "ModLabXposed";
+
+namespace status {
+constexpr jint kOk = 0;
+constexpr jint kErrInvalidArgument = -1001;
+constexpr jint kErrNotInitialized = -1002;
+constexpr jint kErrLibartNotFound = -1003;
+constexpr jint kErrLsplantInitFailed = -1004;
+constexpr jint kErrHookFailed = -1005;
+constexpr jint kErrUnhookFailed = -1006;
+constexpr jint kErrDeoptimizeFailed = -1007;
+[[maybe_unused]] constexpr jint kErrUnsupportedArch = -1008;
+constexpr jint kErrJniException = -1009;
+constexpr jint kErrInternal = -1010;
+}  // namespace status
+
+struct EngineRuntimeState {
+    std::mutex init_mutex;
+    std::atomic<bool> initialized{false};
+    modlab::xposed::ElfSymbolResolver art_resolver;
+    modlab::xposed::InlineHookEngine inline_hooker;
+};
+
+EngineRuntimeState& GetEngineState() noexcept {
+    static EngineRuntimeState state;
+    return state;
 }
+
+bool ClearPendingJniException(JNIEnv* env) noexcept {
+    if (env == nullptr || !env->ExceptionCheck()) {
+        return false;
+    }
+    env->ExceptionClear();
+    return true;
+}
+
+void WriteStatus(JNIEnv* env, jintArray out_status, jint code) noexcept {
+    if (env == nullptr || out_status == nullptr) {
+        return;
+    }
+    if (env->GetArrayLength(out_status) > 0) {
+        env->SetIntArrayRegion(out_status, 0, 1, &code);
+        ClearPendingJniException(env);
+    }
+}
+
+jint InitializeLsPlantLocked(JNIEnv* env, EngineRuntimeState& state) noexcept {
+#if !defined(__aarch64__)
+    (void)env;
+    (void)state;
+    return status::kErrUnsupportedArch;
+#else
+    if (!state.art_resolver.Initialize("/libart.so")) {
+        return status::kErrLibartNotFound;
+    }
+
+    lsplant::InitInfo info{
+        .inline_hooker =
+            [&state](void* target, void* hooker) -> void* {
+                return state.inline_hooker.Hook(target, hooker);
+            },
+        .inline_unhooker =
+            [&state](void* func) -> bool { return state.inline_hooker.Unhook(func); },
+        .art_symbol_resolver =
+            [&state](std::string_view symbol) -> void* {
+                return state.art_resolver.FindSymbol(symbol);
+            },
+        .art_symbol_prefix_resolver =
+            [&state](std::string_view prefix) -> void* {
+                return state.art_resolver.FindSymbolByPrefix(prefix);
+            },
+        .generated_class_name = "ModLabLspHooker_",
+        .generated_source_name = "ModLabXposed",
+        .generated_field_name = "hooker",
+        .generated_method_name = "{target}",
+    };
+
+    const bool ok = lsplant::Init(env, info);
+    if (ClearPendingJniException(env)) {
+        __android_log_print(ANDROID_LOG_ERROR, kLogTag, "JNI exception during lsplant::Init");
+        return status::kErrJniException;
+    }
+    if (!ok) {
+        __android_log_print(ANDROID_LOG_ERROR, kLogTag, "lsplant::Init returned false");
+        return status::kErrLsplantInitFailed;
+    }
+    state.initialized.store(true, std::memory_order_release);
+    __android_log_print(ANDROID_LOG_INFO, kLogTag, "LSPlant initialized successfully");
+    return status::kOk;
+#endif
+}
+
+}  // namespace
 
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_modlab_sandbox_engine_xposed_XposedNativeBridge_nativeIsLinked(
-    JNIEnv* /*env*/,
-    jobject /*thiz*/) noexcept {
+    JNIEnv* /*env*/, jobject /*thiz*/) noexcept {
     __android_log_print(ANDROID_LOG_DEBUG, kLogTag, "LSPlant bridge linked");
     return JNI_TRUE;
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_modlab_sandbox_engine_xposed_XposedNativeBridge_nativeInit(
+    JNIEnv* env, jobject /*thiz*/) noexcept {
+    if (env == nullptr) {
+        return status::kErrInvalidArgument;
+    }
+    try {
+        auto& state = GetEngineState();
+        std::lock_guard<std::mutex> lock(state.init_mutex);
+        if (state.initialized.load(std::memory_order_acquire)) {
+            return status::kOk;
+        }
+        modlab::xposed::JniLocalFrame frame(env, 32);
+        return InitializeLsPlantLocked(env, state);
+    } catch (...) {
+        ClearPendingJniException(env);
+        return status::kErrInternal;
+    }
+}
+
+extern "C" JNIEXPORT jobject JNICALL
+Java_com_modlab_sandbox_engine_xposed_XposedNativeBridge_nativeHook(
+    JNIEnv* env, jobject /*thiz*/, jobject target_method, jobject hooker_object,
+    jobject callback_method, jintArray out_status) noexcept {
+    if (env == nullptr || target_method == nullptr || hooker_object == nullptr ||
+        callback_method == nullptr) {
+        WriteStatus(env, out_status, status::kErrInvalidArgument);
+        return nullptr;
+    }
+    try {
+        auto& state = GetEngineState();
+        if (!state.initialized.load(std::memory_order_acquire)) {
+            WriteStatus(env, out_status, status::kErrNotInitialized);
+            return nullptr;
+        }
+        modlab::xposed::ScopedLocalRef<jobject> target_ref(env, env->NewLocalRef(target_method));
+        modlab::xposed::ScopedLocalRef<jobject> hooker_ref(env, env->NewLocalRef(hooker_object));
+        modlab::xposed::ScopedLocalRef<jobject> callback_ref(env,
+                                                             env->NewLocalRef(callback_method));
+        if (!target_ref || !hooker_ref || !callback_ref) {
+            ClearPendingJniException(env);
+            WriteStatus(env, out_status, status::kErrJniException);
+            return nullptr;
+        }
+
+        modlab::xposed::ScopedLocalRef<jobject> backup(
+            env, lsplant::Hook(env, target_ref.Get(), hooker_ref.Get(), callback_ref.Get()));
+        if (ClearPendingJniException(env)) {
+            WriteStatus(env, out_status, status::kErrJniException);
+            return nullptr;
+        }
+        if (!backup) {
+            WriteStatus(env, out_status, status::kErrHookFailed);
+            return nullptr;
+        }
+        WriteStatus(env, out_status, status::kOk);
+        return backup.Release();
+    } catch (...) {
+        ClearPendingJniException(env);
+        WriteStatus(env, out_status, status::kErrInternal);
+        return nullptr;
+    }
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_modlab_sandbox_engine_xposed_XposedNativeBridge_nativeUnhook(
+    JNIEnv* env, jobject /*thiz*/, jobject target_method) noexcept {
+    if (env == nullptr || target_method == nullptr) {
+        return status::kErrInvalidArgument;
+    }
+    try {
+        auto& state = GetEngineState();
+        if (!state.initialized.load(std::memory_order_acquire)) {
+            return status::kErrNotInitialized;
+        }
+        modlab::xposed::ScopedLocalRef<jobject> target_ref(env, env->NewLocalRef(target_method));
+        if (!target_ref) {
+            ClearPendingJniException(env);
+            return status::kErrJniException;
+        }
+        const bool ok = lsplant::UnHook(env, target_ref.Get());
+        if (ClearPendingJniException(env)) {
+            return status::kErrJniException;
+        }
+        return ok ? status::kOk : status::kErrUnhookFailed;
+    } catch (...) {
+        ClearPendingJniException(env);
+        return status::kErrInternal;
+    }
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_modlab_sandbox_engine_xposed_XposedNativeBridge_nativeDeoptimize(
+    JNIEnv* env, jobject /*thiz*/, jobject target_method) noexcept {
+    if (env == nullptr || target_method == nullptr) {
+        return status::kErrInvalidArgument;
+    }
+    try {
+        auto& state = GetEngineState();
+        if (!state.initialized.load(std::memory_order_acquire)) {
+            return status::kErrNotInitialized;
+        }
+        modlab::xposed::ScopedLocalRef<jobject> target_ref(env, env->NewLocalRef(target_method));
+        if (!target_ref) {
+            ClearPendingJniException(env);
+            return status::kErrJniException;
+        }
+        const bool ok = lsplant::Deoptimize(env, target_ref.Get());
+        if (ClearPendingJniException(env)) {
+            return status::kErrJniException;
+        }
+        return ok ? status::kOk : status::kErrDeoptimizeFailed;
+    } catch (...) {
+        ClearPendingJniException(env);
+        return status::kErrInternal;
+    }
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_modlab_sandbox_engine_xposed_XposedNativeBridge_nativeIsHooked(
+    JNIEnv* env, jobject /*thiz*/, jobject target_method) noexcept {
+    if (env == nullptr || target_method == nullptr) {
+        return JNI_FALSE;
+    }
+    try {
+        auto& state = GetEngineState();
+        if (!state.initialized.load(std::memory_order_acquire)) {
+            return JNI_FALSE;
+        }
+        modlab::xposed::ScopedLocalRef<jobject> target_ref(env, env->NewLocalRef(target_method));
+        if (!target_ref) {
+            ClearPendingJniException(env);
+            return JNI_FALSE;
+        }
+        const bool hooked = lsplant::IsHooked(env, target_ref.Get());
+        ClearPendingJniException(env);
+        return hooked ? JNI_TRUE : JNI_FALSE;
+    } catch (...) {
+        ClearPendingJniException(env);
+        return JNI_FALSE;
+    }
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_modlab_sandbox_engine_xposed_XposedNativeBridge_nativeMakeClassInheritable(
+    JNIEnv* env, jobject /*thiz*/, jclass target_class) noexcept {
+    if (env == nullptr || target_class == nullptr) {
+        return status::kErrInvalidArgument;
+    }
+    try {
+        auto& state = GetEngineState();
+        if (!state.initialized.load(std::memory_order_acquire)) {
+            return status::kErrNotInitialized;
+        }
+        modlab::xposed::ScopedLocalRef<jclass> class_ref(
+            env, static_cast<jclass>(env->NewLocalRef(target_class)));
+        if (!class_ref) {
+            ClearPendingJniException(env);
+            return status::kErrJniException;
+        }
+        const bool ok = lsplant::MakeClassInheritable(env, class_ref.Get());
+        if (ClearPendingJniException(env)) {
+            return status::kErrJniException;
+        }
+        return ok ? status::kOk : status::kErrInternal;
+    } catch (...) {
+        ClearPendingJniException(env);
+        return status::kErrInternal;
+    }
 }
