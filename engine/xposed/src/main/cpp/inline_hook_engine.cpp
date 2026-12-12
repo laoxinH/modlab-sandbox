@@ -16,7 +16,6 @@ constexpr const char* kLogTag = "ModLabInlineHook";
 constexpr uint32_t kInsnLdrX17Lit8 = 0x58000051U;  // ldr x17, #8
 constexpr uint32_t kInsnBrX17 = 0xD61F0220U;       // br x17
 constexpr uint32_t kInsnBlrX17 = 0xD63F0220U;      // blr x17
-constexpr uint32_t kInsnBPlus12 = 0x14000003U;     // b +12 (skip 8-byte literal)
 
 int64_t SignExtend(uint64_t value, unsigned bits) noexcept {
     const unsigned shift = 64U - bits;
@@ -80,10 +79,8 @@ bool RelocateInstruction(uint32_t insn, uint64_t pc, uint8_t*& cursor) noexcept 
     if ((insn & 0xFC000000U) == 0x94000000U) {
         const int64_t offset = SignExtend(insn & 0x03FFFFFFU, 26U) * 4LL;
         const uint64_t target = pc + static_cast<uint64_t>(offset);
-        EmitU32(cursor, kInsnLdrX17Lit8);
+        EmitLoadImm64(cursor, 17U, target);
         EmitU32(cursor, kInsnBlrX17);
-        EmitU32(cursor, kInsnBPlus12);
-        EmitU64(cursor, target);
         return true;
     }
     // Reject unsupported PC-relative conditional branches or literal loads in the 16-byte prologue.
@@ -98,7 +95,8 @@ bool RelocateInstruction(uint32_t insn, uint64_t pc, uint8_t*& cursor) noexcept 
     return true;
 }
 
-bool BuildTrampoline(const uint8_t* original, uint64_t target_pc, uint8_t* slot) noexcept {
+bool BuildTrampoline(const uint8_t* original, uint64_t target_pc, uint8_t* slot,
+                     size_t slot_capacity) noexcept {
     uint8_t* cursor = slot;
     for (size_t i = 0; i < 4; ++i) {
         uint32_t insn = 0;
@@ -108,7 +106,7 @@ bool BuildTrampoline(const uint8_t* original, uint64_t target_pc, uint8_t* slot)
         }
     }
     EmitAbsoluteJump(cursor, target_pc + 16U);
-    return true;
+    return static_cast<size_t>(cursor - slot) <= slot_capacity;
 }
 #endif
 
@@ -146,7 +144,7 @@ void* InlineHookEngine::AllocateTrampolineSlotLocked(size_t page_size) noexcept 
             return slot;
         }
     }
-    void* mapped = mmap(nullptr, page_size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    void* mapped = mmap(nullptr, page_size, PROT_READ | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (mapped == MAP_FAILED) {
         return nullptr;
     }
@@ -171,30 +169,36 @@ void* InlineHookEngine::Hook(void* target, void* hooker) noexcept {
             return it->second.trampoline;
         }
 
+        HookRecord record{};
+        std::memcpy(record.original_bytes.data(), target, kDetourSize);
+
+        std::array<uint8_t, kTrampolineSlotSize> trampoline_buf{};
+        if (!BuildTrampoline(record.original_bytes.data(), reinterpret_cast<uint64_t>(target),
+                             trampoline_buf.data(), trampoline_buf.size())) {
+            __android_log_print(ANDROID_LOG_ERROR, kLogTag,
+                                "Unsupported PC-relative instruction in target prologue %p", target);
+            return nullptr;
+        }
+
         const size_t page_size = QueryPageSize();
         void* slot = AllocateTrampolineSlotLocked(page_size);
         if (slot == nullptr) {
             return nullptr;
         }
-
-        HookRecord record{};
-        std::memcpy(record.original_bytes.data(), target, kDetourSize);
         record.trampoline = slot;
 
-        if (!SetPageProtection(slot, kTrampolineSlotSize, PROT_READ | PROT_WRITE, page_size)) {
+        if (!SetPageProtection(slot, kTrampolineSlotSize, PROT_READ | PROT_WRITE | PROT_EXEC,
+                               page_size)) {
             return nullptr;
         }
-        if (!BuildTrampoline(record.original_bytes.data(), reinterpret_cast<uint64_t>(target),
-                             static_cast<uint8_t*>(slot))) {
-            __android_log_print(ANDROID_LOG_ERROR, kLogTag,
-                                "Unsupported PC-relative instruction in target prologue %p", target);
-            return nullptr;
-        }
-        if (!SetPageProtection(slot, kTrampolineSlotSize, PROT_READ | PROT_EXEC, page_size)) {
-            return nullptr;
-        }
+        std::memcpy(slot, trampoline_buf.data(), trampoline_buf.size());
         __builtin___clear_cache(static_cast<char*>(slot),
                                 static_cast<char*>(slot) + kTrampolineSlotSize);
+        const bool restored_rx =
+            SetPageProtection(slot, kTrampolineSlotSize, PROT_READ | PROT_EXEC, page_size);
+        if (!restored_rx) {
+            return nullptr;
+        }
 
         if (!SetPageProtection(target, kDetourSize, PROT_READ | PROT_WRITE | PROT_EXEC, page_size)) {
             return nullptr;

@@ -28,8 +28,6 @@ internal class MethodInvokerImpl(private val method: Method, private val dispatc
 
                 is XposedInterface.Invoker.Type.Chain ->
                     dispatcher.invokeChain(method, thisObject, rawArgs, type.maxPriority())
-
-                else -> dispatcher.invokeOriginal(method, thisObject, rawArgs)
             }
         } catch (t: Throwable) {
             throw when (t) {
@@ -68,8 +66,6 @@ internal class CtorInvokerImpl<T>(
 
                 is XposedInterface.Invoker.Type.Chain ->
                     dispatcher.invokeChain(constructor, null, rawArgs, type.maxPriority())
-
-                else -> dispatcher.invokeOriginal(constructor, null, rawArgs)
             }
             requireNotNull(created) as (T & Any)
         } catch (t: Throwable) {
@@ -84,10 +80,9 @@ internal class CtorInvokerImpl<T>(
         }
     }
 
-    @Suppress("UNCHECKED_CAST")
     override fun <U : Any?> newInstanceSpecial(subClass: Class<U>, vararg args: Any?): U & Any {
         val ctor = subClass.getDeclaredConstructor(*constructor.parameterTypes)
         ctor.isAccessible = true
-        return requireNotNull(ctor.newInstance(*args)) as (U & Any)
+        return requireNotNull(ctor.newInstance(*args))
     }
 }

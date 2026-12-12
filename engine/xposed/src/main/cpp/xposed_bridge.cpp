@@ -2,6 +2,7 @@
 #include <jni.h>
 #include <lsplant.hpp>
 
+#include <atomic>
 #include <mutex>
 #include <string_view>
 
@@ -29,7 +30,7 @@ constexpr jint kErrInternal = -1010;
 
 struct EngineRuntimeState {
     std::mutex init_mutex;
-    bool initialized = false;
+    std::atomic<bool> initialized{false};
     modlab::xposed::ElfSymbolResolver art_resolver;
     modlab::xposed::InlineHookEngine inline_hooker;
 };
@@ -97,7 +98,7 @@ jint InitializeLsPlantLocked(JNIEnv* env, EngineRuntimeState& state) noexcept {
         __android_log_print(ANDROID_LOG_ERROR, kLogTag, "lsplant::Init returned false");
         return status::kErrLsplantInitFailed;
     }
-    state.initialized = true;
+    state.initialized.store(true, std::memory_order_release);
     __android_log_print(ANDROID_LOG_INFO, kLogTag, "LSPlant initialized successfully");
     return status::kOk;
 #endif
@@ -121,7 +122,7 @@ Java_com_modlab_sandbox_engine_xposed_XposedNativeBridge_nativeInit(
     try {
         auto& state = GetEngineState();
         std::lock_guard<std::mutex> lock(state.init_mutex);
-        if (state.initialized) {
+        if (state.initialized.load(std::memory_order_acquire)) {
             return status::kOk;
         }
         modlab::xposed::JniLocalFrame frame(env, 32);
@@ -143,7 +144,7 @@ Java_com_modlab_sandbox_engine_xposed_XposedNativeBridge_nativeHook(
     }
     try {
         auto& state = GetEngineState();
-        if (!state.initialized) {
+        if (!state.initialized.load(std::memory_order_acquire)) {
             WriteStatus(env, out_status, status::kErrNotInitialized);
             return nullptr;
         }
@@ -184,7 +185,7 @@ Java_com_modlab_sandbox_engine_xposed_XposedNativeBridge_nativeUnhook(
     }
     try {
         auto& state = GetEngineState();
-        if (!state.initialized) {
+        if (!state.initialized.load(std::memory_order_acquire)) {
             return status::kErrNotInitialized;
         }
         modlab::xposed::ScopedLocalRef<jobject> target_ref(env, env->NewLocalRef(target_method));
@@ -211,7 +212,7 @@ Java_com_modlab_sandbox_engine_xposed_XposedNativeBridge_nativeDeoptimize(
     }
     try {
         auto& state = GetEngineState();
-        if (!state.initialized) {
+        if (!state.initialized.load(std::memory_order_acquire)) {
             return status::kErrNotInitialized;
         }
         modlab::xposed::ScopedLocalRef<jobject> target_ref(env, env->NewLocalRef(target_method));
@@ -238,7 +239,7 @@ Java_com_modlab_sandbox_engine_xposed_XposedNativeBridge_nativeIsHooked(
     }
     try {
         auto& state = GetEngineState();
-        if (!state.initialized) {
+        if (!state.initialized.load(std::memory_order_acquire)) {
             return JNI_FALSE;
         }
         modlab::xposed::ScopedLocalRef<jobject> target_ref(env, env->NewLocalRef(target_method));
@@ -263,7 +264,7 @@ Java_com_modlab_sandbox_engine_xposed_XposedNativeBridge_nativeMakeClassInherita
     }
     try {
         auto& state = GetEngineState();
-        if (!state.initialized) {
+        if (!state.initialized.load(std::memory_order_acquire)) {
             return status::kErrNotInitialized;
         }
         modlab::xposed::ScopedLocalRef<jclass> class_ref(
