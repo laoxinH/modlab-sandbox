@@ -1,0 +1,120 @@
+package com.modlab.sandbox.engine.nativeio
+
+import com.modlab.sandbox.core.error.AppResult
+
+/** Internal JNI abstraction enabling pure JVM unit testing of [NativeIoController] error mapping. */
+internal interface NativeIoGateway {
+    val isLibraryLoaded: Boolean
+    val loadFailure: Throwable?
+
+    fun init(debug: Boolean): Int
+
+    fun syncRules(
+        sourcePrefixes: Array<String>,
+        targetPrefixes: Array<String>,
+        sandboxRoots: Array<String>,
+        exemptPrefixes: Array<String>,
+    ): Int
+
+    fun clearRules(): Int
+
+    fun setInterceptionEnabled(enabled: Boolean): Int
+
+    fun refreshLoadedLibraries(): Int
+
+    fun backendName(): String
+
+    fun isInitialized(): Boolean
+
+    fun isInterceptionEnabled(): Boolean
+
+    fun activeHookCount(): Int
+
+    fun ruleCount(): Int
+}
+
+/** Testable controller translating native integer status codes into [AppResult] / [EngineError.NativeIo]. */
+internal class NativeIoController(private val gateway: NativeIoGateway) {
+    fun initialize(debug: Boolean): AppResult<Unit> = runNativeCall(
+        operation = "PltHookBackend.Initialize",
+        context = mapOf("debug" to debug.toString()),
+    ) {
+        gateway.init(debug)
+    }
+
+    fun syncRules(snapshot: IoRuleSnapshot): AppResult<Unit> = runNativeCall(
+        operation = "PathRedirector.ReplaceRules",
+        context = mapOf("ruleCount" to snapshot.rules.size.toString()),
+    ) {
+        val sources = Array(snapshot.rules.size) { index -> snapshot.rules[index].sourcePrefix }
+        val targets = Array(snapshot.rules.size) { index -> snapshot.rules[index].targetPrefix }
+        val roots = snapshot.sandboxRoots.toTypedArray()
+        val exempts = snapshot.exemptPrefixes.toTypedArray()
+        gateway.syncRules(sources, targets, roots, exempts)
+    }
+
+    fun clearRules(): AppResult<Unit> = runNativeCall(operation = "PathRedirector.ClearRules") {
+        gateway.clearRules()
+    }
+
+    fun setInterceptionEnabled(enabled: Boolean): AppResult<Unit> = runNativeCall(
+        operation = if (enabled) "PosixIoHooks.Enable" else "PosixIoHooks.Disable",
+    ) {
+        gateway.setInterceptionEnabled(enabled)
+    }
+
+    fun refreshLoadedLibraries(): AppResult<Unit> = runNativeCall(
+        operation = "PltHookBackend.RefreshLoadedLibraries",
+    ) {
+        gateway.refreshLoadedLibraries()
+    }
+
+    fun activeBackendName(): String = if (gateway.isLibraryLoaded) {
+        gateway.backendName()
+    } else {
+        UNAVAILABLE_BACKEND
+    }
+
+    fun status(): NativeIoStatus = if (!gateway.isLibraryLoaded) {
+        NativeIoStatus(
+            libraryLoaded = false,
+            initialized = false,
+            interceptionEnabled = false,
+            backendName = UNAVAILABLE_BACKEND,
+            activeHookCount = 0,
+            ruleCount = 0,
+        )
+    } else {
+        NativeIoStatus(
+            libraryLoaded = true,
+            initialized = gateway.isInitialized(),
+            interceptionEnabled = gateway.isInterceptionEnabled(),
+            backendName = gateway.backendName(),
+            activeHookCount = gateway.activeHookCount(),
+            ruleCount = gateway.ruleCount(),
+        )
+    }
+
+    private inline fun runNativeCall(
+        operation: String,
+        context: Map<String, String> = emptyMap(),
+        call: () -> Int,
+    ): AppResult<Unit> {
+        if (!gateway.isLibraryLoaded) {
+            return AppResult.Failure(
+                NativeIoErrorMapper.mapError(
+                    operation = "loadLibrary(modlab_io)",
+                    statusCode = NativeIoStatusCode.ERR_LIBRARY_NOT_LOADED,
+                    cause = gateway.loadFailure,
+                    context = context,
+                ),
+            )
+        }
+        val statusCode = call()
+        return NativeIoErrorMapper.toUnitResult(operation, statusCode, context = context)
+    }
+
+    companion object {
+        const val UNAVAILABLE_BACKEND = "UNAVAILABLE"
+    }
+}
