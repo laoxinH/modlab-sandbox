@@ -66,12 +66,33 @@ class PackageManagerProxy(
             interceptor = MethodInterceptor { interceptIntentQuery(it) },
         )
         registerInterceptors(
+            "setComponentEnabledSetting",
+            "setComponentEnabledSettings",
+            "getComponentEnabledSetting",
+            interceptor = MethodInterceptor { interceptComponentEnabledSetting(it) },
+        )
+        registerInterceptors(
             "queryContentProviders",
             "checkPermission",
             "checkUidPermission",
             "resolveContentProvider",
             interceptor = RewriteArgsInterceptor(),
         )
+    }
+
+    private fun interceptComponentEnabledSetting(invocation: InvocationContext): Any? {
+        val component = invocation.firstArgOfType(ComponentName::class.java)
+        val isGuestComponent = component?.packageName == binderContext.guestPackageName
+        return if (isGuestComponent) {
+            if (invocation.method.name == "getComponentEnabledSetting") {
+                COMPONENT_ENABLED_STATE_DEFAULT
+            } else {
+                null
+            }
+        } else {
+            invocation.rewriteArgs()
+            invocation.proceed()
+        }
     }
 
     private fun interceptPackageQuery(invocation: InvocationContext): Any? {
@@ -131,6 +152,7 @@ class PackageManagerProxy(
 
     companion object {
         const val SERVICE_NAME = "package"
+        const val COMPONENT_ENABLED_STATE_DEFAULT = 0
         private const val STUB_CLASS = "android.content.pm.IPackageManager\$Stub"
         private const val ACTIVITY_THREAD_CLASS = "android.app.ActivityThread"
     }
