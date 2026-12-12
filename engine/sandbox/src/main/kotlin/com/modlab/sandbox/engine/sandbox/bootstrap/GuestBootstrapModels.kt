@@ -53,6 +53,7 @@ data class GuestBootstrapReport(
     val packageName: String,
     val userId: Int,
     val slotIndex: Int,
+    val sandboxRoot: String = "",
     val completedSteps: List<GuestBootstrapStep>,
     val nativeIoStatus: NativeIoStatus,
     val binderReport: BinderInstallReport,

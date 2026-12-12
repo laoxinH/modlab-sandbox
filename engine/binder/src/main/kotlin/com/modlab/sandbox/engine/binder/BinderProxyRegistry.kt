@@ -28,6 +28,7 @@ import java.util.concurrent.ConcurrentHashMap
  */
 data class BinderProxyDelegates(
     val activityLaunchCallback: ActivityLaunchCallback = ActivityLaunchCallback.PASS_THROUGH,
+    val sharedActivityThreadHandlerProxy: ActivityThreadHandlerProxy? = null,
     val activityServiceIntentDelegate: ActivityServiceIntentDelegate? = null,
     val activityStartIntentDelegate: ActivityStartIntentDelegate? = null,
     val activityClientLifecycleListener: ActivityClientLifecycleListener? = null,
@@ -191,7 +192,9 @@ class BinderProxyRegistry(private val binderContext: BinderContext) {
                 serviceManagerHook = serviceManagerHook,
                 virtualPackageDelegate = delegates.virtualPackageDelegate,
             ),
-            ActivityThreadHandlerProxy(
+            delegates.sharedActivityThreadHandlerProxy?.also { existing ->
+                existing.launchCallback = delegates.activityLaunchCallback
+            } ?: ActivityThreadHandlerProxy(
                 binderContext = binderContext,
                 serviceManagerHook = serviceManagerHook,
                 initialCallback = delegates.activityLaunchCallback,

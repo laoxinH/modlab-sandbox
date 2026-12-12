@@ -55,3 +55,6 @@ include(":feature:diagnostics")
 include(":feature:settings")
 
 include(":sdk:hook-dsl")
+
+include(":samples:guest-demo")
+include(":samples:xposed-demo-module")

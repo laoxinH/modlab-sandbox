@@ -34,6 +34,7 @@ class DefaultBinderProxyBootstrapStep(
     private val packageStore: VirtualPackageStore,
     private val componentResolver: VirtualComponentResolver,
     private val intentRewriter: StubIntentRewriter,
+    private val handlerHolder: SharedActivityThreadHandlerHolder = SharedActivityThreadHandlerHolder(),
     private val serviceManagerHook: ServiceManagerHook = ServiceManagerHook.Default,
     private val logger: ModLabLogger = NoOpModLabLogger,
 ) : BinderProxyBootstrapStep {
@@ -58,6 +59,7 @@ class DefaultBinderProxyBootstrapStep(
         val binderContext = createBinderContext(request)
         val delegates = BinderProxyDelegates(
             activityLaunchCallback = createLaunchCallback(virtualDelegate),
+            sharedActivityThreadHandlerProxy = handlerHolder.current(),
             activityStartIntentDelegate = createStartActivityDelegate(request),
             activityServiceIntentDelegate = createServiceIntentDelegate(request),
             virtualPackageDelegate = virtualDelegate,
@@ -67,6 +69,10 @@ class DefaultBinderProxyBootstrapStep(
             serviceManagerHook = serviceManagerHook,
             delegates = delegates,
         )
+        registry.getTypedProxy(
+            ActivityThreadHandlerProxy.SERVICE_NAME,
+            ActivityThreadHandlerProxy::class.java,
+        )?.let(handlerHolder::rememberIfAbsent)
         val report = registry.installAll()
         activeRegistry = registry
         return evaluateInstallReport(request.packageRecord.packageName, report)

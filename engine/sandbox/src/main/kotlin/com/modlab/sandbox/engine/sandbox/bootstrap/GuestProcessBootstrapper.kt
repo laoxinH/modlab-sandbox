@@ -171,6 +171,7 @@ class GuestProcessBootstrapper(
                         packageName = request.packageRecord.packageName,
                         userId = request.packageRecord.userId,
                         slotIndex = request.slotIndex,
+                        sandboxRoot = request.sandboxRoot,
                         completedSteps = completed.toList(),
                         nativeIoStatus = ioStatus,
                         binderReport = binderReport,

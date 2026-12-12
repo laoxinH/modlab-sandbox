@@ -48,6 +48,7 @@ class GuestSlotRuntimeCoordinator(
     private val componentResolver: VirtualComponentResolver,
     private val bootstrapper: GuestProcessBootstrapper,
     private val controlChannel: GuestControlChannel,
+    private val handlerHolder: SharedActivityThreadHandlerHolder = SharedActivityThreadHandlerHolder(),
     private val earlyHandlerFactory: (BinderContext, ActivityLaunchCallback) -> ActivityThreadHandlerProxy =
         { ctx, cb -> ActivityThreadHandlerProxy(binderContext = ctx, initialCallback = cb) },
     private val pidProvider: () -> Int = { Process.myPid() },
@@ -89,7 +90,7 @@ class GuestSlotRuntimeCoordinator(
             },
         )
         val callback = ActivityLaunchCallback { event -> onLaunchActivityIntercepted(slotIndex, event) }
-        val hookResult = earlyHandlerFactory(earlyContext, callback).install()
+        val hookResult = handlerHolder.getOrCreate(earlyContext, callback, earlyHandlerFactory).install()
         if (hookResult is BinderHookResult.Failed) {
             return AppResult.Failure(hookResult.error)
         }
@@ -227,13 +228,21 @@ class GuestSlotRuntimeCoordinator(
             kind = VirtualComponentKind.ACTIVITY,
             userId = userId,
         ) ?: return null
+        val resolvedRoot = report.sandboxRoot.ifBlank {
+            File(report.environment.packageRecord.baseApkPath).parent.orEmpty()
+        }
         val delegate = SandboxVirtualPackageDelegate(
             packageStore = packageStore,
             resolver = componentResolver,
-            pathLayout = SandboxPathLayout(report.environment.packageRecord.baseApkPath),
+            pathLayout = SandboxPathLayout(resolvedRoot),
             userId = userId,
         )
-        return delegate.toActivityInfo(component, report.environment.applicationInfo)
+        val resolvedAppInfo = if (report.environment.applicationInfo.dataDir.isNullOrBlank()) {
+            delegate.toApplicationInfo(report.environment.packageRecord)
+        } else {
+            report.environment.applicationInfo
+        }
+        return delegate.toActivityInfo(component, resolvedAppInfo)
     }
 
     private fun reportHeartbeatSafe(slotIndex: Int, packageName: String, userId: Int) {

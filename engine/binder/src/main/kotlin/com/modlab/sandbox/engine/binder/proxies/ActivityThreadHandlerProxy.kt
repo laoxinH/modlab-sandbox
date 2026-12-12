@@ -12,6 +12,7 @@ import com.modlab.sandbox.engine.binder.ActivityLaunchCallback
 import com.modlab.sandbox.engine.binder.BinderContext
 import com.modlab.sandbox.engine.binder.BinderErrorCodes
 import com.modlab.sandbox.engine.binder.BinderHookResult
+import com.modlab.sandbox.engine.binder.BinderProxyState
 import com.modlab.sandbox.engine.binder.BinderReflection
 import com.modlab.sandbox.engine.binder.LaunchActivityEvent
 import com.modlab.sandbox.engine.binder.LaunchActivityResolution
@@ -231,18 +232,29 @@ class ActivityThreadHandlerProxy(
             launchCallbackRef.set(value)
         }
 
-    override fun install(): BinderHookResult {
-        val handlerResult = handlerAdapter.resolveMainHandler()
-        if (handlerResult is AppResult.Failure) return failFromResult(handlerResult)
-        val handler = (handlerResult as AppResult.Success).data
+    override fun install(): BinderHookResult = when (val handlerResult = handlerAdapter.resolveMainHandler()) {
+        is AppResult.Failure -> failFromResult(handlerResult)
+        is AppResult.Success -> installOnHandler(handlerResult.data)
+    }
 
-        val existingResult = handlerAdapter.getHandlerCallback(handler)
-        if (existingResult is AppResult.Failure) return failFromResult(existingResult)
-        val existing = (existingResult as AppResult.Success).data
-        previousCallback = if (existing === this) null else existing
+    private fun installOnHandler(handler: Handler): BinderHookResult =
+        if (state == BinderProxyState.INSTALLED && hookedHandler === handler) {
+            BinderHookResult.Installed(serviceName)
+        } else {
+            when (val existingResult = handlerAdapter.getHandlerCallback(handler)) {
+                is AppResult.Failure -> failFromResult(existingResult)
+                is AppResult.Success -> mountCallback(handler, existingResult.data)
+            }
+        }
+
+    private fun mountCallback(handler: Handler, existing: Handler.Callback?): BinderHookResult {
         executeTransactionWhat = handlerAdapter.resolveExecuteTransactionWhat()
         hookedHandler = handler
-
+        if (existing === this) {
+            proxyInstance = this
+            return markInstalled()
+        }
+        previousCallback = existing
         return when (val setResult = handlerAdapter.setHandlerCallback(handler, this)) {
             is AppResult.Failure -> failFromResult(setResult)
 

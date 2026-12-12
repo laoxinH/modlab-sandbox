@@ -88,7 +88,7 @@ if ($FirstPartyFailures.Count -gt 0) {
 Write-Host "`nFirst-party native libraries (libmodlab_io.so, libmodlab_xposed.so): ALL 16KB ALIGNED (0x4000)." -ForegroundColor Green
 if ($ThirdPartyUnaligned.Count -gt 0) {
     Write-Host "Notice - Third-party prebuilt libraries still at 4KB (0x1000): $($ThirdPartyUnaligned -join ', ')" -ForegroundColor Yellow
-    Write-Host "  -> Upgrade local NDK to r27+ (for libc++_shared.so) and use 16KB-aligned lsplant before strict 16KB hardware release." -ForegroundColor Yellow
+    Write-Host "  -> Prebuilt org.lsposed.lsplant:6.4 AARs ship 4KB liblsplant.so; upgrade NDK to r27+ and build LSPlant static target from source before 16KB hardware release." -ForegroundColor Yellow
 }
 
 $AdbArgs = if ([string]::IsNullOrWhiteSpace($DeviceSerial)) { "" } else { "-s $DeviceSerial " }
@@ -100,7 +100,7 @@ Write-Host "   adb ${AdbArgs}install -r `"$ApkPath`""
 Write-Host "3. Clear logcat & launch ModLab host:"
 Write-Host "   adb ${AdbArgs}logcat -c && adb ${AdbArgs}shell am start -n com.modlab.sandbox/.MainActivity"
 Write-Host "4. Stream key engine bootstrap & Hook diagnostics:"
-Write-Host "   adb ${AdbArgs}logcat -v time ModLabApplication:I ModLabNativeIo:I ModLabPltByteHook:I ModLabXposed:I ModLabShadowHook:I GuestBootstrapper:I GuestSlotRuntime:I SandboxHostIpc:I *:S"
+Write-Host "   adb ${AdbArgs}logcat -v time ModLabApplication:I ModLabNativeIo:I ModLabPltByteHook:I ModLabXposed:I ModLabElfResolver:I ModLabShadowHook:I GuestBootstrapper:I GuestSlotRuntime:I SandboxHostIpc:I ModLabGuestDemo:I ModLabXposedDemo:I *:S"
 
 if ($RunAdbSmoke) {
     Write-Host "`nRunning automated ADB smoke install & launch..." -ForegroundColor Cyan
@@ -113,5 +113,5 @@ if ($RunAdbSmoke) {
     & adb $AdbArgs.Split(" ", [StringSplitOptions]::RemoveEmptyEntries) logcat -c
     & adb $AdbArgs.Split(" ", [StringSplitOptions]::RemoveEmptyEntries) shell am start -n com.modlab.sandbox/.MainActivity
     Start-Sleep -Seconds 3
-    & adb $AdbArgs.Split(" ", [StringSplitOptions]::RemoveEmptyEntries) logcat -d -v time ModLabApplication:I ModLabNativeIo:I ModLabXposed:I ModLabShadowHook:I GuestBootstrapper:I GuestSlotRuntime:I SandboxHostIpc:I *:S
+    & adb $AdbArgs.Split(" ", [StringSplitOptions]::RemoveEmptyEntries) logcat -d -v time ModLabApplication:I ModLabNativeIo:I ModLabPltByteHook:I ModLabXposed:I ModLabElfResolver:I ModLabShadowHook:I GuestBootstrapper:I GuestSlotRuntime:I SandboxHostIpc:I ModLabGuestDemo:I ModLabXposedDemo:I *:S
 }

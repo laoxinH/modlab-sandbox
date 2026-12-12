@@ -13,7 +13,7 @@ android {
         externalNativeBuild {
             cmake {
                 cppFlags("-std=c++20", "-fvisibility=hidden")
-                arguments("-DANDROID_STL=c++_shared")
+                arguments("-DANDROID_STL=c++_static")
             }
         }
     }
@@ -27,7 +27,7 @@ android {
 
     packaging {
         jniLibs {
-            excludes += listOf("**/libshadowhook.so", "**/libshadowhook_nothing.so")
+            excludes += listOf("**/libshadowhook.so", "**/libshadowhook_nothing.so", "**/libxdl.so")
         }
     }
 }
@@ -37,6 +37,7 @@ dependencies {
     api(projects.core.error)
     implementation(projects.core.common)
     implementation(libs.bytedance.shadowhook)
+    implementation(libs.hexhacking.xdl)
     implementation(libs.lsposed.lsplant.standalone)
     api(libs.libxposed.api)
 }

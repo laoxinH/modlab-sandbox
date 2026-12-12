@@ -1,0 +1,5 @@
+minApiVersion=102
+targetApiVersion=102
+staticScope=false
+name=ModLab Xposed Demo Module
+version=1.0.0

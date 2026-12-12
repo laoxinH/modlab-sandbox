@@ -10,6 +10,7 @@ import com.modlab.sandbox.engine.sandbox.bootstrap.BootstrapTelemetrySink
 import com.modlab.sandbox.engine.sandbox.bootstrap.DefaultHiddenApiExemptionStep
 import com.modlab.sandbox.engine.sandbox.bootstrap.GuestProcessBootstrapper
 import com.modlab.sandbox.engine.sandbox.bootstrap.GuestSlotRuntimeCoordinator
+import com.modlab.sandbox.engine.sandbox.bootstrap.SharedActivityThreadHandlerHolder
 import com.modlab.sandbox.engine.sandbox.controller.SandboxPackageInstaller
 import com.modlab.sandbox.engine.sandbox.ipc.AndroidGuestIpcClient
 import com.modlab.sandbox.engine.sandbox.ipc.GuestControlChannel
@@ -95,6 +96,7 @@ object SandboxRuntimeModule {
         componentResolver: VirtualComponentResolver,
         bootstrapper: GuestProcessBootstrapper,
         controlChannel: GuestControlChannel,
+        handlerHolder: SharedActivityThreadHandlerHolder,
         logger: ModLabLogger,
     ): GuestSlotRuntimeCoordinator = GuestSlotRuntimeCoordinator(
         hostPackageName = context.packageName,
@@ -104,6 +106,7 @@ object SandboxRuntimeModule {
         componentResolver = componentResolver,
         bootstrapper = bootstrapper,
         controlChannel = controlChannel,
+        handlerHolder = handlerHolder,
         logger = logger,
     )
 }

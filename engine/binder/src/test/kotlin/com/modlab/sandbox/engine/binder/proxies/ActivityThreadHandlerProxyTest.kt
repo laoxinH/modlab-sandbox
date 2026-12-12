@@ -11,6 +11,8 @@ import com.modlab.sandbox.engine.binder.ActivityLaunchCallback
 import com.modlab.sandbox.engine.binder.BinderContext
 import com.modlab.sandbox.engine.binder.BinderErrorCodes
 import com.modlab.sandbox.engine.binder.BinderHookResult
+import com.modlab.sandbox.engine.binder.BinderProxyDelegates
+import com.modlab.sandbox.engine.binder.BinderProxyRegistry
 import com.modlab.sandbox.engine.binder.BinderProxyState
 import com.modlab.sandbox.engine.binder.LaunchActivityEvent
 import com.modlab.sandbox.engine.binder.LaunchActivityResolution
@@ -40,6 +42,7 @@ class ActivityThreadHandlerProxyTest {
         private val executeWhat: Int = 159,
     ) : ActivityThreadHandlerAdapter {
         val requeuedMessages = mutableListOf<Message>()
+        var setCallbackCount = 0
 
         override fun resolveMainHandler(): AppResult<Handler> = handlerResult
 
@@ -49,6 +52,7 @@ class ActivityThreadHandlerProxyTest {
             AppResult.Success(installedCallback)
 
         override fun setHandlerCallback(handler: Handler, callback: Handler.Callback?): AppResult<Unit> {
+            setCallbackCount++
             installedCallback = callback
             return AppResult.Success(Unit)
         }
@@ -175,6 +179,45 @@ class ActivityThreadHandlerProxyTest {
         assertInstanceOf(BinderHookResult.Failed::class.java, result)
         assertEquals(BinderProxyState.FAILED, failingProxy.state)
         assertEquals(2, diagnostics.size)
+    }
+
+    @Test
+    fun `shared ActivityThreadHandlerProxy reuses single mCallback without double wrapping`() {
+        val handler = mockk<Handler>()
+        val original = Handler.Callback { false }
+        val adapter = FakeHandlerAdapter(AppResult.Success(handler), installedCallback = original)
+        val firstCallback = ActivityLaunchCallback { LaunchActivityResolution.PassThrough }
+        val secondCallback = ActivityLaunchCallback {
+            LaunchActivityResolution.Rewrite(targetIntent = mockk(), targetActivityInfo = null)
+        }
+        val sharedProxy = ActivityThreadHandlerProxy(
+            binderContext = context,
+            handlerAdapter = adapter,
+            initialCallback = firstCallback,
+        )
+
+        assertInstanceOf(BinderHookResult.Installed::class.java, sharedProxy.install())
+        assertEquals(1, adapter.setCallbackCount)
+        assertSame(sharedProxy, adapter.installedCallback)
+
+        val registry = BinderProxyRegistry.createDefault(
+            binderContext = context,
+            delegates = BinderProxyDelegates(
+                activityLaunchCallback = secondCallback,
+                sharedActivityThreadHandlerProxy = sharedProxy,
+            ),
+        )
+        assertSame(
+            sharedProxy,
+            registry.getTypedProxy(ActivityThreadHandlerProxy.SERVICE_NAME, ActivityThreadHandlerProxy::class.java),
+        )
+        assertSame(secondCallback, sharedProxy.launchCallback)
+        assertInstanceOf(
+            BinderHookResult.Installed::class.java,
+            registry.install(ActivityThreadHandlerProxy.SERVICE_NAME),
+        )
+        assertEquals(1, adapter.setCallbackCount)
+        assertSame(sharedProxy, adapter.installedCallback)
     }
 
     private fun mockMessage(what: Int, obj: Any?): Message {

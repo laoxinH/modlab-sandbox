@@ -14,6 +14,7 @@ import com.modlab.sandbox.engine.sandbox.bootstrap.DefaultNativeIoEngineClient
 import com.modlab.sandbox.engine.sandbox.bootstrap.DefaultXposedBootstrapStep
 import com.modlab.sandbox.engine.sandbox.bootstrap.GuestProcessBootstrapper
 import com.modlab.sandbox.engine.sandbox.bootstrap.NativeIoEngineClient
+import com.modlab.sandbox.engine.sandbox.bootstrap.SharedActivityThreadHandlerHolder
 import com.modlab.sandbox.engine.sandbox.controller.SandboxPackageInstaller
 import com.modlab.sandbox.engine.sandbox.diagnostics.AndroidPageAlignmentProbe
 import com.modlab.sandbox.engine.sandbox.diagnostics.ModLabEngineDiagnosticsProvider
@@ -133,11 +134,13 @@ object SandboxEngineModule {
         packageStore: VirtualPackageStore,
         componentResolver: VirtualComponentResolver,
         intentRewriter: StubIntentRewriter,
+        handlerHolder: SharedActivityThreadHandlerHolder,
         logger: ModLabLogger,
     ): DefaultBinderProxyBootstrapStep = DefaultBinderProxyBootstrapStep(
         packageStore = packageStore,
         componentResolver = componentResolver,
         intentRewriter = intentRewriter,
+        handlerHolder = handlerHolder,
         logger = logger,
     )
 
