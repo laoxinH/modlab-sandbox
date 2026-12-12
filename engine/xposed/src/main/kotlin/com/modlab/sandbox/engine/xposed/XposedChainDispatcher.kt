@@ -127,13 +127,17 @@ class XposedChainDispatcher(
         return step.dispatchCurrent()
     }
 
-    private inner class HookSlot(private val target: Executable) {
+    /**
+     * Public callback receiver invoked by LSPlant's dynamically generated `ModLabLspHooker_` bridge
+     * class across classloader/package boundaries (must stay public to prevent `IllegalAccessError`).
+     */
+    inner class HookSlot(private val target: Executable) {
         @Volatile
         lateinit var backup: Executable
 
         private val entries = CopyOnWriteArrayList<HookChainEntry>()
 
-        fun addEntry(entry: HookChainEntry) {
+        internal fun addEntry(entry: HookChainEntry) {
             synchronized(this) {
                 val sorted = (entries + entry).sorted()
                 entries.clear()
@@ -141,13 +145,13 @@ class XposedChainDispatcher(
             }
         }
 
-        fun removeEntry(entry: HookChainEntry) {
+        internal fun removeEntry(entry: HookChainEntry) {
             synchronized(this) {
                 entries.remove(entry)
             }
         }
 
-        fun snapshotEntries(): List<HookChainEntry> = entries.toList()
+        internal fun snapshotEntries(): List<HookChainEntry> = entries.toList()
 
         fun activeCount(): Int = entries.size
 

@@ -108,6 +108,10 @@ clang-format --dry-run --Werror -style=file:config/clang-format/.clang-format en
 2. 路径映射规则采用不可变快照 + 原子共享指针（线程安全、零 `malloc` 泄漏），并在对应测试中覆盖最长前缀匹配与防递归重定向。
 3. 保持 `CMakeLists.txt` 的 `MODLAB_PLT_BACKEND`（`BYTEHOOK` / `LSPLT`）编译期开关、`-fvisibility=hidden` 与 `-Wl,-z,max-page-size=16384`，编译后使用 `llvm-readelf -l` 验证 `LOAD` 段 `Align` 为 `0x4000`。
 
+### SOP-D：网络下载与 Git 拉取/推送代理规范
+1. 在执行外部文件下载（`curl` / `Invoke-WebRequest` / Gradle 依赖同步）或 `git fetch` / `git pull` / `git push` 时，**优先读取并使用当前系统代理**（Windows 下可通过 `HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings` 的 `ProxyEnable` / `ProxyServer` 或环境变量 `HTTP_PROXY` / `HTTPS_PROXY` 获取）。
+2. 使用 `curl` 时显式传入 `-x <system_proxy>`；使用 `git` 时按需传入 `-c http.proxy=<system_proxy> -c https.proxy=<system_proxy>`（或写入本机 `git config`），避免裸连海外源导致超时或限速。
+
 ---
 
 ## 5. 延伸阅读

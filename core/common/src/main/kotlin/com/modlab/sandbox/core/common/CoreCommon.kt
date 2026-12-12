@@ -6,6 +6,7 @@ import com.modlab.sandbox.core.error.runCatchingResult
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import org.lsposed.hiddenapibypass.HiddenApiBypass
+import java.util.concurrent.atomic.AtomicBoolean
 
 interface DispatcherProvider {
     val io: CoroutineDispatcher
@@ -21,10 +22,21 @@ object DefaultDispatcherProvider : DispatcherProvider {
 
 object HiddenApiBridge {
     private const val SERVICE_NAME = "HiddenApiBypass"
+    private val allExempted = AtomicBoolean(false)
 
-    fun exemptAll(): Boolean = HiddenApiBypass.addHiddenApiExemptions("")
+    fun exemptAll(): Boolean {
+        if (allExempted.get()) return true
+        val applied = HiddenApiBypass.addHiddenApiExemptions("")
+        if (applied) allExempted.set(true)
+        return applied
+    }
 
-    fun exemptAllResult(): AppResult<Unit> = addExemptions("")
+    fun exemptAllResult(): AppResult<Unit> {
+        if (allExempted.get()) return AppResult.Success(Unit)
+        return addExemptions("").also { result ->
+            if (result is AppResult.Success) allExempted.set(true)
+        }
+    }
 
     fun addExemptions(vararg signaturePrefixes: String): AppResult<Unit> = runCatchingResult(
         errorMapper = { cause ->
@@ -55,5 +67,6 @@ object HiddenApiBridge {
     ) {
         val cleared = HiddenApiBypass.clearHiddenApiExemptions()
         check(cleared) { "HiddenApiBypass.clearHiddenApiExemptions returned false" }
+        allExempted.set(false)
     }
 }

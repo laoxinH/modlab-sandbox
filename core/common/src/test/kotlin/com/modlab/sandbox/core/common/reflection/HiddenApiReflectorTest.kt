@@ -223,4 +223,17 @@ class HiddenApiReflectorTest {
             executor.shutdownNow()
         }
     }
+
+    @Test
+    fun `HiddenApiBypassAccessor mergeUnique preserves native primary members before fallback`() {
+        val merged = HiddenApiBypassAccessor.mergeUnique(
+            primary = listOf("mApplicationInfo:native", "mClassLoader:native"),
+            fallback = listOf("mApplicationInfo:synthetic", "mHiddenOnly:synthetic"),
+            keyOf = { it.substringBefore(':') },
+        )
+        assertEquals(
+            listOf("mApplicationInfo:native", "mClassLoader:native", "mHiddenOnly:synthetic"),
+            merged,
+        )
+    }
 }

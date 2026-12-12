@@ -237,4 +237,12 @@ class XposedChainDispatcherTest {
         assertFalse(backend.isHooked(addMethod))
         assertEquals(listOf(addMethod), backend.unhookedTargets)
     }
+
+    @Test
+    fun `HookSlot and onNativeCallback remain public for LSPlant generated bridge classes`() {
+        val slotClass = XposedChainDispatcher.HookSlot::class.java
+        val callbackMethod = slotClass.getDeclaredMethod("onNativeCallback", Array<Any?>::class.java)
+        assertTrue(Modifier.isPublic(slotClass.modifiers), "HookSlot must be public for LSPlant ModLabLspHooker_")
+        assertTrue(Modifier.isPublic(callbackMethod.modifiers), "onNativeCallback must be public for LSPlant")
+    }
 }

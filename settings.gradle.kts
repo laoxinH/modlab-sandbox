@@ -19,6 +19,11 @@ pluginManagement {
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.PREFER_SETTINGS)
     repositories {
+        maven(url = uri("third-party/maven-repo")) {
+            content {
+                includeGroup("org.lsposed.lsplant")
+            }
+        }
         maven("https://maven.aliyun.com/repository/google")
         maven("https://maven.aliyun.com/repository/public") {
             content {

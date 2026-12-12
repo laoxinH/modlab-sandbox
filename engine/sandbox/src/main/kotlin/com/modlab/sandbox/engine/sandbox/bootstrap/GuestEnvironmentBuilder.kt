@@ -27,8 +27,12 @@ interface GuestFrameworkBridge {
 
 class AndroidGuestFrameworkBridge(private val reflector: HiddenApiReflector = HiddenApiReflector()) :
     GuestFrameworkBridge {
-    override fun createClassLoader(dexPath: String, nativeLibDir: String, parent: ClassLoader): ClassLoader =
-        PathClassLoader(dexPath, nativeLibDir, parent)
+    override fun createClassLoader(dexPath: String, nativeLibDir: String, parent: ClassLoader): ClassLoader {
+        dexPath.split(File.pathSeparatorChar)
+            .filter { it.isNotBlank() }
+            .forEach { path -> File(path).takeIf(File::isFile)?.setReadOnly() }
+        return PathClassLoader(dexPath, nativeLibDir, parent)
+    }
 
     override fun createLoadedApk(applicationInfo: ApplicationInfo, classLoader: ClassLoader): AppResult<Any?> =
         runCatchingResult(

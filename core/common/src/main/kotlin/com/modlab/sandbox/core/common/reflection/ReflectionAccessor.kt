@@ -26,14 +26,44 @@ object HiddenApiBypassAccessor : ReflectionAccessor {
         Class.forName(className)
     }
 
-    override fun getDeclaredMethods(clazz: Class<*>): List<Method> =
-        HiddenApiBypass.getDeclaredMethods(clazz).filterIsInstance<Method>()
+    override fun getDeclaredMethods(clazz: Class<*>): List<Method> {
+        val nativeMethods = runCatching { clazz.declaredMethods.toList() }.getOrDefault(emptyList())
+        val bypassMethods = runCatching {
+            HiddenApiBypass.getDeclaredMethods(clazz).filterIsInstance<Method>()
+        }.getOrDefault(emptyList())
+        return mergeUnique(nativeMethods, bypassMethods) { "${it.name}:${it.parameterTypes.contentToString()}" }
+    }
 
-    override fun getDeclaredConstructors(clazz: Class<*>): List<Constructor<*>> =
-        HiddenApiBypass.getDeclaredMethods(clazz).filterIsInstance<Constructor<*>>()
+    override fun getDeclaredConstructors(clazz: Class<*>): List<Constructor<*>> {
+        val nativeCtors = runCatching { clazz.declaredConstructors.toList() }.getOrDefault(emptyList())
+        val bypassCtors = runCatching {
+            HiddenApiBypass.getDeclaredMethods(clazz).filterIsInstance<Constructor<*>>()
+        }.getOrDefault(emptyList())
+        return mergeUnique(nativeCtors, bypassCtors) { it.parameterTypes.contentToString() }
+    }
 
-    override fun getDeclaredFields(clazz: Class<*>): List<Field> =
-        HiddenApiBypass.getInstanceFields(clazz) + HiddenApiBypass.getStaticFields(clazz)
+    override fun getDeclaredFields(clazz: Class<*>): List<Field> {
+        // Prefer real ART-initialized Fields once HiddenApiBypass.addHiddenApiExemptions("") is active;
+        // avoids synthetic Field metadata mismatches on Android 16/17+ (API 36-37).
+        val nativeFields = runCatching { clazz.declaredFields.toList() }.getOrDefault(emptyList())
+        val bypassFields = runCatching {
+            HiddenApiBypass.getInstanceFields(clazz) + HiddenApiBypass.getStaticFields(clazz)
+        }.getOrDefault(emptyList())
+        return mergeUnique(nativeFields, bypassFields) { it.name }
+    }
+
+    internal inline fun <T> mergeUnique(primary: List<T>, fallback: List<T>, keyOf: (T) -> String): List<T> {
+        if (fallback.isEmpty()) return primary
+        val seen = HashSet<String>(primary.size + fallback.size)
+        val merged = ArrayList<T>(primary.size + fallback.size)
+        for (item in primary) {
+            if (seen.add(keyOf(item))) merged.add(item)
+        }
+        for (item in fallback) {
+            if (seen.add(keyOf(item))) merged.add(item)
+        }
+        return merged
+    }
 }
 
 object JvmReflectionAccessor : ReflectionAccessor {

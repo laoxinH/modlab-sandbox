@@ -141,7 +141,10 @@ class ModLabXposedModuleController @Inject constructor(
         ) {
             val dest = File(pathLayout.moduleApkPath(pkgName))
             dest.parentFile?.mkdirs()
+            if (dest.exists()) dest.setWritable(true)
             sourceFile.copyTo(dest, overwrite = true)
+            // Android 14+ (API 34+) rejects PathClassLoader on writable APK/DEX files.
+            dest.setReadOnly()
             dest.absolutePath
         }
         return when (copyResult) {

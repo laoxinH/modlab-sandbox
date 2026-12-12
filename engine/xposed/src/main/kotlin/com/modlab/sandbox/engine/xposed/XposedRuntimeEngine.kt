@@ -9,6 +9,7 @@ import com.modlab.sandbox.core.model.VirtualApp
 import dalvik.system.PathClassLoader
 import io.github.libxposed.api.XposedInterfaceWrapper
 import io.github.libxposed.api.XposedModuleInterface
+import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -17,7 +18,10 @@ fun interface ModuleClassLoaderFactory {
 }
 
 object DefaultModuleClassLoaderFactory : ModuleClassLoaderFactory {
-    override fun create(apkPath: String, parent: ClassLoader): ClassLoader = PathClassLoader(apkPath, parent)
+    override fun create(apkPath: String, parent: ClassLoader): ClassLoader {
+        File(apkPath).takeIf(File::isFile)?.setReadOnly()
+        return PathClassLoader(apkPath, parent)
+    }
 }
 
 data class GuestModuleLoadRequest(

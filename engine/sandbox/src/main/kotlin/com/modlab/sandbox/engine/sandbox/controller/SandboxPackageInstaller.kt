@@ -61,7 +61,10 @@ class SandboxPackageInstaller(
                 File(pathLayout.cacheDir(userId, packageName)),
                 File(pathLayout.nativeLibDir(userId, packageName)),
             ).forEach { dir ->
-                if (dir.exists()) dir.deleteRecursively()
+                if (dir.exists()) {
+                    dir.walkBottomUp().forEach { entry -> entry.setWritable(true) }
+                    dir.deleteRecursively()
+                }
             }
         }
 
@@ -119,15 +122,22 @@ class SandboxPackageInstaller(
     ) {
         provisionGuestDirectories(packageName, userId)
         val baseDest = File(pathLayout.baseApkPath(userId, packageName))
-        File(sourceApkPath).copyTo(baseDest, overwrite = true)
+        copyAsReadOnly(File(sourceApkPath), baseDest)
         val stagedSplits = splitSources.map { splitPath ->
             val source = File(splitPath)
             val splitName = source.name.removePrefix("split_").removeSuffix(".apk")
             val dest = File(pathLayout.splitApkPath(userId, packageName, splitName))
-            source.copyTo(dest, overwrite = true)
+            copyAsReadOnly(source, dest)
             dest
         }
         baseDest to stagedSplits
+    }
+
+    private fun copyAsReadOnly(source: File, dest: File) {
+        if (dest.exists()) dest.setWritable(true)
+        source.copyTo(dest, overwrite = true)
+        // Android 14+ (API 34+) rejects PathClassLoader on writable APK/DEX files.
+        dest.setReadOnly()
     }
 
     private fun provisionGuestDirectories(packageName: String, userId: Int) {

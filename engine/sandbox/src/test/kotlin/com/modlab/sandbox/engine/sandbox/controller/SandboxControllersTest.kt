@@ -175,6 +175,39 @@ class SandboxControllersTest {
         assertEquals(ModLabXposedModuleController.CODE_MODULE_NOT_FOUND, err.code)
     }
 
+    @Test
+    fun `staged guest and Xposed module APKs are read-only and allow re-import`(@TempDir tempDir: File) = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val dispatchers = testDispatchers(dispatcher)
+        val layout = SandboxPathLayout(File(tempDir, "sandbox").absolutePath)
+        val guestApk = File(tempDir, "guest.apk").also(::createMinimalApkZip)
+        val moduleApk = File(tempDir, "mod.apk").also { createXposedModuleApk(it, "Mod", "com.example.mod.Entry") }
+
+        val installer = SandboxPackageInstaller(layout, fakeApkParser("com.example.guest", "Guest", layout))
+        val firstInstall =
+            assertInstanceOf(AppResult.Success::class.java, installer.stageAndInstall(guestApk.absolutePath))
+        val stagedGuest = File((firstInstall.data as VirtualPackageRecord).baseApkPath)
+        assertTrue(stagedGuest.isFile)
+        assertFalse(stagedGuest.canWrite(), "Staged guest APK must be read-only for Android 14+ PathClassLoader")
+        assertInstanceOf(AppResult.Success::class.java, installer.stageAndInstall(guestApk.absolutePath))
+
+        val moduleController = ModLabXposedModuleController(
+            persistence = InMemorySandboxPersistenceAdapter(),
+            moduleLoader = DualSourceModuleLoader(HostPackageProvider { AppResult.Success(emptyList()) }),
+            pathLayout = layout,
+            apkPackageParser = fakeApkParser("com.example.mod", "Mod", layout),
+            dispatchers = dispatchers,
+        )
+        val imported = (moduleController.importLocalModule(moduleApk.absolutePath) as AppResult.Success).data
+        val stagedModule = File(imported.apkPath)
+        assertTrue(stagedModule.isFile)
+        assertFalse(
+            stagedModule.canWrite(),
+            "Staged Xposed module APK must be read-only for Android 14+ PathClassLoader",
+        )
+        assertInstanceOf(AppResult.Success::class.java, moduleController.importLocalModule(moduleApk.absolutePath))
+    }
+
     private fun testDispatchers(dispatcher: CoroutineDispatcher): DispatcherProvider = object : DispatcherProvider {
         override val io: CoroutineDispatcher = dispatcher
         override val default: CoroutineDispatcher = dispatcher

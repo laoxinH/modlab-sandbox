@@ -19,7 +19,7 @@ datastore = "1.1.2"
 bytehook = "1.1.2"
 shadowhook = "2.0.1"
 xdl = "2.4.0"
-lsplant = "6.4"
+lsplant = "6.4-afa9007"
 hiddenApiBypass = "6.2"
 libxposedApi = "102.0.0"
 
