@@ -58,6 +58,7 @@ class StorageManagerProxy(
 
     private fun interceptMkdirs(invocation: InvocationContext): Any? {
         invocation.rewriteArgs(RewriteOptions.PACKAGE_AND_ATTRIBUTION_ONLY)
+        rewriteExternalStoragePaths(invocation.args)
         return try {
             invocation.proceed()
         } catch (ex: SecurityException) {
@@ -71,8 +72,32 @@ class StorageManagerProxy(
         }
     }
 
+    private fun rewriteExternalStoragePaths(args: Array<Any?>) {
+        val guestPkg = binderContext.guestPackageName
+        val hostPkg = binderContext.hostPackageName
+        if (guestPkg.isBlank() || guestPkg == hostPkg) return
+        for (index in args.indices) {
+            val raw = args[index] as? String ?: continue
+            val rewritten = rewriteExternalPath(raw, guestPkg, hostPkg)
+            if (rewritten != raw) {
+                args[index] = rewritten
+            }
+        }
+    }
+
+    private fun rewriteExternalPath(path: String, guestPkg: String, hostPkg: String): String {
+        for (segment in EXTERNAL_APP_SEGMENTS) {
+            val guestMarker = "$segment$guestPkg"
+            if (path.contains(guestMarker)) {
+                return path.replace(guestMarker, "$segment$hostPkg")
+            }
+        }
+        return path
+    }
+
     companion object {
         const val SERVICE_NAME = "mount"
         private const val STUB_CLASS = "android.os.storage.IStorageManager\$Stub"
+        private val EXTERNAL_APP_SEGMENTS = listOf("/Android/data/", "/Android/obb/", "/Android/media/")
     }
 }

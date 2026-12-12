@@ -86,7 +86,8 @@ class AndroidApkPackageParser(private val context: Context, private val pathLayo
         }
         val pkgName = pkgInfo.packageName
         val label = appInfo.loadLabel(pm).toString().ifBlank { pkgName }
-        val components = collectComponents(pkgInfo, pkgName)
+        val intentFiltersByClass = ManifestIntentFilterParser.parseFromArchive(pm, appInfo, pkgName)
+        val components = collectComponents(pkgInfo, pkgName, intentFiltersByClass)
 
         return VirtualPackageRecord(
             packageName = pkgName,
@@ -110,29 +111,39 @@ class AndroidApkPackageParser(private val context: Context, private val pathLayo
         )
     }
 
-    private fun collectComponents(pkgInfo: PackageInfo, pkgName: String): List<VirtualComponentRecord> = buildList {
+    private fun collectComponents(
+        pkgInfo: PackageInfo,
+        pkgName: String,
+        intentFiltersByClass: Map<String, List<VirtualIntentFilter>>,
+    ): List<VirtualComponentRecord> = buildList {
         pkgInfo.activities?.forEach { info ->
-            add(info.toActivityRecord(pkgName, VirtualComponentKind.ACTIVITY))
+            add(info.toActivityRecord(pkgName, VirtualComponentKind.ACTIVITY, intentFiltersByClass))
         }
         pkgInfo.services?.forEach { info ->
-            add(info.toServiceRecord(pkgName))
+            add(info.toServiceRecord(pkgName, intentFiltersByClass))
         }
         pkgInfo.receivers?.forEach { info ->
-            add(info.toActivityRecord(pkgName, VirtualComponentKind.RECEIVER))
+            add(info.toActivityRecord(pkgName, VirtualComponentKind.RECEIVER, intentFiltersByClass))
         }
         pkgInfo.providers?.forEach { info ->
             add(info.toProviderRecord(pkgName))
         }
     }
 
-    private fun ActivityInfo.toActivityRecord(pkgName: String, kind: VirtualComponentKind): VirtualComponentRecord =
-        VirtualComponentRecord(
+    private fun ActivityInfo.toActivityRecord(
+        pkgName: String,
+        kind: VirtualComponentKind,
+        intentFiltersByClass: Map<String, List<VirtualIntentFilter>>,
+    ): VirtualComponentRecord {
+        val normalized = normalizeClassName(pkgName, name)
+        return VirtualComponentRecord(
             packageName = pkgName,
-            className = normalizeClassName(pkgName, name),
+            className = normalized,
             kind = kind,
             processName = processName ?: pkgName,
             exported = exported,
             permission = permission,
+            intentFilters = intentFiltersByClass[normalized].orEmpty(),
             theme = theme,
             flags = flags,
             launchMode = launchMode,
@@ -144,19 +155,27 @@ class AndroidApkPackageParser(private val context: Context, private val pathLayo
             labelRes = labelRes,
             metaData = extractMetaEntries(metaData),
         )
+    }
 
-    private fun ServiceInfo.toServiceRecord(pkgName: String): VirtualComponentRecord = VirtualComponentRecord(
-        packageName = pkgName,
-        className = normalizeClassName(pkgName, name),
-        kind = VirtualComponentKind.SERVICE,
-        processName = processName ?: pkgName,
-        exported = exported,
-        permission = permission,
-        flags = flags,
-        icon = icon,
-        labelRes = labelRes,
-        metaData = extractMetaEntries(metaData),
-    )
+    private fun ServiceInfo.toServiceRecord(
+        pkgName: String,
+        intentFiltersByClass: Map<String, List<VirtualIntentFilter>>,
+    ): VirtualComponentRecord {
+        val normalized = normalizeClassName(pkgName, name)
+        return VirtualComponentRecord(
+            packageName = pkgName,
+            className = normalized,
+            kind = VirtualComponentKind.SERVICE,
+            processName = processName ?: pkgName,
+            exported = exported,
+            permission = permission,
+            intentFilters = intentFiltersByClass[normalized].orEmpty(),
+            flags = flags,
+            icon = icon,
+            labelRes = labelRes,
+            metaData = extractMetaEntries(metaData),
+        )
+    }
 
     private fun ProviderInfo.toProviderRecord(pkgName: String): VirtualComponentRecord {
         val authorities = authority

@@ -2,6 +2,7 @@ package com.modlab.sandbox.engine.binder
 
 import android.content.ComponentName
 import com.modlab.sandbox.engine.binder.proxies.PackageManagerProxy
+import com.modlab.sandbox.engine.binder.proxies.StorageManagerProxy
 import com.modlab.sandbox.engine.binder.proxies.UriGrantsManagerProxy
 import io.mockk.mockk
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -107,6 +108,41 @@ class UriGrantsAndPackageComponentProxyTest {
 
         assertFalse(forwardedToSystem)
         assertEquals(PackageManagerProxy.COMPONENT_ENABLED_STATE_DEFAULT, state)
+    }
+
+    interface FakeIStorageManager {
+        fun mkdirs(callingPkg: String, path: String)
+    }
+
+    @Test
+    fun `StorageManagerProxy rewrites guest external Android data path in mkdirs`() {
+        val context = BinderContext(
+            hostPackageName = "com.modlab.sandbox",
+            guestPackageName = "org.telegram.messenger",
+        )
+        var capturedPkg: String? = null
+        var capturedPath: String? = null
+        val target = object : FakeIStorageManager {
+            override fun mkdirs(callingPkg: String, path: String) {
+                capturedPkg = callingPkg
+                capturedPath = path
+            }
+        }
+        val proxy = StorageManagerProxy(context, ServiceManagerHook.Default)
+        val rawProxy = java.lang.reflect.Proxy.newProxyInstance(
+            javaClass.classLoader,
+            arrayOf(FakeIStorageManager::class.java),
+        ) { p, m, args ->
+            proxy.invokeForTest(target, p, m, args)
+        } as FakeIStorageManager
+
+        rawProxy.mkdirs(
+            "org.telegram.messenger",
+            "/storage/emulated/0/Android/data/org.telegram.messenger/files",
+        )
+
+        assertEquals("com.modlab.sandbox", capturedPkg)
+        assertEquals("/storage/emulated/0/Android/data/com.modlab.sandbox/files", capturedPath)
     }
 
     private fun AbstractBinderProxy.invokeForTest(
