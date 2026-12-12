@@ -90,7 +90,7 @@ fun AppsEmptyState(
                 text = if (isFiltered) {
                     "切换筛选条件以查看所有已安装在虚拟沙盒中的客体应用。"
                 } else {
-                    "通过系统文件选择器导入 arm64-v8a APK，即可在独立隔离沙盒中运行并挂载 Xposed 模块。"
+                    "支持从本机已安装应用克隆（含 Split APK）或通过文件选择器导入 arm64-v8a APK，在独立沙盒中运行并挂载 Xposed 模块。"
                 },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -108,7 +108,7 @@ fun AppsEmptyState(
                         modifier = Modifier.size(ButtonDefaults.IconSize),
                     )
                     Spacer(modifier = Modifier.width(ButtonDefaults.IconSpacing))
-                    Text(text = if (isImporting) "正在导入 APK..." else "选择 APK 导入")
+                    Text(text = if (isImporting) "正在导入应用..." else "导入应用")
                 }
             }
         }

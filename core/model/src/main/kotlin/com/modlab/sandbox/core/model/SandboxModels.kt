@@ -38,3 +38,21 @@ data class ModuleScope(
     val targetPackageName: String,
     val userId: Int = VirtualApp.DEFAULT_USER_ID,
 )
+
+/**
+ * Pure JVM domain representation of an application installed on the host device
+ * that can be cloned into the ModLab virtual sandbox (including Play Store Split APKs).
+ */
+data class HostInstalledApp(
+    val packageName: String,
+    val label: String,
+    val versionName: String,
+    val versionCode: Long,
+    val sourceApkPath: String,
+    val splitApkPaths: List<String> = emptyList(),
+    val isSystemApp: Boolean = false,
+    val isAlreadyInSandbox: Boolean = false,
+) {
+    val hasSplitApks: Boolean
+        get() = splitApkPaths.isNotEmpty()
+}

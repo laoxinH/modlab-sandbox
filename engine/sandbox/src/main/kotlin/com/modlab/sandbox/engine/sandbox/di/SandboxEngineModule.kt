@@ -21,7 +21,9 @@ import com.modlab.sandbox.engine.sandbox.diagnostics.ModLabEngineDiagnosticsProv
 import com.modlab.sandbox.engine.sandbox.diagnostics.PageAlignmentProbe
 import com.modlab.sandbox.engine.sandbox.path.SandboxPathLayout
 import com.modlab.sandbox.engine.sandbox.pkg.AndroidApkPackageParser
+import com.modlab.sandbox.engine.sandbox.pkg.AndroidHostPackageSource
 import com.modlab.sandbox.engine.sandbox.pkg.ApkPackageParser
+import com.modlab.sandbox.engine.sandbox.pkg.HostInstalledAppScanner
 import com.modlab.sandbox.engine.sandbox.pkg.NativeLibExtractor
 import com.modlab.sandbox.engine.sandbox.pkg.VirtualComponentResolver
 import com.modlab.sandbox.engine.sandbox.pkg.VirtualPackageStore
@@ -73,6 +75,14 @@ object SandboxEngineModule {
         apkPackageParser: ApkPackageParser,
         nativeLibExtractor: NativeLibExtractor,
     ): SandboxPackageInstaller = SandboxPackageInstaller(pathLayout, apkPackageParser, nativeLibExtractor)
+
+    @Provides
+    @Singleton
+    fun provideHostInstalledAppScanner(@ApplicationContext context: Context): HostInstalledAppScanner =
+        HostInstalledAppScanner(
+            hostPackageName = context.packageName,
+            packageSource = AndroidHostPackageSource(context),
+        )
 
     @Provides
     @Singleton

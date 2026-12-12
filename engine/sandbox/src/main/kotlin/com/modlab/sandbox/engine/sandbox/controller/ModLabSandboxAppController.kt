@@ -5,15 +5,19 @@ import com.modlab.sandbox.core.common.DispatcherProvider
 import com.modlab.sandbox.core.common.logging.ModLabLogger
 import com.modlab.sandbox.core.common.logging.NoOpModLabLogger
 import com.modlab.sandbox.core.error.AppResult
+import com.modlab.sandbox.core.model.HostInstalledApp
 import com.modlab.sandbox.core.model.VirtualApp
 import com.modlab.sandbox.engine.api.SandboxAppController
 import com.modlab.sandbox.engine.sandbox.ipc.SandboxLaunchSnapshotPublisher
 import com.modlab.sandbox.engine.sandbox.path.SandboxPathLayout
 import com.modlab.sandbox.engine.sandbox.persistence.SandboxPersistenceAdapter
+import com.modlab.sandbox.engine.sandbox.pkg.EmptyHostPackageSource
+import com.modlab.sandbox.engine.sandbox.pkg.HostInstalledAppScanner
 import com.modlab.sandbox.engine.sandbox.pkg.VirtualPackageStore
 import com.modlab.sandbox.engine.sandbox.process.SandboxCoreCoordinator
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -31,6 +35,7 @@ class ModLabSandboxAppController @Inject constructor(
     private val dispatchers: DispatcherProvider = DefaultDispatcherProvider,
     private val logger: ModLabLogger = NoOpModLabLogger,
     private val snapshotPublisher: SandboxLaunchSnapshotPublisher = SandboxLaunchSnapshotPublisher { _, _, _ -> },
+    private val hostAppScanner: HostInstalledAppScanner = HostInstalledAppScanner("", EmptyHostPackageSource),
 ) : SandboxAppController {
     override fun observeInstalledApps(userId: Int): Flow<List<VirtualApp>> = combine(
         persistence.observeApps(userId),
@@ -59,13 +64,60 @@ class ModLabSandboxAppController @Inject constructor(
 
     override suspend fun installFromApkPath(apkPath: String, userId: Int): AppResult<VirtualApp> =
         withContext(dispatchers.io) {
-            when (val stageResult = packageInstaller.stageAndInstall(apkPath, userId)) {
-                is AppResult.Failure -> stageResult
+            installStagedPackage(apkPath = apkPath, userId = userId, explicitSplitPaths = emptyList())
+        }
 
-                is AppResult.Success -> {
-                    val record = stageResult.data
-                    val storeResult = packageStore.put(record)
-                    if (storeResult is AppResult.Failure) return@withContext storeResult
+    override suspend fun listHostInstalledApps(
+        includeSystemApps: Boolean,
+        userId: Int,
+    ): AppResult<List<HostInstalledApp>> = withContext(dispatchers.io) {
+        val userError = SandboxPathLayout.validateUserId(userId)
+        if (userError != null) return@withContext AppResult.Failure(userError)
+
+        val installedResult = persistence.observeApps(userId).first()
+        val installedPackages = (installedResult as? AppResult.Success)
+            ?.data
+            ?.map { it.packageName }
+            ?.toSet()
+            .orEmpty()
+        hostAppScanner.scan(
+            includeSystemApps = includeSystemApps,
+            installedSandboxPackages = installedPackages,
+        )
+    }
+
+    override suspend fun installFromHostPackage(packageName: String, userId: Int): AppResult<VirtualApp> =
+        withContext(dispatchers.io) {
+            val validationError = SandboxPathLayout.validatePackageName(packageName)
+                ?: SandboxPathLayout.validateUserId(userId)
+            if (validationError != null) return@withContext AppResult.Failure(validationError)
+
+            when (val resolved = hostAppScanner.resolvePackage(packageName)) {
+                is AppResult.Failure -> resolved
+
+                is AppResult.Success -> installStagedPackage(
+                    apkPath = resolved.data.sourceApkPath,
+                    userId = userId,
+                    explicitSplitPaths = resolved.data.splitApkPaths,
+                )
+            }
+        }
+
+    private suspend fun installStagedPackage(
+        apkPath: String,
+        userId: Int,
+        explicitSplitPaths: List<String>,
+    ): AppResult<VirtualApp> =
+        when (val stageResult = packageInstaller.stageAndInstall(apkPath, userId, explicitSplitPaths)) {
+            is AppResult.Failure -> stageResult
+
+            is AppResult.Success -> {
+                val record = stageResult.data
+                val storeResult = packageStore.put(record)
+                if (storeResult is AppResult.Failure) {
+                    packageInstaller.cleanupPackageFiles(record.packageName, userId)
+                    storeResult
+                } else {
                     val virtualApp = record.toVirtualApp(
                         isRunning = coreCoordinator.isPackageRunning(record.packageName, userId),
                     )

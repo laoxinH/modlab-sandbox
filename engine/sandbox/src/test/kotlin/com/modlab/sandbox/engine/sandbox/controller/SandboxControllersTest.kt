@@ -12,6 +12,10 @@ import com.modlab.sandbox.core.model.XposedModule
 import com.modlab.sandbox.engine.sandbox.path.SandboxPathLayout
 import com.modlab.sandbox.engine.sandbox.persistence.InMemorySandboxPersistenceAdapter
 import com.modlab.sandbox.engine.sandbox.pkg.ApkPackageParser
+import com.modlab.sandbox.engine.sandbox.pkg.HostInstalledAppScanner
+import com.modlab.sandbox.engine.sandbox.pkg.HostPackageSource
+import com.modlab.sandbox.engine.sandbox.pkg.NativeLibExtractor
+import com.modlab.sandbox.engine.sandbox.pkg.RawHostPackage
 import com.modlab.sandbox.engine.sandbox.pkg.VirtualComponentKind
 import com.modlab.sandbox.engine.sandbox.pkg.VirtualComponentRecord
 import com.modlab.sandbox.engine.sandbox.pkg.VirtualComponentResolver
@@ -173,6 +177,107 @@ class SandboxControllersTest {
         val missing = controller.setModuleEnabled("com.example.nonexistent", true)
         val err = assertInstanceOf(EngineError.Xposed::class.java, (missing as AppResult.Failure).error)
         assertEquals(ModLabXposedModuleController.CODE_MODULE_NOT_FOUND, err.code)
+    }
+
+    @Test
+    fun `installFromHostPackage copies explicit Split APKs read-only and rolls back unsupported 32-bit splits`(
+        @TempDir tempDir: File,
+    ) = runTest {
+        val dispatchers = testDispatchers(StandardTestDispatcher(testScheduler))
+        val layout = SandboxPathLayout(File(tempDir, "sandbox").absolutePath)
+        val hostBaseApk = File(tempDir, "base.apk").also(::createMinimalApkZip)
+        val hostArm64Split = File(tempDir, "split_config.arm64_v8a.apk").also { file ->
+            createZipWithEntries(file, mapOf("lib/arm64-v8a/libdemo.so" to ByteArray(64)))
+        }
+        val legacyBaseApk = File(tempDir, "legacy_base.apk").also(::createMinimalApkZip)
+        val legacy32Split = File(tempDir, "split_config.armeabi_v7a.apk").also { file ->
+            createZipWithEntries(file, mapOf("lib/armeabi-v7a/liblegacy.so" to ByteArray(64)))
+        }
+        val hostPackages = listOf(
+            RawHostPackage(
+                packageName = "ru.zdevs.zarchiver.pro",
+                label = "ZArchiver Pro",
+                versionName = "1.0.10",
+                versionCode = 1010L,
+                sourceApkPath = hostBaseApk.absolutePath,
+                splitApkPaths = listOf(hostArm64Split.absolutePath),
+            ),
+            RawHostPackage(
+                packageName = "com.legacy.only32",
+                label = "Legacy 32",
+                versionName = "1.0.0",
+                versionCode = 1L,
+                sourceApkPath = legacyBaseApk.absolutePath,
+                splitApkPaths = listOf(legacy32Split.absolutePath),
+            ),
+        )
+        val controller = buildHostImportController(layout, hostPackages, dispatchers)
+
+        val installed = (controller.installFromHostPackage("ru.zdevs.zarchiver.pro") as AppResult.Success).data
+        assertEquals("ru.zdevs.zarchiver.pro", installed.packageName)
+        val stagedSplit = File(layout.splitApkPath(0, "ru.zdevs.zarchiver.pro", "config.arm64_v8a"))
+        assertTrue(stagedSplit.isFile)
+        assertFalse(stagedSplit.canWrite())
+        assertTrue(File(layout.nativeLibDir(0, "ru.zdevs.zarchiver.pro"), "libdemo.so").isFile)
+
+        val failed = controller.installFromHostPackage("com.legacy.only32")
+        val pkgErr = assertInstanceOf(EngineError.Package::class.java, (failed as AppResult.Failure).error)
+        assertEquals(NativeLibExtractor.CODE_ABI_UNSUPPORTED, pkgErr.code)
+        assertFalse(File(layout.baseApkPath(0, "com.legacy.only32")).exists())
+    }
+
+    private fun buildHostImportController(
+        layout: SandboxPathLayout,
+        hostPackages: List<RawHostPackage>,
+        dispatchers: DispatcherProvider,
+    ): ModLabSandboxAppController {
+        val store = VirtualPackageStore()
+        val parser = object : ApkPackageParser {
+            override fun parseArchive(apkPath: String, splitApkPaths: List<String>, userId: Int) =
+                hostPackages.first { it.sourceApkPath == apkPath }.let { pkg ->
+                    fakeApkParser(pkg.packageName, pkg.label, layout).parseArchive(apkPath, splitApkPaths, userId)
+                }
+        }
+        val scanner = HostInstalledAppScanner(
+            hostPackageName = "com.modlab.sandbox",
+            packageSource = object : HostPackageSource {
+                override fun listInstalledPackages() = AppResult.Success(hostPackages)
+
+                override fun findInstalledPackage(packageName: String) =
+                    AppResult.Success(hostPackages.firstOrNull { it.packageName == packageName })
+            },
+        )
+        return ModLabSandboxAppController(
+            persistence = InMemorySandboxPersistenceAdapter(),
+            packageInstaller = SandboxPackageInstaller(layout, parser),
+            packageStore = store,
+            coreCoordinator = SandboxCoreCoordinator(
+                packageStore = store,
+                componentResolver = VirtualComponentResolver(store),
+                slotPool = ProcessSlotPool(),
+                intentRewriter = StubIntentRewriter("com.modlab.sandbox", fakeCarrier()),
+                processLauncher = object : GuestProcessLauncher {
+                    override fun createTargetActivityIntent(packageName: String, className: String): Intent =
+                        mockk(relaxed = true)
+
+                    override fun startStubActivity(stubIntent: Intent, slotIndex: Int) = AppResult.Success(Unit)
+
+                    override fun terminateSlotProcess(slotIndex: Int, pid: Int?) = AppResult.Success(Unit)
+                },
+            ),
+            dispatchers = dispatchers,
+            hostAppScanner = scanner,
+        )
+    }
+
+    private fun createZipWithEntries(dest: File, entries: Map<String, ByteArray>) {
+        ZipOutputStream(dest.outputStream()).use { zos ->
+            entries.forEach { (name, bytes) ->
+                zos.putNextEntry(ZipEntry(name))
+                zos.write(bytes)
+                zos.closeEntry()
+            }
+        }
     }
 
     @Test

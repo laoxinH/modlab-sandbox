@@ -1,6 +1,7 @@
 package com.modlab.sandbox.engine.api
 
 import com.modlab.sandbox.core.error.AppResult
+import com.modlab.sandbox.core.model.HostInstalledApp
 import com.modlab.sandbox.core.model.ModuleScope
 import com.modlab.sandbox.core.model.VirtualApp
 import com.modlab.sandbox.core.model.XposedModule
@@ -20,6 +21,16 @@ interface SandboxAppController {
     fun observeInstalledApps(userId: Int = VirtualApp.DEFAULT_USER_ID): Flow<List<VirtualApp>>
 
     suspend fun installFromApkPath(apkPath: String, userId: Int = VirtualApp.DEFAULT_USER_ID): AppResult<VirtualApp>
+
+    suspend fun listHostInstalledApps(
+        includeSystemApps: Boolean = false,
+        userId: Int = VirtualApp.DEFAULT_USER_ID,
+    ): AppResult<List<HostInstalledApp>>
+
+    suspend fun installFromHostPackage(
+        packageName: String,
+        userId: Int = VirtualApp.DEFAULT_USER_ID,
+    ): AppResult<VirtualApp>
 
     suspend fun launchApp(packageName: String, userId: Int = VirtualApp.DEFAULT_USER_ID): AppResult<Unit>
 

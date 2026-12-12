@@ -3,6 +3,7 @@ package com.modlab.sandbox.feature.apps
 import app.cash.turbine.test
 import com.modlab.sandbox.core.error.AppError
 import com.modlab.sandbox.core.error.EngineError
+import com.modlab.sandbox.core.model.HostInstalledApp
 import com.modlab.sandbox.core.model.VirtualApp
 import com.modlab.sandbox.core.testing.FakeSandboxAppController
 import com.modlab.sandbox.core.testing.SandboxAppOperation
@@ -228,6 +229,10 @@ class AppsViewModelTest {
 
             override suspend fun installFromApkPath(apkPath: String, userId: Int) = error("unused")
 
+            override suspend fun listHostInstalledApps(includeSystemApps: Boolean, userId: Int) = error("unused")
+
+            override suspend fun installFromHostPackage(packageName: String, userId: Int) = error("unused")
+
             override suspend fun launchApp(packageName: String, userId: Int) = error("unused")
 
             override suspend fun forceStopApp(packageName: String, userId: Int) = error("unused")
@@ -244,5 +249,96 @@ class AppsViewModelTest {
         )
         assertInstanceOf(AppError.Unexpected::class.java, errorSnack.error)
         assertEquals(AppsViewModel.CODE_OBSERVE_APPS_FAILED, errorSnack.error.code)
+    }
+
+    @Test
+    fun `host app picker loads, searches, toggles system apps, and imports host package`() = runTest(testDispatcher) {
+        val controller = FakeSandboxAppController(initialHostApps = sampleHostApps())
+        val viewModel = AppsViewModel(controller, dispatchers)
+        advanceUntilIdle()
+
+        viewModel.onEvent(AppsUiEvent.OpenImportSourceChooser)
+        assertTrue(viewModel.uiState.value.isImportSourceSheetOpen)
+
+        viewModel.onEvent(AppsUiEvent.OpenHostAppPicker)
+        advanceUntilIdle()
+        assertFalse(viewModel.uiState.value.isImportSourceSheetOpen)
+        assertTrue(viewModel.uiState.value.hostPicker.isOpen)
+        assertEquals(2, viewModel.uiState.value.hostPicker.filteredApps.size)
+
+        viewModel.onEvent(AppsUiEvent.UpdateHostSearchQuery("zarchiver"))
+        assertEquals(
+            listOf("ru.zdevs.zarchiver.pro"),
+            viewModel.uiState.value.hostPicker.filteredApps.map { it.packageName },
+        )
+
+        viewModel.onEvent(AppsUiEvent.UpdateHostSearchQuery(""))
+        viewModel.onEvent(AppsUiEvent.ToggleIncludeSystemApps(true))
+        advanceUntilIdle()
+        assertEquals(3, viewModel.uiState.value.hostPicker.apps.size)
+
+        viewModel.onEvent(AppsUiEvent.ImportHostPackage("ru.zdevs.zarchiver.pro"))
+        advanceUntilIdle()
+        assertEquals(1, viewModel.uiState.value.apps.size)
+        assertTrue(
+            viewModel.uiState.value.hostPicker.apps
+                .first { it.packageName == "ru.zdevs.zarchiver.pro" }
+                .isAlreadyInSandbox,
+        )
+        val snackbar = assertInstanceOf(AppsSnackbar.Info::class.java, viewModel.uiState.value.snackbar)
+        assertTrue(snackbar.message.contains("ZArchiver Pro"))
+    }
+
+    private fun sampleHostApps(): List<HostInstalledApp> = listOf(
+        HostInstalledApp(
+            packageName = "io.github.vvb2060.keyattestation",
+            label = "Key Attestation",
+            versionName = "1.8.4",
+            versionCode = 184L,
+            sourceApkPath = "/data/app/key/base.apk",
+        ),
+        HostInstalledApp(
+            packageName = "ru.zdevs.zarchiver.pro",
+            label = "ZArchiver Pro",
+            versionName = "1.0.10",
+            versionCode = 1010L,
+            sourceApkPath = "/data/app/zarchiver/base.apk",
+            splitApkPaths = listOf("/data/app/zarchiver/split_config.arm64_v8a.apk"),
+        ),
+        HostInstalledApp(
+            packageName = "com.android.settings",
+            label = "Settings",
+            versionName = "17",
+            versionCode = 37L,
+            sourceApkPath = "/system/priv-app/Settings/Settings.apk",
+            isSystemApp = true,
+        ),
+    )
+
+    @Test
+    fun `host app picker surfaces scan and host package import failures cleanly`() = runTest(testDispatcher) {
+        val controller = FakeSandboxAppController()
+        val viewModel = AppsViewModel(controller, dispatchers)
+        advanceUntilIdle()
+
+        val scanError = EngineError.Package(
+            packageName = "com.modlab.sandbox",
+            code = "ENG_PKG_HOST_SCAN",
+            message = "PackageManager query blocked",
+        )
+        controller.setOperationError(SandboxAppOperation.LIST_HOST_APPS, scanError)
+        viewModel.onEvent(AppsUiEvent.OpenHostAppPicker)
+        advanceUntilIdle()
+
+        assertEquals(scanError, viewModel.uiState.value.hostPicker.error)
+        assertInstanceOf(AppsSnackbar.RecoverableError::class.java, viewModel.uiState.value.snackbar)
+
+        controller.clearErrors()
+        viewModel.onEvent(AppsUiEvent.ImportHostPackage("com.missing.app"))
+        advanceUntilIdle()
+
+        val importErr = assertInstanceOf(EngineError.Package::class.java, viewModel.uiState.value.hostPicker.error)
+        assertEquals("ENG_PKG_HOST_NOT_FOUND", importErr.code)
+        assertFalse(viewModel.uiState.value.isImporting)
     }
 }

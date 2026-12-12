@@ -23,11 +23,16 @@ class SandboxPackageInstaller(
     fun stageAndInstall(
         sourceApkPath: String,
         userId: Int = VirtualApp.DEFAULT_USER_ID,
+        explicitSplitPaths: List<String> = emptyList(),
     ): AppResult<VirtualPackageRecord> {
         val userValidation = SandboxPathLayout.validateUserId(userId)
         if (userValidation != null) return AppResult.Failure(userValidation)
 
-        val splitSources = AndroidApkPackageParser.discoverSplitApks(sourceApkPath)
+        val splitSources = if (explicitSplitPaths.isNotEmpty()) {
+            explicitSplitPaths.distinct().filter { it.isNotBlank() && it != sourceApkPath }
+        } else {
+            AndroidApkPackageParser.discoverSplitApks(sourceApkPath)
+        }
         return when (val parsed = apkPackageParser.parseArchive(sourceApkPath, splitSources, userId)) {
             is AppResult.Failure -> parsed
             is AppResult.Success -> materializePackageFiles(parsed.data, sourceApkPath, splitSources, userId)

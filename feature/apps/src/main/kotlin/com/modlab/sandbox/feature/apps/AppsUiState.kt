@@ -2,6 +2,7 @@ package com.modlab.sandbox.feature.apps
 
 import androidx.compose.runtime.Immutable
 import com.modlab.sandbox.core.error.ModLabError
+import com.modlab.sandbox.core.model.HostInstalledApp
 import com.modlab.sandbox.core.model.VirtualApp
 import kotlinx.serialization.Serializable
 
@@ -25,9 +26,35 @@ sealed interface AppsSnackbar {
 }
 
 @Immutable
+data class HostImportPickerState(
+    val isOpen: Boolean = false,
+    val isLoading: Boolean = false,
+    val apps: List<HostInstalledApp> = emptyList(),
+    val searchQuery: String = "",
+    val includeSystemApps: Boolean = false,
+    val importingPackageName: String? = null,
+    val error: ModLabError? = null,
+) {
+    val filteredApps: List<HostInstalledApp>
+        get() {
+            val query = searchQuery.trim()
+            return if (query.isEmpty()) {
+                apps
+            } else {
+                apps.filter { app ->
+                    app.label.contains(query, ignoreCase = true) ||
+                        app.packageName.contains(query, ignoreCase = true)
+                }
+            }
+        }
+}
+
+@Immutable
 data class AppsUiState(
     val isLoading: Boolean = true,
     val isImporting: Boolean = false,
+    val isImportSourceSheetOpen: Boolean = false,
+    val hostPicker: HostImportPickerState = HostImportPickerState(),
     val apps: List<VirtualApp> = emptyList(),
     val filter: AppFilter = AppFilter.ALL,
     val busyPackages: Set<String> = emptySet(),
@@ -56,6 +83,20 @@ data class AppsUiState(
 }
 
 sealed interface AppsUiEvent {
+    data object OpenImportSourceChooser : AppsUiEvent
+
+    data object DismissImportSourceChooser : AppsUiEvent
+
+    data object OpenHostAppPicker : AppsUiEvent
+
+    data object DismissHostAppPicker : AppsUiEvent
+
+    data class UpdateHostSearchQuery(val query: String) : AppsUiEvent
+
+    data class ToggleIncludeSystemApps(val include: Boolean) : AppsUiEvent
+
+    data class ImportHostPackage(val packageName: String) : AppsUiEvent
+
     data class ImportApkPath(val apkPath: String) : AppsUiEvent
 
     data class ImportFailed(val error: ModLabError) : AppsUiEvent

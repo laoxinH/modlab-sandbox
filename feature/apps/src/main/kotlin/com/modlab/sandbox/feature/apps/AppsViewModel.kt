@@ -33,9 +33,8 @@ class AppsViewModel @Inject constructor(
     }
 
     fun onEvent(event: AppsUiEvent) {
+        if (handleImportEvent(event)) return
         when (event) {
-            is AppsUiEvent.ImportApkPath -> importApk(event.apkPath)
-            is AppsUiEvent.ImportFailed -> recordError(event.error)
             is AppsUiEvent.LaunchApp -> launchApp(event.packageName)
             is AppsUiEvent.ForceStopApp -> forceStopApp(event.packageName)
             is AppsUiEvent.RequestUninstall -> mutableUiState.update { it.copy(pendingUninstallApp = event.app) }
@@ -44,7 +43,24 @@ class AppsViewModel @Inject constructor(
             is AppsUiEvent.SelectFilter -> mutableUiState.update { it.copy(filter = event.filter) }
             AppsUiEvent.DismissErrorBanner -> mutableUiState.update { it.copy(bannerError = null) }
             AppsUiEvent.DismissSnackbar -> mutableUiState.update { it.copy(snackbar = null) }
+            else -> Unit
         }
+    }
+
+    private fun handleImportEvent(event: AppsUiEvent): Boolean {
+        when (event) {
+            AppsUiEvent.OpenImportSourceChooser -> mutableUiState.update { it.copy(isImportSourceSheetOpen = true) }
+            AppsUiEvent.DismissImportSourceChooser -> mutableUiState.update { it.copy(isImportSourceSheetOpen = false) }
+            AppsUiEvent.OpenHostAppPicker -> openHostAppPicker()
+            AppsUiEvent.DismissHostAppPicker -> dismissHostAppPicker()
+            is AppsUiEvent.UpdateHostSearchQuery -> updateHostSearchQuery(event.query)
+            is AppsUiEvent.ToggleIncludeSystemApps -> toggleIncludeSystemApps(event.include)
+            is AppsUiEvent.ImportHostPackage -> importHostPackage(event.packageName)
+            is AppsUiEvent.ImportApkPath -> importApk(event.apkPath)
+            is AppsUiEvent.ImportFailed -> recordError(event.error)
+            else -> return false
+        }
+        return true
     }
 
     private fun observeInstalledApps() {
@@ -67,6 +83,7 @@ class AppsViewModel @Inject constructor(
                     }
                 }
                 .collect { apps ->
+                    val installedPackages = apps.map { it.packageName }.toSet()
                     mutableUiState.update { state ->
                         state.copy(
                             isLoading = false,
@@ -74,9 +91,118 @@ class AppsViewModel @Inject constructor(
                                 compareByDescending<VirtualApp> { it.isRunning }
                                     .thenBy { it.label.lowercase() },
                             ),
+                            hostPicker = state.hostPicker.copy(
+                                apps = state.hostPicker.apps.map { hostApp ->
+                                    hostApp.copy(isAlreadyInSandbox = hostApp.packageName in installedPackages)
+                                },
+                            ),
                         )
                     }
                 }
+        }
+    }
+
+    private fun openHostAppPicker() {
+        val includeSystem = mutableUiState.value.hostPicker.includeSystemApps
+        mutableUiState.update { state ->
+            state.copy(
+                isImportSourceSheetOpen = false,
+                hostPicker = state.hostPicker.copy(isOpen = true, error = null),
+            )
+        }
+        loadHostInstalledApps(includeSystem)
+    }
+
+    private fun dismissHostAppPicker() {
+        mutableUiState.update { state ->
+            state.copy(hostPicker = state.hostPicker.copy(isOpen = false, error = null))
+        }
+    }
+
+    private fun updateHostSearchQuery(query: String) {
+        mutableUiState.update { state ->
+            state.copy(hostPicker = state.hostPicker.copy(searchQuery = query))
+        }
+    }
+
+    private fun toggleIncludeSystemApps(include: Boolean) {
+        mutableUiState.update { state ->
+            state.copy(hostPicker = state.hostPicker.copy(includeSystemApps = include, error = null))
+        }
+        loadHostInstalledApps(include)
+    }
+
+    private fun loadHostInstalledApps(includeSystemApps: Boolean) {
+        viewModelScope.launch(dispatchers.main) {
+            mutableUiState.update { state ->
+                state.copy(hostPicker = state.hostPicker.copy(isLoading = true, error = null))
+            }
+            val result = withContext(dispatchers.io) {
+                sandboxAppController.listHostInstalledApps(includeSystemApps = includeSystemApps)
+            }
+            when (result) {
+                is AppResult.Success -> mutableUiState.update { state ->
+                    state.copy(
+                        hostPicker = state.hostPicker.copy(
+                            isLoading = false,
+                            apps = result.data,
+                            error = null,
+                        ),
+                    )
+                }
+
+                is AppResult.Failure -> {
+                    mutableUiState.update { state ->
+                        state.copy(hostPicker = state.hostPicker.copy(isLoading = false, error = result.error))
+                    }
+                    recordError(result.error)
+                }
+            }
+        }
+    }
+
+    private fun importHostPackage(packageName: String) {
+        if (mutableUiState.value.isImporting) return
+        viewModelScope.launch(dispatchers.main) {
+            mutableUiState.update { state ->
+                state.copy(
+                    isImporting = true,
+                    hostPicker = state.hostPicker.copy(importingPackageName = packageName, error = null),
+                )
+            }
+            val result = withContext(dispatchers.io) {
+                sandboxAppController.installFromHostPackage(packageName)
+            }
+            handleHostImportResult(packageName, result)
+        }
+    }
+
+    private fun handleHostImportResult(packageName: String, result: AppResult<VirtualApp>) {
+        when (result) {
+            is AppResult.Success -> {
+                mutableUiState.update { state ->
+                    state.copy(
+                        isImporting = false,
+                        hostPicker = state.hostPicker.copy(
+                            importingPackageName = null,
+                            apps = state.hostPicker.apps.map { app ->
+                                if (app.packageName == packageName) app.copy(isAlreadyInSandbox = true) else app
+                            },
+                        ),
+                    )
+                }
+                showInfo("已导入 ${result.data.label}")
+            }
+
+            is AppResult.Failure -> {
+                mutableUiState.update { state ->
+                    state.copy(
+                        isImporting = false,
+                        hostPicker = state.hostPicker.copy(importingPackageName = null, error = result.error),
+                    )
+                }
+                recordError(result.error)
+            }
         }
     }
 

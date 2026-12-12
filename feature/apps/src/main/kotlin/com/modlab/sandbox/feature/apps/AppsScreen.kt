@@ -26,6 +26,8 @@ import com.modlab.sandbox.core.model.VirtualApp
 import com.modlab.sandbox.feature.apps.components.AppsFloatingToolbar
 import com.modlab.sandbox.feature.apps.components.AppsListContent
 import com.modlab.sandbox.feature.apps.components.AppsLoadingState
+import com.modlab.sandbox.feature.apps.components.HostAppPickerSheet
+import com.modlab.sandbox.feature.apps.components.ImportSourceSheet
 import com.modlab.sandbox.feature.apps.components.UninstallAppDialog
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
@@ -71,14 +73,14 @@ fun AppsScreen(
                 AppsListContent(
                     uiState = uiState,
                     onEvent = onEvent,
-                    onRequestImportApk = onRequestImportApk,
+                    onRequestImportApk = { onEvent(AppsUiEvent.OpenImportSourceChooser) },
                     onNavigateToDiagnostics = onNavigateToDiagnostics,
                 )
             }
             AppsFloatingToolbar(
                 isImporting = uiState.isImporting,
                 activeFilter = uiState.filter,
-                onImportApk = onRequestImportApk,
+                onImportApk = { onEvent(AppsUiEvent.OpenImportSourceChooser) },
                 onToggleRunningOnly = {
                     val next = if (uiState.filter == AppFilter.RUNNING) AppFilter.ALL else AppFilter.RUNNING
                     onEvent(AppsUiEvent.SelectFilter(next))
@@ -89,6 +91,46 @@ fun AppsScreen(
                     .padding(bottom = FloatingToolbarDefaults.ScreenOffset),
             )
         }
+    }
+
+    AppsModalOverlays(
+        uiState = uiState,
+        onEvent = onEvent,
+        onRequestImportApk = onRequestImportApk,
+        onNavigateToDiagnostics = onNavigateToDiagnostics,
+    )
+}
+
+@Composable
+private fun AppsModalOverlays(
+    uiState: AppsUiState,
+    onEvent: (AppsUiEvent) -> Unit,
+    onRequestImportApk: () -> Unit,
+    onNavigateToDiagnostics: () -> Unit,
+) {
+    if (uiState.isImportSourceSheetOpen) {
+        ImportSourceSheet(
+            onSelectHostInstalledApps = { onEvent(AppsUiEvent.OpenHostAppPicker) },
+            onSelectLocalApkFile = {
+                onEvent(AppsUiEvent.DismissImportSourceChooser)
+                onRequestImportApk()
+            },
+            onDismiss = { onEvent(AppsUiEvent.DismissImportSourceChooser) },
+        )
+    }
+
+    if (uiState.hostPicker.isOpen) {
+        HostAppPickerSheet(
+            state = uiState.hostPicker,
+            onSearchQueryChange = { onEvent(AppsUiEvent.UpdateHostSearchQuery(it)) },
+            onToggleIncludeSystemApps = { onEvent(AppsUiEvent.ToggleIncludeSystemApps(it)) },
+            onImportPackage = { onEvent(AppsUiEvent.ImportHostPackage(it)) },
+            onNavigateToDiagnostics = {
+                onEvent(AppsUiEvent.DismissHostAppPicker)
+                onNavigateToDiagnostics()
+            },
+            onDismiss = { onEvent(AppsUiEvent.DismissHostAppPicker) },
+        )
     }
 
     uiState.pendingUninstallApp?.let { targetApp ->
