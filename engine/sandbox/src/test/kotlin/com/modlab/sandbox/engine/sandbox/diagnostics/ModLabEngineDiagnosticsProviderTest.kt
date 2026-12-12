@@ -1,0 +1,155 @@
+package com.modlab.sandbox.engine.sandbox.diagnostics
+
+import app.cash.turbine.test
+import com.modlab.sandbox.core.error.AppResult
+import com.modlab.sandbox.engine.binder.BinderHealthSnapshot
+import com.modlab.sandbox.engine.binder.BinderInstallReport
+import com.modlab.sandbox.engine.nativeio.IoRuleSnapshot
+import com.modlab.sandbox.engine.nativeio.NativeIoStatus
+import com.modlab.sandbox.engine.sandbox.bootstrap.NativeIoEngineClient
+import com.modlab.sandbox.engine.sandbox.process.ProcessSlotPool
+import com.modlab.sandbox.engine.xposed.ModuleLoadReport
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertInstanceOf
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+
+class ModLabEngineDiagnosticsProviderTest {
+    private val json = Json { ignoreUnknownKeys = false }
+
+    @Test
+    fun `emits live EngineHealthSnapshot updates across telemetry and slot pool changes`() = runTest {
+        val slotPool = ProcessSlotPool()
+        val ioStatus = NativeIoStatus(
+            libraryLoaded = true,
+            initialized = false,
+            interceptionEnabled = false,
+            backendName = "BYTEHOOK",
+            activeHookCount = 0,
+            ruleCount = 0,
+        )
+        val provider = ModLabEngineDiagnosticsProvider(
+            slotPool = slotPool,
+            nativeIoClient = fakeIoClient(ioStatus),
+            pageAlignmentProbe = {
+                PageAlignmentProbeResult(
+                    systemPageSizeBytes = 16_384L,
+                    is16KbAligned = true,
+                    checkedLibraryCount = 2,
+                    unalignedLibraries = emptyList(),
+                )
+            },
+            clock = { 1_700_000_000_000L },
+        )
+
+        provider.health.test {
+            val initial = awaitItem()
+            assertFalse(initial.isHiddenApiExempted)
+            assertFalse(initial.isNativeIoReady)
+            assertFalse(initial.isXposedReady)
+            assertTrue(initial.isPageSize16KbAligned)
+            assertEquals(0, initial.activeBinderProxyCount)
+            assertEquals(0, initial.activeSlotCount)
+
+            provider.onHiddenApiExempted(true)
+            assertTrue(awaitItem().isHiddenApiExempted)
+
+            provider.onNativeIoUpdated(
+                ioStatus.copy(initialized = true, interceptionEnabled = true, activeHookCount = 20),
+            )
+            assertTrue(awaitItem().isNativeIoReady)
+
+            provider.onBinderProxiesInstalled(sampleBinderReport(installed = 14, degraded = 1))
+            assertEquals(15, awaitItem().activeBinderProxyCount)
+
+            provider.onXposedReady(true, ModuleLoadReport(listOf("com.mod.alpha"), emptyList()))
+            assertTrue(awaitItem().isXposedReady)
+
+            slotPool.acquireSlot("com.example.guest")
+            assertEquals(1, awaitItem().activeSlotCount)
+
+            slotPool.releaseSlot(0)
+            assertEquals(0, awaitItem().activeSlotCount)
+
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `exportDiagnosticJson produces structured valid JSON with all engine diagnostics`() = runTest {
+        val slotPool = ProcessSlotPool()
+        slotPool.acquireSlot("com.example.active")
+        slotPool.markRunning(slotIndex = 0, pid = 8842)
+
+        val provider = ModLabEngineDiagnosticsProvider(
+            slotPool = slotPool,
+            nativeIoClient = fakeIoClient(
+                NativeIoStatus(
+                    libraryLoaded = true,
+                    initialized = true,
+                    interceptionEnabled = true,
+                    backendName = "BYTEHOOK",
+                    activeHookCount = 22,
+                    ruleCount = 9,
+                ),
+            ),
+            pageAlignmentProbe = {
+                PageAlignmentProbeResult(
+                    systemPageSizeBytes = 16_384L,
+                    is16KbAligned = true,
+                    checkedLibraryCount = 3,
+                    unalignedLibraries = emptyList(),
+                )
+            },
+            clock = { 1_777_000_000_000L },
+        )
+        provider.onHiddenApiExempted(true)
+        provider.onBinderProxiesInstalled(sampleBinderReport(installed = 15, degraded = 0))
+        provider.onXposedReady(true, ModuleLoadReport(listOf("com.mod.one", "com.mod.two"), emptyList()))
+
+        val exportResult = provider.exportDiagnosticJson()
+        val rawJson = assertInstanceOf(AppResult.Success::class.java, exportResult).data as String
+        val decoded = json.decodeFromString<SandboxDiagnosticReportDto>(rawJson)
+
+        assertEquals(ModLabEngineDiagnosticsProvider.SCHEMA_VERSION, decoded.schemaVersion)
+        assertEquals(1_777_000_000_000L, decoded.generatedAtMs)
+        assertTrue(decoded.isHiddenApiExempted)
+        assertTrue(decoded.pageAlignment.is16KbAligned)
+        assertEquals(16_384L, decoded.pageAlignment.systemPageSizeBytes)
+        assertEquals("BYTEHOOK", decoded.nativeIo.backendName)
+        assertEquals(22, decoded.nativeIo.activeHookCount)
+        assertTrue(decoded.xposed.isReady)
+        assertEquals(listOf("com.mod.one", "com.mod.two"), decoded.xposed.loadedModules)
+        assertEquals(15, decoded.binder.installedCount)
+        assertEquals(16, decoded.slotCapacity)
+        assertEquals(1, decoded.activeSlotCount)
+        assertEquals("com.example.active", decoded.activeSlots.single().packageName)
+        assertEquals(8842, decoded.activeSlots.single().pid)
+    }
+
+    private fun fakeIoClient(status: NativeIoStatus): NativeIoEngineClient = object : NativeIoEngineClient {
+        override fun initialize(debug: Boolean): AppResult<Unit> = AppResult.Success(Unit)
+
+        override fun syncRules(snapshot: IoRuleSnapshot): AppResult<Unit> = AppResult.Success(Unit)
+
+        override fun enableInterception(): AppResult<Unit> = AppResult.Success(Unit)
+
+        override fun status(): NativeIoStatus = status
+    }
+
+    private fun sampleBinderReport(installed: Int, degraded: Int): BinderInstallReport = BinderInstallReport(
+        results = emptyMap(),
+        healthSnapshot = BinderHealthSnapshot(
+            totalCount = installed + degraded,
+            installedCount = installed,
+            degradedCount = degraded,
+            failedCount = 0,
+            totalInvocations = 42L,
+            totalErrors = 0L,
+            services = emptyList(),
+        ),
+    )
+}

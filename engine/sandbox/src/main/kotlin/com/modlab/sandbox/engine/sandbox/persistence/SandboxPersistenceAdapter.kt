@@ -1,0 +1,51 @@
+package com.modlab.sandbox.engine.sandbox.persistence
+
+import com.modlab.sandbox.core.error.AppResult
+import com.modlab.sandbox.core.model.ModuleScope
+import com.modlab.sandbox.core.model.VirtualApp
+import com.modlab.sandbox.core.model.XposedModule
+import kotlinx.coroutines.flow.Flow
+
+/**
+ * Inverted persistence contract decoupling `engine:sandbox` from `core:data`.
+ *
+ * Wave 4 binds a Room-backed implementation in `:app` delegating to `core:data` repositories.
+ * Pure JVM tests and standalone callers may use [InMemorySandboxPersistenceAdapter].
+ */
+interface SandboxPersistenceAdapter {
+    fun observeApps(userId: Int = VirtualApp.DEFAULT_USER_ID): Flow<AppResult<List<VirtualApp>>>
+
+    suspend fun getApp(packageName: String, userId: Int = VirtualApp.DEFAULT_USER_ID): AppResult<VirtualApp?>
+
+    suspend fun upsertApp(app: VirtualApp): AppResult<Unit>
+
+    suspend fun deleteApp(packageName: String, userId: Int = VirtualApp.DEFAULT_USER_ID): AppResult<Boolean>
+
+    fun observeModules(): Flow<AppResult<List<XposedModule>>>
+
+    suspend fun getModule(packageName: String): AppResult<XposedModule?>
+
+    suspend fun upsertModule(module: XposedModule): AppResult<Unit>
+
+    suspend fun upsertModules(modules: List<XposedModule>): AppResult<Unit>
+
+    suspend fun setModuleEnabled(packageName: String, enabled: Boolean): AppResult<Boolean>
+
+    suspend fun deleteModule(packageName: String): AppResult<Boolean>
+
+    fun observeScopesForModule(
+        modulePackageName: String,
+        userId: Int = VirtualApp.DEFAULT_USER_ID,
+    ): Flow<AppResult<List<ModuleScope>>>
+
+    suspend fun replaceScopes(
+        modulePackageName: String,
+        scopes: List<ModuleScope>,
+        userId: Int = VirtualApp.DEFAULT_USER_ID,
+    ): AppResult<Unit>
+
+    suspend fun getScopesForTarget(
+        targetPackageName: String,
+        userId: Int = VirtualApp.DEFAULT_USER_ID,
+    ): AppResult<List<ModuleScope>>
+}

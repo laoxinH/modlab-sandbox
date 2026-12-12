@@ -1,0 +1,201 @@
+package com.modlab.sandbox.engine.sandbox.bootstrap
+
+import android.app.AppComponentFactory
+import android.content.Context
+import android.content.pm.ApplicationInfo
+import com.modlab.sandbox.core.common.reflection.HiddenApiReflector
+import com.modlab.sandbox.core.error.AppResult
+import com.modlab.sandbox.core.error.EngineError
+import com.modlab.sandbox.core.error.runCatchingResult
+import com.modlab.sandbox.engine.sandbox.path.SandboxPathLayout
+import com.modlab.sandbox.engine.sandbox.pkg.SandboxVirtualPackageDelegate
+import com.modlab.sandbox.engine.sandbox.pkg.VirtualComponentResolver
+import com.modlab.sandbox.engine.sandbox.pkg.VirtualPackageStore
+import dalvik.system.PathClassLoader
+import java.io.File
+
+/**
+ * Abstraction for creating the guest [ClassLoader], `LoadedApk`, and isolated `ContextImpl` on Android 15+.
+ */
+interface GuestFrameworkBridge {
+    fun createClassLoader(dexPath: String, nativeLibDir: String, parent: ClassLoader): ClassLoader
+
+    fun createLoadedApk(applicationInfo: ApplicationInfo, classLoader: ClassLoader): AppResult<Any?>
+
+    fun createIsolatedContext(loadedApk: Any?, hostContext: Context): AppResult<Context>
+}
+
+class AndroidGuestFrameworkBridge(private val reflector: HiddenApiReflector = HiddenApiReflector()) :
+    GuestFrameworkBridge {
+    override fun createClassLoader(dexPath: String, nativeLibDir: String, parent: ClassLoader): ClassLoader =
+        PathClassLoader(dexPath, nativeLibDir, parent)
+
+    override fun createLoadedApk(applicationInfo: ApplicationInfo, classLoader: ClassLoader): AppResult<Any?> =
+        runCatchingResult(
+            errorMapper = { cause ->
+                EngineError.Process(
+                    slotIndex = null,
+                    packageName = applicationInfo.packageName,
+                    code = CODE_LOADED_APK_FAILED,
+                    message = "Failed to build LoadedApk for ${applicationInfo.packageName}: ${cause.message}",
+                    cause = cause,
+                )
+            },
+        ) {
+            val activityThread = resolveCurrentActivityThread()
+            val compatInfoClass = loadClassOrThrow(COMPAT_INFO_CLASS)
+            val defaultCompat = readFieldOrThrow(compatInfoClass, "DEFAULT_COMPATIBILITY_INFO", null)
+            val method = resolveMethodOrThrow(
+                activityThread.javaClass,
+                "getPackageInfoNoCheck",
+                ApplicationInfo::class.java,
+                compatInfoClass,
+            )
+            val loadedApk = invokeOrThrow(method, activityThread, applicationInfo, defaultCompat)
+            if (loadedApk != null) {
+                injectClassLoaderIntoLoadedApk(loadedApk, classLoader)
+            }
+            loadedApk
+        }
+
+    override fun createIsolatedContext(loadedApk: Any?, hostContext: Context): AppResult<Context> {
+        if (loadedApk == null) {
+            return AppResult.Success(hostContext)
+        }
+        return runCatchingResult(
+            errorMapper = { cause ->
+                EngineError.Process(
+                    slotIndex = null,
+                    packageName = hostContext.packageName,
+                    code = CODE_CONTEXT_IMPL_FAILED,
+                    message = "Failed to build isolated ContextImpl: ${cause.message}",
+                    cause = cause,
+                )
+            },
+        ) {
+            val activityThread = resolveCurrentActivityThread()
+            val contextImplClass = loadClassOrThrow(CONTEXT_IMPL_CLASS)
+            val method = resolveMethodOrThrow(
+                contextImplClass,
+                "createAppContext",
+                activityThread.javaClass,
+                loadedApk.javaClass,
+            )
+            val created = invokeOrThrow(method, null, activityThread, loadedApk) as? Context
+            created ?: hostContext
+        }
+    }
+
+    private fun injectClassLoaderIntoLoadedApk(loadedApk: Any, classLoader: ClassLoader) {
+        val fieldResult = reflector.findField(loadedApk.javaClass, "mClassLoader")
+        if (fieldResult is AppResult.Success) {
+            reflector.setFieldValue(fieldResult.data, loadedApk, classLoader)
+        }
+    }
+
+    private fun resolveCurrentActivityThread(): Any {
+        val atClass = loadClassOrThrow(ACTIVITY_THREAD_CLASS)
+        val currentMethod = resolveMethodOrThrow(atClass, "currentActivityThread")
+        return invokeOrThrow(currentMethod, null)
+            ?: throw IllegalStateException("ActivityThread.currentActivityThread() returned null")
+    }
+
+    private fun loadClassOrThrow(name: String): Class<*> = when (val result = reflector.findClass(name)) {
+        is AppResult.Success -> result.data
+        is AppResult.Failure -> throw IllegalStateException(result.error.message, result.error.cause)
+    }
+
+    private fun resolveMethodOrThrow(clazz: Class<*>, name: String, vararg params: Class<*>): java.lang.reflect.Method =
+        when (val result = reflector.findMethod(clazz, name, *params)) {
+            is AppResult.Success -> result.data
+            is AppResult.Failure -> throw IllegalStateException(result.error.message, result.error.cause)
+        }
+
+    private fun readFieldOrThrow(clazz: Class<*>, name: String, receiver: Any?): Any? =
+        when (val fieldResult = reflector.findField(clazz, name)) {
+            is AppResult.Failure -> throw IllegalStateException(fieldResult.error.message, fieldResult.error.cause)
+
+            is AppResult.Success -> when (val valueResult = reflector.getFieldValue(fieldResult.data, receiver)) {
+                is AppResult.Success -> valueResult.data
+                is AppResult.Failure -> throw IllegalStateException(valueResult.error.message, valueResult.error.cause)
+            }
+        }
+
+    private fun invokeOrThrow(method: java.lang.reflect.Method, receiver: Any?, vararg args: Any?): Any? =
+        when (val result = reflector.invokeMethod(method, receiver, *args)) {
+            is AppResult.Success -> result.data
+            is AppResult.Failure -> throw IllegalStateException(result.error.message, result.error.cause)
+        }
+
+    companion object {
+        const val CODE_LOADED_APK_FAILED = "ENG_PROC_LOADED_APK"
+        const val CODE_CONTEXT_IMPL_FAILED = "ENG_PROC_CONTEXT_IMPL"
+        private const val ACTIVITY_THREAD_CLASS = "android.app.ActivityThread"
+        private const val COMPAT_INFO_CLASS = "android.content.res.CompatibilityInfo"
+        private const val CONTEXT_IMPL_CLASS = "android.app.ContextImpl"
+    }
+}
+
+/**
+ * Step 4 implementation: builds guest `PathClassLoader`, `LoadedApk`, and isolated `ContextImpl`.
+ */
+class DefaultGuestEnvironmentBuilder(
+    private val hostContext: Context,
+    private val packageStore: VirtualPackageStore,
+    private val componentResolver: VirtualComponentResolver,
+    private val frameworkBridge: GuestFrameworkBridge = AndroidGuestFrameworkBridge(),
+) : GuestEnvironmentBuilder {
+    override fun buildEnvironment(request: GuestBootstrapRequest): AppResult<GuestEnvironment> {
+        val record = request.packageRecord
+        val pathLayout = SandboxPathLayout(request.sandboxRoot)
+        val appInfo = SandboxVirtualPackageDelegate(
+            packageStore = packageStore,
+            resolver = componentResolver,
+            pathLayout = pathLayout,
+            userId = record.userId,
+        ).toApplicationInfo(record)
+
+        val dexPath = record.allApkPaths().joinToString(separator = File.pathSeparator)
+        val parentLoader = hostContext.classLoader?.parent ?: ClassLoader.getSystemClassLoader()
+        val classLoader = frameworkBridge.createClassLoader(dexPath, record.nativeLibDir, parentLoader)
+
+        return when (val loadedApkResult = frameworkBridge.createLoadedApk(appInfo, classLoader)) {
+            is AppResult.Failure -> loadedApkResult
+            is AppResult.Success -> finalizeEnvironment(record, appInfo, classLoader, loadedApkResult.data)
+        }
+    }
+
+    private fun finalizeEnvironment(
+        record: com.modlab.sandbox.engine.sandbox.pkg.VirtualPackageRecord,
+        appInfo: ApplicationInfo,
+        classLoader: ClassLoader,
+        loadedApk: Any?,
+    ): AppResult<GuestEnvironment> =
+        when (val ctxResult = frameworkBridge.createIsolatedContext(loadedApk, hostContext)) {
+            is AppResult.Failure -> ctxResult
+
+            is AppResult.Success -> {
+                val factory = instantiateAppComponentFactory(record.appComponentFactory, classLoader)
+                AppResult.Success(
+                    GuestEnvironment(
+                        packageRecord = record,
+                        applicationInfo = appInfo,
+                        classLoader = classLoader,
+                        loadedApk = loadedApk,
+                        guestContext = ctxResult.data,
+                        appComponentFactory = factory,
+                    ),
+                )
+            }
+        }
+
+    private fun instantiateAppComponentFactory(className: String?, classLoader: ClassLoader): AppComponentFactory? {
+        if (className.isNullOrBlank()) return null
+        return runCatchingResult {
+            val clazz = classLoader.loadClass(className)
+            val ctor = clazz.getDeclaredConstructor()
+            ctor.isAccessible = true
+            ctor.newInstance() as? AppComponentFactory
+        }.let { result -> (result as? AppResult.Success)?.data }
+    }
+}

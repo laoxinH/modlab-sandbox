@@ -1,0 +1,180 @@
+package com.modlab.sandbox.engine.sandbox.di
+
+import android.content.Context
+import com.modlab.sandbox.core.common.logging.ModLabLogger
+import com.modlab.sandbox.core.common.reflection.HiddenApiReflector
+import com.modlab.sandbox.engine.sandbox.bootstrap.AndroidGuestFrameworkBridge
+import com.modlab.sandbox.engine.sandbox.bootstrap.DefaultBinderProxyBootstrapStep
+import com.modlab.sandbox.engine.sandbox.bootstrap.DefaultGuestApplicationLauncher
+import com.modlab.sandbox.engine.sandbox.bootstrap.DefaultGuestEnvironmentBuilder
+import com.modlab.sandbox.engine.sandbox.bootstrap.DefaultHiddenApiExemptionStep
+import com.modlab.sandbox.engine.sandbox.bootstrap.DefaultNativeIoBootstrapStep
+import com.modlab.sandbox.engine.sandbox.bootstrap.DefaultNativeIoEngineClient
+import com.modlab.sandbox.engine.sandbox.bootstrap.DefaultXposedBootstrapStep
+import com.modlab.sandbox.engine.sandbox.bootstrap.GuestProcessBootstrapper
+import com.modlab.sandbox.engine.sandbox.bootstrap.NativeIoEngineClient
+import com.modlab.sandbox.engine.sandbox.controller.SandboxPackageInstaller
+import com.modlab.sandbox.engine.sandbox.diagnostics.AndroidPageAlignmentProbe
+import com.modlab.sandbox.engine.sandbox.diagnostics.ModLabEngineDiagnosticsProvider
+import com.modlab.sandbox.engine.sandbox.diagnostics.PageAlignmentProbe
+import com.modlab.sandbox.engine.sandbox.path.SandboxPathLayout
+import com.modlab.sandbox.engine.sandbox.pkg.AndroidApkPackageParser
+import com.modlab.sandbox.engine.sandbox.pkg.ApkPackageParser
+import com.modlab.sandbox.engine.sandbox.pkg.NativeLibExtractor
+import com.modlab.sandbox.engine.sandbox.pkg.VirtualComponentResolver
+import com.modlab.sandbox.engine.sandbox.pkg.VirtualPackageStore
+import com.modlab.sandbox.engine.sandbox.process.AndroidGuestProcessLauncher
+import com.modlab.sandbox.engine.sandbox.process.GuestProcessLauncher
+import com.modlab.sandbox.engine.sandbox.process.ProcessSlotPool
+import com.modlab.sandbox.engine.sandbox.process.SandboxCoreCoordinator
+import com.modlab.sandbox.engine.sandbox.process.StubIntentRewriter
+import com.modlab.sandbox.engine.xposed.AndroidHostPackageProvider
+import com.modlab.sandbox.engine.xposed.DualSourceModuleLoader
+import com.modlab.sandbox.engine.xposed.XposedRuntimeEngine
+import dagger.Module
+import dagger.Provides
+import dagger.hilt.InstallIn
+import dagger.hilt.android.qualifiers.ApplicationContext
+import dagger.hilt.components.SingletonComponent
+import java.io.File
+import javax.inject.Singleton
+
+/**
+ * Provides internal `engine:sandbox` runtime collaborators.
+ *
+ * Intentionally does NOT bind `SandboxPersistenceAdapter` or `engine:api` contracts so `:app`
+ * can bridge `core:data` cleanly in Wave 4 without Hilt duplicate-binding conflicts.
+ */
+@Module
+@InstallIn(SingletonComponent::class)
+object SandboxEngineModule {
+    @Provides
+    @Singleton
+    fun provideSandboxPathLayout(@ApplicationContext context: Context): SandboxPathLayout =
+        SandboxPathLayout(File(context.filesDir, SANDBOX_ROOT_DIR_NAME).absolutePath)
+
+    @Provides
+    @Singleton
+    fun provideNativeLibExtractor(): NativeLibExtractor = NativeLibExtractor()
+
+    @Provides
+    @Singleton
+    fun provideApkPackageParser(
+        @ApplicationContext context: Context,
+        pathLayout: SandboxPathLayout,
+    ): ApkPackageParser = AndroidApkPackageParser(context, pathLayout)
+
+    @Provides
+    @Singleton
+    fun provideSandboxPackageInstaller(
+        pathLayout: SandboxPathLayout,
+        apkPackageParser: ApkPackageParser,
+        nativeLibExtractor: NativeLibExtractor,
+    ): SandboxPackageInstaller = SandboxPackageInstaller(pathLayout, apkPackageParser, nativeLibExtractor)
+
+    @Provides
+    @Singleton
+    fun provideStubIntentRewriter(@ApplicationContext context: Context): StubIntentRewriter =
+        StubIntentRewriter(hostPackageName = context.packageName)
+
+    @Provides
+    @Singleton
+    fun provideGuestProcessLauncher(@ApplicationContext context: Context): GuestProcessLauncher =
+        AndroidGuestProcessLauncher(context)
+
+    @Provides
+    @Singleton
+    fun provideSandboxCoreCoordinator(
+        packageStore: VirtualPackageStore,
+        componentResolver: VirtualComponentResolver,
+        slotPool: ProcessSlotPool,
+        intentRewriter: StubIntentRewriter,
+        processLauncher: GuestProcessLauncher,
+        logger: ModLabLogger,
+    ): SandboxCoreCoordinator = SandboxCoreCoordinator(
+        packageStore = packageStore,
+        componentResolver = componentResolver,
+        slotPool = slotPool,
+        intentRewriter = intentRewriter,
+        processLauncher = processLauncher,
+        logger = logger,
+    )
+
+    @Provides
+    @Singleton
+    fun provideDualSourceModuleLoader(@ApplicationContext context: Context): DualSourceModuleLoader =
+        DualSourceModuleLoader(hostPackageProvider = AndroidHostPackageProvider(context))
+
+    @Provides
+    @Singleton
+    fun provideXposedRuntimeEngine(moduleLoader: DualSourceModuleLoader): XposedRuntimeEngine =
+        XposedRuntimeEngine(moduleLoader = moduleLoader)
+
+    @Provides
+    @Singleton
+    fun provideNativeIoEngineClient(): NativeIoEngineClient = DefaultNativeIoEngineClient
+
+    @Provides
+    @Singleton
+    fun providePageAlignmentProbe(
+        @ApplicationContext context: Context,
+        extractor: NativeLibExtractor,
+    ): PageAlignmentProbe = AndroidPageAlignmentProbe(
+        nativeLibDirsProvider = {
+            listOfNotNull(context.applicationInfo.nativeLibraryDir?.let(::File))
+        },
+        extractor = extractor,
+    )
+
+    @Provides
+    @Singleton
+    fun provideBinderProxyBootstrapStep(
+        packageStore: VirtualPackageStore,
+        componentResolver: VirtualComponentResolver,
+        intentRewriter: StubIntentRewriter,
+        logger: ModLabLogger,
+    ): DefaultBinderProxyBootstrapStep = DefaultBinderProxyBootstrapStep(
+        packageStore = packageStore,
+        componentResolver = componentResolver,
+        intentRewriter = intentRewriter,
+        logger = logger,
+    )
+
+    @Provides
+    @Singleton
+    fun provideGuestEnvironmentBuilder(
+        @ApplicationContext context: Context,
+        packageStore: VirtualPackageStore,
+        componentResolver: VirtualComponentResolver,
+        reflector: HiddenApiReflector,
+    ): DefaultGuestEnvironmentBuilder = DefaultGuestEnvironmentBuilder(
+        hostContext = context,
+        packageStore = packageStore,
+        componentResolver = componentResolver,
+        frameworkBridge = AndroidGuestFrameworkBridge(reflector),
+    )
+
+    @Provides
+    @Singleton
+    fun provideGuestProcessBootstrapper(
+        nativeIoClient: NativeIoEngineClient,
+        binderStep: DefaultBinderProxyBootstrapStep,
+        environmentBuilder: DefaultGuestEnvironmentBuilder,
+        xposedRuntimeEngine: XposedRuntimeEngine,
+        diagnosticsProvider: ModLabEngineDiagnosticsProvider,
+        reflector: HiddenApiReflector,
+    ): GuestProcessBootstrapper = GuestProcessBootstrapper(
+        hiddenApiStep = DefaultHiddenApiExemptionStep(),
+        nativeIoStep = DefaultNativeIoBootstrapStep(nativeIoClient),
+        binderStep = binderStep,
+        environmentBuilder = environmentBuilder,
+        xposedStep = DefaultXposedBootstrapStep(xposedRuntimeEngine),
+        applicationLauncher = DefaultGuestApplicationLauncher(
+            reflector = reflector,
+            onApplicationReady = { binderStep.markGuestApplicationReady(true) },
+        ),
+        telemetrySink = diagnosticsProvider,
+    )
+
+    private const val SANDBOX_ROOT_DIR_NAME = "modlab_sandbox"
+}

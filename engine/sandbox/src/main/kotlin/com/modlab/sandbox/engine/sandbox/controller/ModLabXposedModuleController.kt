@@ -1,0 +1,165 @@
+package com.modlab.sandbox.engine.sandbox.controller
+
+import com.modlab.sandbox.core.common.DefaultDispatcherProvider
+import com.modlab.sandbox.core.common.DispatcherProvider
+import com.modlab.sandbox.core.common.logging.ModLabLogger
+import com.modlab.sandbox.core.common.logging.NoOpModLabLogger
+import com.modlab.sandbox.core.error.AppResult
+import com.modlab.sandbox.core.error.EngineError
+import com.modlab.sandbox.core.error.runCatchingResult
+import com.modlab.sandbox.core.model.ModuleScope
+import com.modlab.sandbox.core.model.XposedModule
+import com.modlab.sandbox.engine.api.XposedModuleController
+import com.modlab.sandbox.engine.sandbox.path.SandboxPathLayout
+import com.modlab.sandbox.engine.sandbox.persistence.SandboxPersistenceAdapter
+import com.modlab.sandbox.engine.sandbox.pkg.ApkPackageParser
+import com.modlab.sandbox.engine.xposed.DualSourceModuleLoader
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
+import java.io.File
+import javax.inject.Inject
+import javax.inject.Singleton
+
+/**
+ * Production implementation of [XposedModuleController] managing host-installed and locally imported
+ * `libxposed API 102` modules and their per-package scopes via [SandboxPersistenceAdapter].
+ */
+@Singleton
+class ModLabXposedModuleController @Inject constructor(
+    private val persistence: SandboxPersistenceAdapter,
+    private val moduleLoader: DualSourceModuleLoader,
+    private val pathLayout: SandboxPathLayout,
+    private val apkPackageParser: ApkPackageParser,
+    private val dispatchers: DispatcherProvider = DefaultDispatcherProvider,
+    private val logger: ModLabLogger = NoOpModLabLogger,
+) : XposedModuleController {
+    override fun observeModules(): Flow<List<XposedModule>> = persistence.observeModules().map { result ->
+        when (result) {
+            is AppResult.Success -> result.data
+
+            is AppResult.Failure -> {
+                logger.e(
+                    TAG,
+                    "Failed to observe Xposed modules",
+                    mapOf("code" to result.error.code),
+                    result.error.cause,
+                )
+                emptyList()
+            }
+        }
+    }
+
+    override suspend fun refreshHostModules(): AppResult<List<XposedModule>> = withContext(dispatchers.io) {
+        when (val discoveredResult = moduleLoader.discoverHostModules()) {
+            is AppResult.Failure -> discoveredResult
+
+            is AppResult.Success -> {
+                val merged = discoveredResult.data.map { discovered ->
+                    val existing = (persistence.getModule(discovered.module.packageName) as? AppResult.Success)?.data
+                    discovered.module.copy(isEnabled = existing?.isEnabled ?: false)
+                }
+                when (val saveResult = persistence.upsertModules(merged)) {
+                    is AppResult.Failure -> saveResult
+                    is AppResult.Success -> AppResult.Success(merged)
+                }
+            }
+        }
+    }
+
+    override suspend fun importLocalModule(apkPath: String): AppResult<XposedModule> = withContext(dispatchers.io) {
+        val sourceFile = File(apkPath)
+        val parsedArchive = apkPackageParser.parseArchive(apkPath)
+        val resolvedPkg = when (parsedArchive) {
+            is AppResult.Success -> parsedArchive.data.packageName
+            is AppResult.Failure -> sourceFile.nameWithoutExtension
+        }
+        val displayName = (parsedArchive as? AppResult.Success)?.data?.label
+        val versionName = (parsedArchive as? AppResult.Success)?.data?.versionName
+
+        when (val inspected = moduleLoader.inspectLocalApk(sourceFile, resolvedPkg, displayName, versionName)) {
+            is AppResult.Failure -> inspected
+            is AppResult.Success -> stageAndPersistModule(sourceFile, inspected.data.module)
+        }
+    }
+
+    override suspend fun setModuleEnabled(packageName: String, enabled: Boolean): AppResult<Unit> =
+        withContext(dispatchers.io) {
+            val validationError = SandboxPathLayout.validatePackageName(packageName)
+            if (validationError != null) return@withContext AppResult.Failure(validationError)
+
+            when (val updated = persistence.setModuleEnabled(packageName, enabled)) {
+                is AppResult.Failure -> updated
+
+                is AppResult.Success -> if (updated.data) {
+                    AppResult.Success(Unit)
+                } else {
+                    AppResult.Failure(
+                        EngineError.Xposed(
+                            modulePackage = packageName,
+                            code = CODE_MODULE_NOT_FOUND,
+                            message = "Xposed module '$packageName' not found",
+                        ),
+                    )
+                }
+            }
+        }
+
+    override suspend fun updateScopes(modulePackageName: String, scopes: List<ModuleScope>): AppResult<Unit> =
+        withContext(dispatchers.io) {
+            val validationError = SandboxPathLayout.validatePackageName(modulePackageName, "modulePackageName")
+            if (validationError != null) return@withContext AppResult.Failure(validationError)
+
+            if (scopes.isEmpty()) {
+                return@withContext persistence.replaceScopes(modulePackageName, emptyList())
+            }
+            val groupedByUser = scopes.groupBy { it.userId }
+            for ((userId, userScopes) in groupedByUser) {
+                val replaceResult = persistence.replaceScopes(modulePackageName, userScopes, userId)
+                if (replaceResult is AppResult.Failure) return@withContext replaceResult
+            }
+            AppResult.Success(Unit)
+        }
+
+    private suspend fun stageAndPersistModule(
+        sourceFile: File,
+        inspectedModule: XposedModule,
+    ): AppResult<XposedModule> {
+        val pkgName = inspectedModule.packageName
+        val validationError = SandboxPathLayout.validatePackageName(pkgName)
+        if (validationError != null) return AppResult.Failure(validationError)
+
+        val copyResult = runCatchingResult(
+            errorMapper = { cause ->
+                EngineError.Xposed(
+                    modulePackage = pkgName,
+                    code = CODE_MODULE_STAGE_IO,
+                    message = "Failed to copy local module APK into sandbox modules dir: ${cause.message}",
+                    cause = cause,
+                )
+            },
+        ) {
+            val dest = File(pathLayout.moduleApkPath(pkgName))
+            dest.parentFile?.mkdirs()
+            sourceFile.copyTo(dest, overwrite = true)
+            dest.absolutePath
+        }
+        return when (copyResult) {
+            is AppResult.Failure -> copyResult
+
+            is AppResult.Success -> {
+                val stagedModule = inspectedModule.copy(apkPath = copyResult.data)
+                when (val saveResult = persistence.upsertModule(stagedModule)) {
+                    is AppResult.Failure -> saveResult
+                    is AppResult.Success -> AppResult.Success(stagedModule)
+                }
+            }
+        }
+    }
+
+    companion object {
+        private const val TAG = "XposedModuleController"
+        const val CODE_MODULE_NOT_FOUND = "ENG_XP_MODULE_NOT_FOUND"
+        const val CODE_MODULE_STAGE_IO = "ENG_XP_STAGE_IO"
+    }
+}

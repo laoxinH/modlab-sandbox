@@ -1,0 +1,155 @@
+package com.modlab.sandbox.engine.sandbox.bootstrap
+
+import android.app.Application
+import android.content.Context
+import android.content.pm.ProviderInfo
+import com.modlab.sandbox.core.common.reflection.HiddenApiReflector
+import com.modlab.sandbox.core.error.AppResult
+import com.modlab.sandbox.core.error.EngineError
+import com.modlab.sandbox.core.error.runCatchingResult
+import com.modlab.sandbox.engine.sandbox.pkg.VirtualComponentKind
+import com.modlab.sandbox.engine.xposed.GuestModuleLoadRequest
+import com.modlab.sandbox.engine.xposed.ModuleLoadReport
+import com.modlab.sandbox.engine.xposed.XposedRuntimeEngine
+
+/**
+ * Step 5 implementation: initializes LSPlant and loads scoped `libxposed API 102` modules.
+ */
+class DefaultXposedBootstrapStep(private val xposedRuntimeEngine: XposedRuntimeEngine) : XposedBootstrapStep {
+    override fun initializeAndLoadModules(
+        request: GuestBootstrapRequest,
+        environment: GuestEnvironment,
+    ): AppResult<ModuleLoadReport> = when (val initResult = xposedRuntimeEngine.initialize()) {
+        is AppResult.Failure -> initResult
+
+        is AppResult.Success -> {
+            val loadRequest = GuestModuleLoadRequest(
+                targetPackageName = request.packageRecord.packageName,
+                processName = request.packageRecord.packageName,
+                targetAppInfo = environment.applicationInfo,
+                targetClassLoader = environment.classLoader,
+                candidates = request.moduleCandidates,
+                explicitScopes = request.explicitScopes,
+                userId = request.packageRecord.userId,
+                isFirstPackage = true,
+                appComponentFactory = environment.appComponentFactory,
+            )
+            xposedRuntimeEngine.loadModulesForTarget(loadRequest)
+        }
+    }
+}
+
+/**
+ * Step 6 implementation: instantiates guest [Application], attaches isolated [Context],
+ * installs guest `ContentProvider`s, and invokes `Application.onCreate()`.
+ */
+class DefaultGuestApplicationLauncher(
+    private val reflector: HiddenApiReflector = HiddenApiReflector(),
+    private val onApplicationReady: () -> Unit = {},
+) : GuestApplicationLauncher {
+    override fun launchApplication(
+        request: GuestBootstrapRequest,
+        environment: GuestEnvironment,
+    ): AppResult<GuestApplicationSession> = runCatchingResult(
+        errorMapper = { cause ->
+            val pkg = request.packageRecord.packageName
+            EngineError.Process(
+                slotIndex = request.slotIndex,
+                packageName = pkg,
+                code = CODE_APP_LAUNCH_FAILED,
+                message = "Failed to start guest Application for $pkg: ${cause.message}",
+                cause = cause,
+            )
+        },
+    ) {
+        val application = createGuestApplication(environment)
+        attachBaseContext(application, environment.guestContext)
+        val providerCount = installGuestProviders(application, environment)
+        application.onCreate()
+        onApplicationReady()
+        GuestApplicationSession(application = application, installedProviderCount = providerCount)
+    }
+
+    private fun createGuestApplication(environment: GuestEnvironment): Application {
+        val className = environment.packageRecord.applicationClassName?.takeIf { it.isNotBlank() }
+        if (className == null) {
+            return Application()
+        }
+        val factory = environment.appComponentFactory
+        if (factory != null) {
+            return factory.instantiateApplication(environment.classLoader, className)
+        }
+        val appClass = environment.classLoader.loadClass(className)
+        val ctor = appClass.getDeclaredConstructor()
+        ctor.isAccessible = true
+        return ctor.newInstance() as Application
+    }
+
+    private fun attachBaseContext(application: Application, guestContext: Context) {
+        val attachMethodResult = reflector.findMethod(Application::class.java, "attach", Context::class.java)
+        if (attachMethodResult is AppResult.Success) {
+            val invokeResult = reflector.invokeMethod(attachMethodResult.data, application, guestContext)
+            if (invokeResult is AppResult.Success) return
+        }
+        val attachBaseResult = reflector.findMethod(
+            android.content.ContextWrapper::class.java,
+            "attachBaseContext",
+            Context::class.java,
+        )
+        if (attachBaseResult is AppResult.Success) {
+            reflector.invokeMethod(attachBaseResult.data, application, guestContext)
+        }
+    }
+
+    private fun installGuestProviders(application: Application, environment: GuestEnvironment): Int {
+        val providers = buildProviderInfos(environment)
+        return if (providers.isEmpty()) {
+            0
+        } else {
+            invokeInstallContentProviders(application, providers)
+        }
+    }
+
+    private fun buildProviderInfos(environment: GuestEnvironment): List<ProviderInfo> =
+        environment.packageRecord.components
+            .filter { it.kind == VirtualComponentKind.PROVIDER }
+            .map { component ->
+                ProviderInfo().apply {
+                    packageName = component.packageName
+                    name = component.className
+                    processName = component.processName
+                    exported = component.exported
+                    authority = component.authorities.joinToString(separator = ";")
+                    applicationInfo = environment.applicationInfo
+                    enabled = true
+                }
+            }
+
+    private fun invokeInstallContentProviders(application: Application, providers: List<ProviderInfo>): Int {
+        val atClass = (reflector.findClass(ACTIVITY_THREAD_CLASS) as? AppResult.Success)?.data
+        val currentMethod = atClass?.let {
+            (reflector.findMethod(it, "currentActivityThread") as? AppResult.Success)?.data
+        }
+        val activityThread = currentMethod?.let {
+            (reflector.invokeMethod(it, null) as? AppResult.Success)?.data
+        }
+        val installMethod = atClass?.let {
+            val result = reflector.findMethod(
+                it,
+                "installContentProviders",
+                Context::class.java,
+                List::class.java,
+            )
+            (result as? AppResult.Success)?.data
+        }
+        val installed = activityThread != null &&
+            installMethod != null &&
+            reflector.invokeMethod(installMethod, activityThread, application, providers) is AppResult.Success
+        return if (installed) providers.size else 0
+    }
+
+    companion object {
+        const val CODE_APP_LAUNCH_FAILED = "ENG_PROC_APP_START"
+        private const val ACTIVITY_THREAD_CLASS = "android.app.ActivityThread"
+    }
+}
