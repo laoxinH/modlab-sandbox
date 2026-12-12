@@ -7,8 +7,8 @@
 #include <string_view>
 
 #include "elf_symbol_resolver.h"
-#include "inline_hook_engine.h"
 #include "scoped_local_ref.h"
+#include "shadowhook_adapter.h"
 
 namespace {
 
@@ -32,7 +32,7 @@ struct EngineRuntimeState {
     std::mutex init_mutex;
     std::atomic<bool> initialized{false};
     modlab::xposed::ElfSymbolResolver art_resolver;
-    modlab::xposed::InlineHookEngine inline_hooker;
+    modlab::xposed::ShadowHookAdapter inline_hooker;
 };
 
 EngineRuntimeState& GetEngineState() noexcept {
@@ -66,6 +66,9 @@ jint InitializeLsPlantLocked(JNIEnv* env, EngineRuntimeState& state) noexcept {
 #else
     if (!state.art_resolver.Initialize("/libart.so")) {
         return status::kErrLibartNotFound;
+    }
+    if (!state.inline_hooker.Initialize(false)) {
+        return status::kErrLsplantInitFailed;
     }
 
     lsplant::InitInfo info{

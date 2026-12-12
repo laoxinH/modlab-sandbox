@@ -3,6 +3,7 @@ package com.modlab.sandbox.engine.sandbox.di
 import android.content.Context
 import com.modlab.sandbox.core.common.logging.ModLabLogger
 import com.modlab.sandbox.core.common.reflection.HiddenApiReflector
+import com.modlab.sandbox.engine.sandbox.bootstrap.ActivityThreadStateBinder
 import com.modlab.sandbox.engine.sandbox.bootstrap.AndroidGuestFrameworkBridge
 import com.modlab.sandbox.engine.sandbox.bootstrap.DefaultBinderProxyBootstrapStep
 import com.modlab.sandbox.engine.sandbox.bootstrap.DefaultGuestApplicationLauncher
@@ -147,11 +148,13 @@ object SandboxEngineModule {
         packageStore: VirtualPackageStore,
         componentResolver: VirtualComponentResolver,
         reflector: HiddenApiReflector,
+        stateBinder: ActivityThreadStateBinder,
     ): DefaultGuestEnvironmentBuilder = DefaultGuestEnvironmentBuilder(
         hostContext = context,
         packageStore = packageStore,
         componentResolver = componentResolver,
         frameworkBridge = AndroidGuestFrameworkBridge(reflector),
+        stateBinder = stateBinder,
     )
 
     @Provides
@@ -163,6 +166,7 @@ object SandboxEngineModule {
         xposedRuntimeEngine: XposedRuntimeEngine,
         diagnosticsProvider: ModLabEngineDiagnosticsProvider,
         reflector: HiddenApiReflector,
+        stateBinder: ActivityThreadStateBinder,
     ): GuestProcessBootstrapper = GuestProcessBootstrapper(
         hiddenApiStep = DefaultHiddenApiExemptionStep(),
         nativeIoStep = DefaultNativeIoBootstrapStep(nativeIoClient),
@@ -171,6 +175,7 @@ object SandboxEngineModule {
         xposedStep = DefaultXposedBootstrapStep(xposedRuntimeEngine),
         applicationLauncher = DefaultGuestApplicationLauncher(
             reflector = reflector,
+            stateBinder = stateBinder,
             onApplicationReady = { binderStep.markGuestApplicationReady(true) },
         ),
         telemetrySink = diagnosticsProvider,

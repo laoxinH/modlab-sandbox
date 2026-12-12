@@ -45,6 +45,7 @@ class DefaultXposedBootstrapStep(private val xposedRuntimeEngine: XposedRuntimeE
  */
 class DefaultGuestApplicationLauncher(
     private val reflector: HiddenApiReflector = HiddenApiReflector(),
+    private val stateBinder: ActivityThreadStateBinder = ActivityThreadStateBinder(),
     private val onApplicationReady: () -> Unit = {},
 ) : GuestApplicationLauncher {
     override fun launchApplication(
@@ -64,6 +65,14 @@ class DefaultGuestApplicationLauncher(
     ) {
         val application = createGuestApplication(environment)
         attachBaseContext(application, environment.guestContext)
+        val bindResult = stateBinder.bindApplicationState(
+            loadedApk = environment.loadedApk,
+            application = application,
+            guestContext = environment.guestContext,
+        )
+        if (bindResult is AppResult.Failure) {
+            throw IllegalStateException(bindResult.error.message, bindResult.error.cause)
+        }
         val providerCount = installGuestProviders(application, environment)
         application.onCreate()
         onApplicationReady()

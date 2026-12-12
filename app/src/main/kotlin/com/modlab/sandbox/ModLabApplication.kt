@@ -1,7 +1,85 @@
 package com.modlab.sandbox
 
 import android.app.Application
+import android.content.Context
+import com.modlab.sandbox.core.common.HiddenApiBridge
+import com.modlab.sandbox.core.common.logging.ModLabLogger
+import com.modlab.sandbox.core.error.AppResult
+import com.modlab.sandbox.engine.sandbox.bootstrap.GuestSlotRuntimeCoordinator
+import com.modlab.sandbox.engine.sandbox.ipc.ProcessRole
+import com.modlab.sandbox.engine.sandbox.ipc.SandboxHostBridgeRegistry
+import com.modlab.sandbox.engine.sandbox.ipc.SandboxHostIpcBridge
+import dagger.Lazy
 import dagger.hilt.android.HiltAndroidApp
+import javax.inject.Inject
+
+/**
+ * Pure testable router separating Host UI process initialization from `:p0`..`:p15` guest slot
+ * early hook installation.
+ */
+object ApplicationProcessRouter {
+    fun onAttachBaseContext(processName: String?, hostPackageName: String, exemptHiddenApis: () -> Unit): ProcessRole {
+        val role = ProcessRole.resolve(processName, hostPackageName)
+        if (role is ProcessRole.GuestSlot) {
+            exemptHiddenApis()
+        }
+        return role
+    }
+
+    fun onCreate(role: ProcessRole, onHostMain: () -> Unit, onGuestSlot: (Int) -> Unit) {
+        when (role) {
+            ProcessRole.HostMain -> onHostMain()
+            is ProcessRole.GuestSlot -> onGuestSlot(role.slotIndex)
+            is ProcessRole.Auxiliary -> Unit
+        }
+    }
+}
 
 @HiltAndroidApp
-class ModLabApplication : Application()
+class ModLabApplication : Application() {
+    @Inject
+    lateinit var hostIpcBridge: Lazy<SandboxHostIpcBridge>
+
+    @Inject
+    lateinit var guestSlotRuntimeCoordinator: Lazy<GuestSlotRuntimeCoordinator>
+
+    @Inject
+    lateinit var logger: ModLabLogger
+
+    private var processRole: ProcessRole = ProcessRole.HostMain
+
+    override fun attachBaseContext(base: Context) {
+        super.attachBaseContext(base)
+        processRole = ApplicationProcessRouter.onAttachBaseContext(
+            processName = getProcessName(),
+            hostPackageName = base.packageName,
+            exemptHiddenApis = { HiddenApiBridge.exemptAll() },
+        )
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        ApplicationProcessRouter.onCreate(
+            role = processRole,
+            onHostMain = {
+                SandboxHostBridgeRegistry.activeBridge = hostIpcBridge.get()
+                logger.i(TAG, "Host main process initialized and IPC bridge registered")
+            },
+            onGuestSlot = { slotIndex ->
+                val result = guestSlotRuntimeCoordinator.get().installEarlyHooks(slotIndex)
+                if (result is AppResult.Failure) {
+                    logger.e(
+                        TAG,
+                        "Failed to install early guest slot hooks",
+                        mapOf("slot" to slotIndex.toString(), "code" to result.error.code),
+                        result.error.cause,
+                    )
+                }
+            },
+        )
+    }
+
+    companion object {
+        private const val TAG = "ModLabApplication"
+    }
+}

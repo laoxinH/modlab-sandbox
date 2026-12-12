@@ -109,22 +109,24 @@ class SandboxCoreCoordinator(
         packageName: String,
         userId: Int = VirtualApp.DEFAULT_USER_ID,
         activityClassName: String? = null,
+        beforeStartStub: (suspend (Int) -> Unit)? = null,
     ): AppResult<StubLaunchPlan> = when (val pkgResult = packageStore.requirePackage(packageName, userId)) {
         is AppResult.Failure -> pkgResult
-        is AppResult.Success -> launchResolvedPackage(pkgResult.data, activityClassName, userId)
+        is AppResult.Success -> launchResolvedPackage(pkgResult.data, activityClassName, userId, beforeStartStub)
     }
 
     private suspend fun launchResolvedPackage(
         pkgRecord: VirtualPackageRecord,
         activityClassName: String?,
         userId: Int,
+        beforeStartStub: (suspend (Int) -> Unit)?,
     ): AppResult<StubLaunchPlan> =
         when (val targetResult = resolveTargetActivity(pkgRecord, activityClassName, userId)) {
             is AppResult.Failure -> targetResult
 
             is AppResult.Success -> when (val slotResult = slotPool.acquireSlot(pkgRecord.packageName, userId)) {
                 is AppResult.Failure -> slotResult
-                is AppResult.Success -> finalizeLaunch(pkgRecord, targetResult.data, slotResult.data)
+                is AppResult.Success -> finalizeLaunch(pkgRecord, targetResult.data, slotResult.data, beforeStartStub)
             }
         }
 
@@ -149,8 +151,10 @@ class SandboxCoreCoordinator(
         pkgRecord: VirtualPackageRecord,
         targetComponent: VirtualComponentRecord,
         allocation: SlotAllocation,
+        beforeStartStub: (suspend (Int) -> Unit)? = null,
     ): AppResult<StubLaunchPlan> {
         registerPackageProviders(pkgRecord, allocation.slotIndex)
+        beforeStartStub?.invoke(allocation.slotIndex)
         val rawIntent = processLauncher.createTargetActivityIntent(pkgRecord.packageName, targetComponent.className)
         val rewriteResult = intentRewriter.rewriteActivityIntent(
             targetIntent = rawIntent,

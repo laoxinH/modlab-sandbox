@@ -144,6 +144,7 @@ class DefaultGuestEnvironmentBuilder(
     private val packageStore: VirtualPackageStore,
     private val componentResolver: VirtualComponentResolver,
     private val frameworkBridge: GuestFrameworkBridge = AndroidGuestFrameworkBridge(),
+    private val stateBinder: ActivityThreadStateBinder = ActivityThreadStateBinder(),
 ) : GuestEnvironmentBuilder {
     override fun buildEnvironment(request: GuestBootstrapRequest): AppResult<GuestEnvironment> {
         val record = request.packageRecord
@@ -170,8 +171,15 @@ class DefaultGuestEnvironmentBuilder(
         appInfo: ApplicationInfo,
         classLoader: ClassLoader,
         loadedApk: Any?,
-    ): AppResult<GuestEnvironment> =
-        when (val ctxResult = frameworkBridge.createIsolatedContext(loadedApk, hostContext)) {
+    ): AppResult<GuestEnvironment> {
+        val bindResult = stateBinder.bindLoadedApkState(
+            loadedApk = loadedApk,
+            applicationInfo = appInfo,
+            classLoader = classLoader,
+            processName = record.packageName,
+        )
+        if (bindResult is AppResult.Failure) return bindResult
+        return when (val ctxResult = frameworkBridge.createIsolatedContext(loadedApk, hostContext)) {
             is AppResult.Failure -> ctxResult
 
             is AppResult.Success -> {
@@ -188,6 +196,7 @@ class DefaultGuestEnvironmentBuilder(
                 )
             }
         }
+    }
 
     private fun instantiateAppComponentFactory(className: String?, classLoader: ClassLoader): AppComponentFactory? {
         if (className.isNullOrBlank()) return null

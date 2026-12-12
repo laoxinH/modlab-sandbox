@@ -24,12 +24,19 @@ android {
             version = "3.22.1"
         }
     }
+
+    packaging {
+        jniLibs {
+            excludes += listOf("**/libshadowhook.so", "**/libshadowhook_nothing.so")
+        }
+    }
 }
 
 dependencies {
     api(projects.core.model)
     api(projects.core.error)
     implementation(projects.core.common)
+    implementation(libs.bytedance.shadowhook)
     implementation(libs.lsposed.lsplant.standalone)
     api(libs.libxposed.api)
 }

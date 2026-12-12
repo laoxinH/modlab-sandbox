@@ -7,6 +7,7 @@ import com.modlab.sandbox.core.common.logging.NoOpModLabLogger
 import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.core.model.VirtualApp
 import com.modlab.sandbox.engine.api.SandboxAppController
+import com.modlab.sandbox.engine.sandbox.ipc.SandboxLaunchSnapshotPublisher
 import com.modlab.sandbox.engine.sandbox.path.SandboxPathLayout
 import com.modlab.sandbox.engine.sandbox.persistence.SandboxPersistenceAdapter
 import com.modlab.sandbox.engine.sandbox.pkg.VirtualPackageStore
@@ -29,6 +30,7 @@ class ModLabSandboxAppController @Inject constructor(
     private val coreCoordinator: SandboxCoreCoordinator,
     private val dispatchers: DispatcherProvider = DefaultDispatcherProvider,
     private val logger: ModLabLogger = NoOpModLabLogger,
+    private val snapshotPublisher: SandboxLaunchSnapshotPublisher = SandboxLaunchSnapshotPublisher { _, _, _ -> },
 ) : SandboxAppController {
     override fun observeInstalledApps(userId: Int): Flow<List<VirtualApp>> = combine(
         persistence.observeApps(userId),
@@ -88,7 +90,14 @@ class ModLabSandboxAppController @Inject constructor(
         val hydrated = ensurePackageLoaded(packageName, userId)
         if (hydrated is AppResult.Failure) return@withContext hydrated
 
-        when (val launchResult = coreCoordinator.prepareAndLaunchActivity(packageName, userId)) {
+        val launchResult = coreCoordinator.prepareAndLaunchActivity(
+            packageName = packageName,
+            userId = userId,
+            beforeStartStub = { slotIndex ->
+                snapshotPublisher.publishLaunchSnapshot(packageName, userId, slotIndex)
+            },
+        )
+        when (launchResult) {
             is AppResult.Failure -> launchResult
             is AppResult.Success -> AppResult.Success(Unit)
         }

@@ -1,0 +1,205 @@
+package com.modlab.sandbox.engine.sandbox.ipc
+
+import com.modlab.sandbox.core.common.logging.ModLabLogger
+import com.modlab.sandbox.core.common.logging.NoOpModLabLogger
+import com.modlab.sandbox.core.error.AppResult
+import com.modlab.sandbox.core.error.EngineError
+import com.modlab.sandbox.core.model.ModuleScope
+import com.modlab.sandbox.core.model.XposedModule
+import com.modlab.sandbox.engine.binder.BinderHealthSnapshot
+import com.modlab.sandbox.engine.binder.BinderInstallReport
+import com.modlab.sandbox.engine.nativeio.NativeIoStatus
+import com.modlab.sandbox.engine.sandbox.bootstrap.BootstrapTelemetrySink
+import com.modlab.sandbox.engine.sandbox.controller.SandboxPackageInstaller
+import com.modlab.sandbox.engine.sandbox.path.SandboxPathLayout
+import com.modlab.sandbox.engine.sandbox.persistence.SandboxPersistenceAdapter
+import com.modlab.sandbox.engine.sandbox.pkg.VirtualPackageRecord
+import com.modlab.sandbox.engine.sandbox.pkg.VirtualPackageStore
+import com.modlab.sandbox.engine.sandbox.process.SandboxCoreCoordinator
+import com.modlab.sandbox.engine.xposed.ModuleLoadReport
+import kotlinx.coroutines.flow.first
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+
+/**
+ * Publishes launch snapshot configs before the host starts a `:p0`..`:p15` Stub Activity.
+ */
+fun interface SandboxLaunchSnapshotPublisher {
+    suspend fun publishLaunchSnapshot(packageName: String, userId: Int, slotIndex: Int)
+}
+
+/**
+ * Host-process IPC service handler backing [SandboxIpcProvider].
+ *
+ * Pure Kotlin + injected dependencies so all cross-process sync paths are 100% JVM unit-testable.
+ */
+class SandboxHostIpcBridge(
+    private val hostPackageName: String,
+    private val hostUid: Int,
+    private val pathLayout: SandboxPathLayout,
+    private val packageStore: VirtualPackageStore,
+    private val packageInstaller: SandboxPackageInstaller,
+    private val persistence: SandboxPersistenceAdapter,
+    private val coreCoordinator: SandboxCoreCoordinator,
+    private val telemetrySink: BootstrapTelemetrySink,
+    private val snapshotStore: SandboxLaunchSnapshotStore,
+    private val logger: ModLabLogger = NoOpModLabLogger,
+    private val json: Json = Json { ignoreUnknownKeys = true },
+) : SandboxLaunchSnapshotPublisher {
+    override suspend fun publishLaunchSnapshot(packageName: String, userId: Int, slotIndex: Int) {
+        prepareAndFetchLaunchBundle(packageName, userId, slotIndex)
+    }
+    suspend fun prepareAndFetchLaunchBundle(
+        targetPackageName: String,
+        userId: Int,
+        slotIndex: Int,
+        debugLogging: Boolean = false,
+    ): AppResult<GuestLaunchBundle> {
+        val pkgResult = resolveOrHydratePackage(targetPackageName, userId)
+        if (pkgResult is AppResult.Failure) return pkgResult
+        val pkgRecord = (pkgResult as AppResult.Success).data
+
+        val modules = loadEnabledModules()
+        val scopes = loadScopesForTarget(targetPackageName, userId)
+        val bundle = GuestLaunchBundle(
+            slotIndex = slotIndex,
+            sandboxRoot = pathLayout.sandboxRoot,
+            hostPackageName = hostPackageName,
+            hostUid = hostUid,
+            packageRecord = pkgRecord.toDto(),
+            moduleCandidates = modules.map { it.toDto() },
+            explicitScopes = scopes.map { it.toDto() },
+            debugLogging = debugLogging,
+        )
+        snapshotStore.write(bundle)
+        return AppResult.Success(bundle)
+    }
+
+    suspend fun handleFetchLaunchConfigJson(
+        targetPackageName: String,
+        userId: Int,
+        slotIndex: Int,
+    ): AppResult<String> = when (val res = prepareAndFetchLaunchBundle(targetPackageName, userId, slotIndex)) {
+        is AppResult.Failure -> res
+        is AppResult.Success -> AppResult.Success(json.encodeToString(res.data))
+    }
+
+    suspend fun handleSlotHeartbeat(payload: SlotHeartbeatPayload): AppResult<Unit> {
+        logger.i(
+            TAG,
+            "Received guest slot heartbeat",
+            mapOf(
+                "slot" to payload.slotIndex.toString(),
+                "packageName" to payload.packageName,
+                "pid" to payload.pid.toString(),
+            ),
+        )
+        return when (val result = coreCoordinator.markSlotProcessRunning(payload.slotIndex, payload.pid)) {
+            is AppResult.Failure -> result
+            is AppResult.Success -> AppResult.Success(Unit)
+        }
+    }
+
+    fun handleGuestTelemetry(payload: GuestTelemetryPayload): AppResult<Unit> {
+        telemetrySink.onHiddenApiExempted(payload.hiddenApiExempted)
+        telemetrySink.onNativeIoUpdated(
+            NativeIoStatus(
+                libraryLoaded = payload.nativeIoReady,
+                initialized = payload.nativeIoReady,
+                interceptionEnabled = payload.nativeIoReady,
+                backendName = payload.nativeIoBackend,
+                activeHookCount = payload.activeHookCount,
+                ruleCount = payload.ruleCount,
+            ),
+        )
+        telemetrySink.onBinderProxiesInstalled(
+            BinderInstallReport(
+                results = emptyMap(),
+                healthSnapshot = BinderHealthSnapshot(
+                    totalCount = payload.activeBinderProxyCount,
+                    installedCount = payload.activeBinderProxyCount,
+                    degradedCount = 0,
+                    failedCount = 0,
+                    totalInvocations = 0L,
+                    totalErrors = 0L,
+                    services = emptyList(),
+                ),
+            ),
+        )
+        telemetrySink.onXposedReady(
+            ready = payload.xposedReady,
+            report = ModuleLoadReport(
+                loadedModulePackages = payload.loadedModulePackages,
+                failures = emptyList(),
+            ),
+        )
+        return AppResult.Success(Unit)
+    }
+
+    private suspend fun resolveOrHydratePackage(packageName: String, userId: Int): AppResult<VirtualPackageRecord> {
+        packageStore.get(packageName, userId)?.let { return AppResult.Success(it) }
+        return when (val hydrated = packageInstaller.hydrateInstalledPackage(packageName, userId)) {
+            is AppResult.Failure -> hydrated
+
+            is AppResult.Success -> when (val put = packageStore.put(hydrated.data)) {
+                is AppResult.Failure -> put
+                is AppResult.Success -> AppResult.Success(hydrated.data)
+            }
+        }
+    }
+
+    private suspend fun loadEnabledModules(): List<XposedModule> =
+        when (val result = persistence.observeModules().first()) {
+            is AppResult.Success -> result.data.filter { it.isEnabled }
+
+            is AppResult.Failure -> {
+                logger.w(TAG, "Failed to read enabled Xposed modules for guest IPC", mapOf("code" to result.error.code))
+                emptyList()
+            }
+        }
+
+    private suspend fun loadScopesForTarget(targetPackageName: String, userId: Int): List<ModuleScope> =
+        when (val result = persistence.getScopesForTarget(targetPackageName, userId)) {
+            is AppResult.Success -> result.data
+
+            is AppResult.Failure -> {
+                logger.w(
+                    TAG,
+                    "Failed to read module scopes for guest IPC",
+                    mapOf("packageName" to targetPackageName, "code" to result.error.code),
+                )
+                emptyList()
+            }
+        }
+
+    fun decodeHeartbeat(payloadJson: String): AppResult<SlotHeartbeatPayload> =
+        decodeJson(payloadJson, SandboxIpcContract.METHOD_REPORT_SLOT_HEARTBEAT)
+
+    fun decodeTelemetry(payloadJson: String): AppResult<GuestTelemetryPayload> =
+        decodeJson(payloadJson, SandboxIpcContract.METHOD_REPORT_TELEMETRY)
+
+    private inline fun <reified T> decodeJson(raw: String, methodName: String): AppResult<T> =
+        com.modlab.sandbox.core.error.runCatchingResult(
+            errorMapper = { cause ->
+                EngineError.Binder(
+                    serviceName = "SandboxIpcProvider",
+                    methodName = methodName,
+                    code = CODE_IPC_PAYLOAD_INVALID,
+                    message = "Invalid IPC JSON payload for $methodName: ${cause.message}",
+                    cause = cause,
+                )
+            },
+        ) {
+            json.decodeFromString<T>(raw)
+        }
+
+    companion object {
+        const val CODE_IPC_PAYLOAD_INVALID = "ENG_BINDER_IPC_JSON"
+        private const val TAG = "SandboxHostIpc"
+    }
+}
+
+object SandboxHostBridgeRegistry {
+    @Volatile
+    var activeBridge: SandboxHostIpcBridge? = null
+}

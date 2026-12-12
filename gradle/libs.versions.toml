@@ -17,6 +17,7 @@ datastore = "1.1.2"
 
 # Engine & Native
 bytehook = "1.1.2"
+shadowhook = "2.0.1"
 lsplant = "6.4"
 hiddenApiBypass = "6.2"
 libxposedApi = "102.0.0"
@@ -77,6 +78,7 @@ androidx-room-compiler = { group = "androidx.room", name = "room-compiler", vers
 
 # Engine Core Dependencies
 bytedance-bytehook = { group = "com.bytedance", name = "bytehook", version.ref = "bytehook" }
+bytedance-shadowhook = { group = "com.bytedance.android", name = "shadowhook", version.ref = "shadowhook" }
 lsposed-lsplant-standalone = { group = "org.lsposed.lsplant", name = "lsplant-standalone", version.ref = "lsplant" }
 lsposed-hiddenapibypass = { group = "org.lsposed.hiddenapibypass", name = "hiddenapibypass", version.ref = "hiddenApiBypass" }
 libxposed-api = { group = "io.github.libxposed", name = "api", version.ref = "libxposedApi" }
