@@ -4,6 +4,7 @@ import androidx.compose.runtime.Immutable
 import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.core.error.ModLabError
 import com.modlab.sandbox.core.model.HostInstalledApp
+import com.modlab.sandbox.core.model.IconBadgePolicy
 import com.modlab.sandbox.core.model.VirtualApp
 import kotlinx.serialization.Serializable
 
@@ -61,6 +62,8 @@ data class AppsUiState(
     val hostPicker: HostImportPickerState = HostImportPickerState(),
     val apps: List<VirtualApp> = emptyList(),
     val filter: AppFilter = AppFilter.ALL,
+    val searchQuery: String = "",
+    val iconBadgePolicy: IconBadgePolicy = IconBadgePolicy(),
     val busyInstances: Set<String> = emptySet(),
     val pendingUninstallApp: VirtualApp? = null,
     val pendingCloneSourceApp: VirtualApp? = null,
@@ -75,11 +78,26 @@ data class AppsUiState(
     val stoppedApps: List<VirtualApp>
         get() = apps.filterNot { it.isRunning }
 
+    val isSearchActive: Boolean
+        get() = searchQuery.isNotBlank()
+
     val filteredApps: List<VirtualApp>
-        get() = when (filter) {
-            AppFilter.ALL -> apps
-            AppFilter.RUNNING -> runningApps
-            AppFilter.STOPPED -> stoppedApps
+        get() {
+            val byFilter = when (filter) {
+                AppFilter.ALL -> apps
+                AppFilter.RUNNING -> runningApps
+                AppFilter.STOPPED -> stoppedApps
+            }
+            val query = searchQuery.trim()
+            return if (query.isEmpty()) {
+                byFilter
+            } else {
+                byFilter.filter { app ->
+                    app.label.contains(query, ignoreCase = true) ||
+                        app.displayAlias.orEmpty().contains(query, ignoreCase = true) ||
+                        app.packageName.contains(query, ignoreCase = true)
+                }
+            }
         }
 
     val runningCount: Int
@@ -138,6 +156,8 @@ sealed interface AppsUiEvent {
     data object ConfirmUninstall : AppsUiEvent
 
     data class SelectFilter(val filter: AppFilter) : AppsUiEvent
+
+    data class UpdateSearchQuery(val query: String) : AppsUiEvent
 
     data object DismissErrorBanner : AppsUiEvent
 

@@ -14,12 +14,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.DataObject
-import androidx.compose.material.icons.rounded.ExpandLess
-import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -34,6 +28,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
+import com.modlab.sandbox.core.designsystem.icon.ModLabIcons
 import com.modlab.sandbox.core.designsystem.theme.ModLabSpacing
 import com.modlab.sandbox.feature.diagnostics.DiagnosticsUiEvent
 import com.modlab.sandbox.feature.diagnostics.DiagnosticsUiState
@@ -82,7 +77,7 @@ private fun JsonPreviewHeader(hasJson: Boolean, isExpanded: Boolean, onToggleExp
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(
-                imageVector = Icons.Rounded.DataObject,
+                imageVector = ModLabIcons.DataObject,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.primary,
             )
@@ -97,7 +92,7 @@ private fun JsonPreviewHeader(hasJson: Boolean, isExpanded: Boolean, onToggleExp
                 onCheckedChange = { onToggleExpanded() },
             ) {
                 Icon(
-                    imageVector = if (isExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                    imageVector = if (isExpanded) ModLabIcons.ExpandLess else ModLabIcons.ExpandMore,
                     contentDescription = if (isExpanded) "收起预览" else "展开预览",
                 )
                 Text(
@@ -178,14 +173,14 @@ private fun JsonQuickActionRow(onEvent: (DiagnosticsUiEvent) -> Unit) {
         horizontalArrangement = Arrangement.End,
     ) {
         TextButton(onClick = { onEvent(DiagnosticsUiEvent.CopyDiagnosticJson) }) {
-            Icon(imageVector = Icons.Rounded.ContentCopy, contentDescription = null)
+            Icon(imageVector = ModLabIcons.ContentCopy, contentDescription = null)
             Text(
                 text = "复制 JSON",
                 modifier = Modifier.padding(start = ModLabSpacing.ExtraSmall),
             )
         }
         TextButton(onClick = { onEvent(DiagnosticsUiEvent.ShareDiagnosticJson) }) {
-            Icon(imageVector = Icons.Rounded.Share, contentDescription = null)
+            Icon(imageVector = ModLabIcons.Share, contentDescription = null)
             Text(
                 text = "系统分享",
                 modifier = Modifier.padding(start = ModLabSpacing.ExtraSmall),

@@ -8,9 +8,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -18,6 +15,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ContainedLoadingIndicator
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -27,6 +25,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
+import com.modlab.sandbox.core.designsystem.icon.ModLabIcons
 import com.modlab.sandbox.core.designsystem.theme.ModLabSpacing
 import com.modlab.sandbox.core.model.VirtualApp
 
@@ -76,7 +75,7 @@ fun AppsEmptyState(
                 contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Apps,
+                    imageVector = ModLabIcons.Apps,
                     contentDescription = null,
                     modifier = Modifier.padding(ModLabSpacing.Medium),
                 )
@@ -103,12 +102,75 @@ fun AppsEmptyState(
             } else {
                 Button(onClick = onImportApk, enabled = !isImporting) {
                     Icon(
-                        imageVector = Icons.Rounded.Add,
+                        imageVector = ModLabIcons.Add,
                         contentDescription = null,
                         modifier = Modifier.size(ButtonDefaults.IconSize),
                     )
                     Spacer(modifier = Modifier.width(ButtonDefaults.IconSpacing))
                     Text(text = if (isImporting) "正在导入应用..." else "导入应用")
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+fun AppsSearchEmptyState(
+    searchQuery: String,
+    onClearSearch: () -> Unit,
+    hasActiveFilter: Boolean = false,
+    onResetFilter: () -> Unit = {},
+    modifier: Modifier = Modifier,
+) {
+    Card(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(vertical = ModLabSpacing.Large),
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(ModLabSpacing.Large),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(ModLabSpacing.Medium),
+        ) {
+            Surface(
+                shape = MaterialTheme.shapes.extraLarge,
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+            ) {
+                Icon(
+                    imageVector = ModLabIcons.Search,
+                    contentDescription = null,
+                    modifier = Modifier.padding(ModLabSpacing.Medium),
+                )
+            }
+            Text(
+                text = "未找到匹配的应用",
+                style = MaterialTheme.typography.titleLargeEmphasized,
+                textAlign = TextAlign.Center,
+            )
+            Text(
+                text = "未找到与「${searchQuery.trim()}」匹配的沙盒应用，可尝试更换关键词或清除搜索。",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+            FilledTonalButton(onClick = onClearSearch) {
+                Icon(
+                    imageVector = ModLabIcons.Close,
+                    contentDescription = null,
+                    modifier = Modifier.size(ButtonDefaults.IconSize),
+                )
+                Spacer(modifier = Modifier.width(ButtonDefaults.IconSpacing))
+                Text(text = "清除搜索")
+            }
+            if (hasActiveFilter) {
+                TextButton(onClick = onResetFilter) {
+                    Text(text = "显示全部应用")
                 }
             }
         }

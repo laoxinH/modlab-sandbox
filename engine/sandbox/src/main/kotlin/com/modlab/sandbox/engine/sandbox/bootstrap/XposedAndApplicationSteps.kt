@@ -10,6 +10,7 @@ import com.modlab.sandbox.core.error.EngineError
 import com.modlab.sandbox.core.error.runCatchingResult
 import com.modlab.sandbox.engine.sandbox.pkg.VirtualComponentKind
 import com.modlab.sandbox.engine.sandbox.pkg.VirtualMetaEntry
+import com.modlab.sandbox.engine.sandbox.stub.StubRuntimeHooks
 import com.modlab.sandbox.engine.xposed.GuestModuleLoadRequest
 import com.modlab.sandbox.engine.xposed.ModuleLoadReport
 import com.modlab.sandbox.engine.xposed.XposedRuntimeEngine
@@ -43,7 +44,7 @@ class DefaultXposedBootstrapStep(private val xposedRuntimeEngine: XposedRuntimeE
             is AppResult.Success -> {
                 val loadRequest = GuestModuleLoadRequest(
                     targetPackageName = request.packageRecord.packageName,
-                    processName = request.packageRecord.packageName,
+                    processName = request.resolvedProcessName,
                     targetAppInfo = environment.applicationInfo,
                     targetClassLoader = environment.classLoader,
                     candidates = request.moduleCandidates,
@@ -90,6 +91,20 @@ class DefaultGuestApplicationLauncher(
             hostUid = request.hostUid,
             reflector = reflector,
         )
+        GuestTaskDescriptionPatcher.installTaskDescriptionPatcher(
+            application = application,
+            label = GuestTaskDescriptionPatcher.formatTaskLabel(
+                appLabel = request.appLabel.ifBlank { request.packageRecord.label },
+                displayAlias = request.displayAlias,
+                userId = request.packageRecord.userId,
+                fallbackPackage = request.packageRecord.packageName,
+            ),
+            iconPath = request.iconPath,
+            badgePolicy = request.resolvedIconBadgePolicy(),
+            onLastActivityFinished = {
+                StubRuntimeHooks.lifecycleHook?.onStubActivityFinished(request.slotIndex)
+            },
+        )
         val bindResult = stateBinder.bindApplicationState(
             loadedApk = environment.loadedApk,
             application = application,
@@ -98,7 +113,7 @@ class DefaultGuestApplicationLauncher(
         if (bindResult is AppResult.Failure) {
             throw IllegalStateException(bindResult.error.message, bindResult.error.cause)
         }
-        val providerCount = installGuestProviders(application, environment)
+        val providerCount = installGuestProviders(application, environment, request.resolvedProcessName)
         application.onCreate()
         onApplicationReady()
         GuestApplicationSession(application = application, installedProviderCount = providerCount)
@@ -135,8 +150,12 @@ class DefaultGuestApplicationLauncher(
         }
     }
 
-    private fun installGuestProviders(application: Application, environment: GuestEnvironment): Int {
-        val providers = buildProviderInfos(environment)
+    private fun installGuestProviders(
+        application: Application,
+        environment: GuestEnvironment,
+        targetProcessName: String,
+    ): Int {
+        val providers = buildProviderInfos(environment, targetProcessName)
         return if (providers.isEmpty()) {
             0
         } else {
@@ -144,15 +163,32 @@ class DefaultGuestApplicationLauncher(
         }
     }
 
-    private fun buildProviderInfos(environment: GuestEnvironment): List<ProviderInfo> =
-        environment.packageRecord.components
-            .filter { it.kind == VirtualComponentKind.PROVIDER }
+    internal fun buildProviderInfos(
+        environment: GuestEnvironment,
+        targetProcessName: String = environment.packageRecord.packageName,
+    ): List<ProviderInfo> {
+        val pkgName = environment.packageRecord.packageName
+        val expectedProcess = com.modlab.sandbox.engine.sandbox.process.ProcessSlotPool.normalizeProcessName(
+            pkgName,
+            targetProcessName,
+        )
+        return environment.packageRecord.components
+            .filter { component ->
+                component.kind == VirtualComponentKind.PROVIDER &&
+                    com.modlab.sandbox.engine.sandbox.process.ProcessSlotPool.normalizeProcessName(
+                        pkgName,
+                        component.processName,
+                    ) == expectedProcess
+            }
             .sortedByDescending { it.initOrder }
             .map { component ->
                 ProviderInfo().apply {
                     packageName = component.packageName
                     name = component.className
-                    processName = component.processName
+                    processName = com.modlab.sandbox.engine.sandbox.process.ProcessSlotPool.normalizeProcessName(
+                        pkgName,
+                        component.processName,
+                    )
                     exported = component.exported
                     authority = component.authorities.joinToString(separator = ";")
                     flags = component.flags
@@ -166,6 +202,7 @@ class DefaultGuestApplicationLauncher(
                     enabled = true
                 }
             }
+    }
 
     private fun List<VirtualMetaEntry>.toProviderMetaBundle(): Bundle? {
         if (isEmpty()) return null

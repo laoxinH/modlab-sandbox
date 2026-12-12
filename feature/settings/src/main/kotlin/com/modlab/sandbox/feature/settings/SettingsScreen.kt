@@ -13,8 +13,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
@@ -33,12 +31,14 @@ import com.modlab.sandbox.core.data.preferences.ThemeMode
 import com.modlab.sandbox.core.data.preferences.UserPreferences
 import com.modlab.sandbox.core.designsystem.components.ModLabErrorBanner
 import com.modlab.sandbox.core.designsystem.components.ModLabTopAppBar
+import com.modlab.sandbox.core.designsystem.icon.ModLabIcons
 import com.modlab.sandbox.core.designsystem.theme.ModLabSpacing
 import com.modlab.sandbox.core.designsystem.theme.ModLabTheme
 import com.modlab.sandbox.core.model.StealthPolicy
 import com.modlab.sandbox.engine.api.EngineHealthSnapshot
 import com.modlab.sandbox.feature.settings.components.AppearanceSettingsSection
 import com.modlab.sandbox.feature.settings.components.EngineSettingsSection
+import com.modlab.sandbox.feature.settings.components.IconBadgeSettingsSection
 import com.modlab.sandbox.feature.settings.components.PublicStorageSettingsSection
 import com.modlab.sandbox.feature.settings.components.RuntimeAboutSection
 import com.modlab.sandbox.feature.settings.components.StealthSettingsSection
@@ -69,7 +69,7 @@ fun SettingsScreen(
                         enabled = !uiState.isUpdating,
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.RestartAlt,
+                            imageVector = ModLabIcons.RestartAlt,
                             contentDescription = "恢复默认设置",
                         )
                     }
@@ -132,6 +132,13 @@ private fun SettingsContentList(
                     onEvent = onEvent,
                 )
             }
+        }
+        item(key = "icon_badge_section") {
+            IconBadgeSettingsSection(
+                iconBadgePolicy = uiState.iconBadgePolicy,
+                isUpdating = uiState.isUpdating,
+                onEvent = onEvent,
+            )
         }
         item(key = "engine_section") {
             EngineSettingsSection(

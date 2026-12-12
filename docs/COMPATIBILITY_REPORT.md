@@ -73,8 +73,16 @@
 
 ---
 
-## 5. 后续演进方向（Phase 3A 规划）
+## 5. Phase 3（3A / 3B / 3C）R8 混淆包与体验闭环真机验收（`v0.4.0-phase3`）
 
-1. **Release 构建（R8 混淆/资源压缩）与包体瘦身闭环**：补全全模块 `consumer-rules.pro`/`proguard-rules.pro`，优化 `material-icons-extended` 体积并在 Android 17 真机跑通 Release 构建全回归。
-2. **Xposed 模块运行时日志实时回流**：通过 IPC 环形缓冲将 `libxposed 102` 模块日志回流宿主，提供可过滤、复制与清空的 M3 Expressive 日志视图。
-3. **多进程客体与跨槽 `ContentProvider` 进阶支持**：按 `(packageName, processName, userId)` 动态分配客体独立槽位并完善跨槽 `ContentProvider` 代理转发。
+- **验收产物**：`app-releaseVerify.apk`（**5.20 MB / 5,453,020 B**，较 Phase 2B 74.8 MB 瘦身 **-93.0%**，单 DEX，**8/8 `.so` 16KB `0x4000` 对齐**，**0 `libbytehook.so`**）；全量 `verifyAll`（1,310 tasks）全绿。
+- **R8 混淆全回归**：
+  - `guest-demo` 克隆 + `xposed-demo-module`：`HOOKED_BY_MODLAB_LSPLANT_102`（`+534ms`），验证 R8 完整保留 `HookSlot.onNativeCallback` 与 `libxposed API 102`；模块页「查看日志」直达诊断页「模块日志」并实时展示模块日志。
+  - 多进程与冷启动跨槽 `ContentProvider`：首次冷启动 **643ms** 即返回 `REMOTE_CP_OK pid=5217 mainPid=5196 proc=com.modlab.sample.guest:remote`（根治 Android 12–17 `getContentProvider` 20s 超时与 `handleBindApplication` 1ms 竞态）；强停/划卡同步释放全部子槽。
+- **Bilibili 两段式预热与 5 轮连测**：
+  - 连续 5 轮「预热冷启动 → 进入 `MainActivityV2` → 后台划掉卡片 → 立即重启」**5/5 全部通过**（`GuestLaunchSplashActivity` 全程覆盖 ~7.5s 后台预热，零长时间黑屏；每轮划卡后残留客体进程数均为 **0**；热启动快通 **< 600ms** 跳过预热直切首页）。
+- **5 项 UX 与模块页验证**：
+  - 离线真图标水合 + 设置页角标开关与 `右下角`/`左下角` 切换即时生效；
+  - 独立系统后台卡片（`dumpsys activity recents` 确认宿主 / `ModLab Guest Demo` / `哔哩哔哩` 独立任务与带角标 `TaskDescription` 图标），划卡零误杀其他运行中应用；
+  - 应用页、模块页与作用域弹窗实时搜索（`ModLabSearchBar`）及模块页真实图标（宿主 + 本地 APK）全部验证通过；
+  - 桌面快捷方式（`ShortcutManagerCompat` + `SandboxShortcutLaunchActivity`）冷启直达目标应用且后台卡片零残留。

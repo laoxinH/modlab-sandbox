@@ -4,6 +4,8 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
+import com.modlab.sandbox.core.model.IconBadgePolicy
+import com.modlab.sandbox.core.model.IconBadgePosition
 import com.modlab.sandbox.core.model.SharedPublicDirectory
 import com.modlab.sandbox.core.model.StealthPolicy
 
@@ -27,7 +29,14 @@ data class UserPreferences(
     val nativeIoDebugLogEnabled: Boolean = false,
     val sharedPublicDirectories: Set<SharedPublicDirectory> = emptySet(),
     val stealthPolicy: StealthPolicy = StealthPolicy(),
-)
+    val iconBadgePolicy: IconBadgePolicy = IconBadgePolicy(),
+) {
+    val showSandboxIconBadge: Boolean
+        get() = iconBadgePolicy.enabled
+
+    val sandboxIconBadgePosition: IconBadgePosition
+        get() = iconBadgePolicy.position
+}
 
 internal object UserPreferenceKeys {
     val THEME_MODE = stringPreferencesKey("theme_mode")
@@ -44,6 +53,8 @@ internal object UserPreferenceKeys {
     val STEALTH_SPOOF_CODE_PATH = booleanPreferencesKey("stealth_spoof_code_path")
     val STEALTH_LAZY_XPOSED = booleanPreferencesKey("stealth_lazy_xposed")
     val STEALTH_INSTALLER_PACKAGE = stringPreferencesKey("stealth_installer_package")
+    val SHOW_SANDBOX_ICON_BADGE = booleanPreferencesKey("show_sandbox_icon_badge")
+    val SANDBOX_ICON_BADGE_POSITION = stringPreferencesKey("sandbox_icon_badge_position")
 }
 
 internal fun Preferences.toUserPreferences(): UserPreferences = UserPreferences(
@@ -58,6 +69,7 @@ internal fun Preferences.toUserPreferences(): UserPreferences = UserPreferences(
         .mapNotNull(SharedPublicDirectory::fromStoredName)
         .toSet(),
     stealthPolicy = toStealthPolicy(),
+    iconBadgePolicy = toIconBadgePolicy(),
 )
 
 private fun Preferences.toStealthPolicy(): StealthPolicy = StealthPolicy(
@@ -69,4 +81,9 @@ private fun Preferences.toStealthPolicy(): StealthPolicy = StealthPolicy(
     lazyLoadXposedRuntime = this[UserPreferenceKeys.STEALTH_LAZY_XPOSED] ?: true,
     spoofedInstallerPackage = this[UserPreferenceKeys.STEALTH_INSTALLER_PACKAGE]
         ?: StealthPolicy.DEFAULT_INSTALLER_PACKAGE,
+)
+
+private fun Preferences.toIconBadgePolicy(): IconBadgePolicy = IconBadgePolicy(
+    enabled = this[UserPreferenceKeys.SHOW_SANDBOX_ICON_BADGE] ?: true,
+    position = IconBadgePosition.fromStoredName(this[UserPreferenceKeys.SANDBOX_ICON_BADGE_POSITION]),
 )

@@ -1,7 +1,6 @@
 package com.modlab.sandbox.feature.apps.components
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateIntAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -9,16 +8,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Android
-import androidx.compose.material.icons.rounded.Backup
-import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Restore
-import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -39,22 +28,23 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import com.modlab.sandbox.core.designsystem.components.ModLabSegmentedListItem
+import com.modlab.sandbox.core.designsystem.icon.ModLabIcons
 import com.modlab.sandbox.core.designsystem.theme.ModLabSpacing
+import com.modlab.sandbox.core.model.IconBadgePolicy
 import com.modlab.sandbox.core.model.VirtualApp
-
-private const val RUNNING_AVATAR_CORNER_PERCENT = 50
-private const val STOPPED_AVATAR_CORNER_PERCENT = 28
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun AppListItem(
     app: VirtualApp,
+    iconBadgePolicy: IconBadgePolicy,
     index: Int,
     count: Int,
     isBusy: Boolean,
     onLaunch: () -> Unit,
     onForceStop: () -> Unit,
     onCreateClone: () -> Unit,
+    onPinShortcut: () -> Unit,
     onExportBackup: () -> Unit,
     onRestoreBackup: () -> Unit,
     onUninstall: () -> Unit,
@@ -66,7 +56,7 @@ fun AppListItem(
         onClick = { if (!isBusy) onLaunch() },
         enabled = !isBusy,
         modifier = modifier,
-        leadingContent = { AppAvatarBadge(isRunning = app.isRunning) },
+        leadingContent = { VirtualAppIcon(app = app, iconBadgePolicy = iconBadgePolicy) },
         overlineContent = {
             Row(
                 horizontalArrangement = Arrangement.spacedBy(ModLabSpacing.ExtraSmall),
@@ -94,6 +84,7 @@ fun AppListItem(
                 onLaunch = onLaunch,
                 onForceStop = onForceStop,
                 onCreateClone = onCreateClone,
+                onPinShortcut = onPinShortcut,
                 onExportBackup = onExportBackup,
                 onRestoreBackup = onRestoreBackup,
                 onUninstall = onUninstall,
@@ -105,45 +96,6 @@ fun AppListItem(
             style = MaterialTheme.typography.titleMediumEmphasized,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-        )
-    }
-}
-
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-private fun AppAvatarBadge(isRunning: Boolean) {
-    val cornerPercent by animateIntAsState(
-        targetValue = if (isRunning) RUNNING_AVATAR_CORNER_PERCENT else STOPPED_AVATAR_CORNER_PERCENT,
-        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
-        label = "app_avatar_shape",
-    )
-    val containerColor by animateColorAsState(
-        targetValue = if (isRunning) {
-            MaterialTheme.colorScheme.primaryContainer
-        } else {
-            MaterialTheme.colorScheme.surfaceContainerHighest
-        },
-        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
-        label = "app_avatar_bg",
-    )
-    val contentColor by animateColorAsState(
-        targetValue = if (isRunning) {
-            MaterialTheme.colorScheme.onPrimaryContainer
-        } else {
-            MaterialTheme.colorScheme.onSurfaceVariant
-        },
-        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
-        label = "app_avatar_fg",
-    )
-    Surface(
-        shape = RoundedCornerShape(percent = cornerPercent),
-        color = containerColor,
-        contentColor = contentColor,
-    ) {
-        Icon(
-            imageVector = Icons.Rounded.Android,
-            contentDescription = null,
-            modifier = Modifier.padding(ModLabSpacing.Small),
         )
     }
 }
@@ -210,6 +162,7 @@ private fun AppActionSplitButton(
     onLaunch: () -> Unit,
     onForceStop: () -> Unit,
     onCreateClone: () -> Unit,
+    onPinShortcut: () -> Unit,
     onExportBackup: () -> Unit,
     onRestoreBackup: () -> Unit,
     onUninstall: () -> Unit,
@@ -229,7 +182,7 @@ private fun AppActionSplitButton(
                         )
                     } else {
                         Icon(
-                            imageVector = if (isRunning) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
+                            imageVector = if (isRunning) ModLabIcons.Stop else ModLabIcons.PlayArrow,
                             contentDescription = null,
                             modifier = Modifier.size(ButtonDefaults.IconSize),
                         )
@@ -248,7 +201,7 @@ private fun AppActionSplitButton(
                     enabled = !isBusy,
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.ExpandMore,
+                        imageVector = ModLabIcons.ExpandMore,
                         contentDescription = "更多应用操作",
                     )
                 }
@@ -261,6 +214,7 @@ private fun AppActionSplitButton(
             onLaunch = onLaunch,
             onForceStop = onForceStop,
             onCreateClone = onCreateClone,
+            onPinShortcut = onPinShortcut,
             onExportBackup = onExportBackup,
             onRestoreBackup = onRestoreBackup,
             onUninstall = onUninstall,
@@ -276,6 +230,7 @@ private fun AppOverflowMenu(
     onLaunch: () -> Unit,
     onForceStop: () -> Unit,
     onCreateClone: () -> Unit,
+    onPinShortcut: () -> Unit,
     onExportBackup: () -> Unit,
     onRestoreBackup: () -> Unit,
     onUninstall: () -> Unit,
@@ -283,7 +238,7 @@ private fun AppOverflowMenu(
     DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
         DropdownMenuItem(
             text = { Text(text = "启动沙盒实例") },
-            leadingIcon = { Icon(imageVector = Icons.Rounded.PlayArrow, contentDescription = null) },
+            leadingIcon = { Icon(imageVector = ModLabIcons.PlayArrow, contentDescription = null) },
             onClick = {
                 onDismiss()
                 onLaunch()
@@ -292,7 +247,7 @@ private fun AppOverflowMenu(
         DropdownMenuItem(
             text = { Text(text = "强行停止") },
             enabled = isRunning,
-            leadingIcon = { Icon(imageVector = Icons.Rounded.Stop, contentDescription = null) },
+            leadingIcon = { Icon(imageVector = ModLabIcons.Stop, contentDescription = null) },
             onClick = {
                 onDismiss()
                 onForceStop()
@@ -300,15 +255,23 @@ private fun AppOverflowMenu(
         )
         DropdownMenuItem(
             text = { Text(text = "创建分身") },
-            leadingIcon = { Icon(imageVector = Icons.Rounded.ContentCopy, contentDescription = null) },
+            leadingIcon = { Icon(imageVector = ModLabIcons.ContentCopy, contentDescription = null) },
             onClick = {
                 onDismiss()
                 onCreateClone()
             },
         )
         DropdownMenuItem(
+            text = { Text(text = "添加到桌面") },
+            leadingIcon = { Icon(imageVector = ModLabIcons.AddToHomeScreen, contentDescription = null) },
+            onClick = {
+                onDismiss()
+                onPinShortcut()
+            },
+        )
+        DropdownMenuItem(
             text = { Text(text = "备份应用数据...") },
-            leadingIcon = { Icon(imageVector = Icons.Rounded.Backup, contentDescription = null) },
+            leadingIcon = { Icon(imageVector = ModLabIcons.Backup, contentDescription = null) },
             onClick = {
                 onDismiss()
                 onExportBackup()
@@ -316,7 +279,7 @@ private fun AppOverflowMenu(
         )
         DropdownMenuItem(
             text = { Text(text = "恢复应用数据...") },
-            leadingIcon = { Icon(imageVector = Icons.Rounded.Restore, contentDescription = null) },
+            leadingIcon = { Icon(imageVector = ModLabIcons.Restore, contentDescription = null) },
             onClick = {
                 onDismiss()
                 onRestoreBackup()
@@ -326,7 +289,7 @@ private fun AppOverflowMenu(
             text = { Text(text = "从沙盒卸载", color = MaterialTheme.colorScheme.error) },
             leadingIcon = {
                 Icon(
-                    imageVector = Icons.Rounded.DeleteOutline,
+                    imageVector = ModLabIcons.DeleteOutline,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.error,
                 )

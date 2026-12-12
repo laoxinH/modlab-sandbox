@@ -22,6 +22,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import com.modlab.sandbox.core.designsystem.components.ModLabErrorFormatter
 import com.modlab.sandbox.core.designsystem.components.ModLabTopAppBar
 import com.modlab.sandbox.core.designsystem.theme.ModLabTheme
+import com.modlab.sandbox.core.model.IconBadgePolicy
 import com.modlab.sandbox.core.model.VirtualApp
 import com.modlab.sandbox.feature.apps.components.AppsFloatingToolbar
 import com.modlab.sandbox.feature.apps.components.AppsListContent
@@ -43,6 +44,8 @@ fun AppsScreen(
     onConfirmRestoreBackupPicker: (VirtualApp) -> Unit = {},
     onNavigateToDiagnostics: () -> Unit,
     modifier: Modifier = Modifier,
+    onRequestLaunchApp: ((VirtualApp) -> Unit)? = null,
+    onRequestPinShortcut: (VirtualApp, IconBadgePolicy) -> Unit = { _, _ -> },
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
@@ -81,6 +84,8 @@ fun AppsScreen(
                     onRequestImportApk = { onEvent(AppsUiEvent.OpenImportSourceChooser) },
                     onRequestExportBackup = onRequestExportBackup,
                     onNavigateToDiagnostics = onNavigateToDiagnostics,
+                    onRequestLaunchApp = onRequestLaunchApp,
+                    onRequestPinShortcut = onRequestPinShortcut,
                 )
             }
             AppsFloatingToolbar(

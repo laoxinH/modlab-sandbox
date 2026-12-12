@@ -7,6 +7,8 @@ import com.modlab.sandbox.core.data.repository.UserPreferencesRepository
 import com.modlab.sandbox.core.data.repository.XposedModuleRepository
 import com.modlab.sandbox.core.error.AppError
 import com.modlab.sandbox.core.error.AppResult
+import com.modlab.sandbox.core.model.IconBadgePolicy
+import com.modlab.sandbox.core.model.IconBadgePosition
 import com.modlab.sandbox.core.model.StealthPolicy
 import com.modlab.sandbox.core.testing.TestFixtures
 import io.mockk.coEvery
@@ -182,5 +184,22 @@ class CoreDataSandboxPersistenceAdapterTest {
             AppResult.Failure(TestFixtures.storageError(location = "datastore:user_preferences")),
         )
         assertEquals(StealthPolicy(), provider.getStealthPolicy())
+    }
+
+    @Test
+    fun `CoreDataIconBadgePolicyProvider reads UserPreferences iconBadgePolicy and falls back on failure`() = runTest {
+        val prefsRepo: UserPreferencesRepository = mockk()
+        val provider = CoreDataIconBadgePolicyProvider(prefsRepo)
+        val customPolicy = IconBadgePolicy(enabled = false, position = IconBadgePosition.BOTTOM_START)
+
+        every { prefsRepo.observePreferences() } returns flowOf(
+            AppResult.Success(UserPreferences(iconBadgePolicy = customPolicy)),
+        )
+        assertEquals(customPolicy, provider.getIconBadgePolicy())
+
+        every { prefsRepo.observePreferences() } returns flowOf(
+            AppResult.Failure(TestFixtures.storageError(location = "datastore:user_preferences")),
+        )
+        assertEquals(IconBadgePolicy(), provider.getIconBadgePolicy())
     }
 }

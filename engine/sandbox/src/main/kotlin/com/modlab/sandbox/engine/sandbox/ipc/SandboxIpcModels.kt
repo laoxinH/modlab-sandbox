@@ -1,5 +1,6 @@
 package com.modlab.sandbox.engine.sandbox.ipc
 
+import com.modlab.sandbox.core.model.IconBadgePosition
 import com.modlab.sandbox.core.model.StealthPolicy
 import com.modlab.sandbox.core.model.VirtualApp
 import com.modlab.sandbox.engine.sandbox.pkg.VirtualComponentRecord
@@ -38,12 +39,18 @@ object SandboxIpcContract {
     const val AUTHORITY_SUFFIX = ".sandbox.ipc"
     const val METHOD_FETCH_LAUNCH_CONFIG = "fetch_launch_config"
     const val METHOD_REPORT_SLOT_HEARTBEAT = "report_slot_heartbeat"
+    const val METHOD_REPORT_SLOT_EXITED = "report_slot_exited"
     const val METHOD_REPORT_TELEMETRY = "report_telemetry"
     const val METHOD_REPORT_CRASH_LOOP = "report_crash_loop"
+    const val METHOD_REPORT_XPOSED_LOGS = "report_xposed_logs"
+    const val METHOD_RESOLVE_COMPONENT_SLOT = "resolve_component_slot"
 
     const val KEY_PACKAGE_NAME = "package_name"
+    const val KEY_PROCESS_NAME = "process_name"
     const val KEY_USER_ID = "user_id"
     const val KEY_SLOT_INDEX = "slot_index"
+    const val KEY_STUB_AUTHORITY = "stub_authority"
+    const val KEY_PROCESS_TOKEN = "process_token"
     const val KEY_PAYLOAD_JSON = "payload_json"
     const val KEY_OK = "ok"
     const val KEY_ERROR_CODE = "error_code"
@@ -164,7 +171,15 @@ data class GuestLaunchBundle(
     val stealthPolicy: StealthPolicyDto = StealthPolicyDto(),
     val packageSignature: PackageSignatureDto? = null,
     val hiddenPackageNames: List<String> = emptyList(),
-)
+    val targetProcessName: String = "",
+    val appLabel: String = "",
+    val displayAlias: String? = null,
+    val iconPath: String? = null,
+    val iconBadgeEnabled: Boolean = true,
+    val iconBadgePosition: String = IconBadgePosition.BOTTOM_END.name,
+) {
+    fun resolvedProcessName(): String = targetProcessName.ifBlank { packageRecord.packageName }
+}
 
 @Serializable
 data class SlotHeartbeatPayload(

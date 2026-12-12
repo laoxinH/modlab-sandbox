@@ -3,6 +3,8 @@ package com.modlab.sandbox.feature.modules
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.modlab.sandbox.core.common.DispatcherProvider
+import com.modlab.sandbox.core.data.preferences.UserPreferences
+import com.modlab.sandbox.core.data.repository.UserPreferencesRepository
 import com.modlab.sandbox.core.data.repository.XposedModuleRepository
 import com.modlab.sandbox.core.error.AppError
 import com.modlab.sandbox.core.error.AppResult
@@ -14,10 +16,12 @@ import com.modlab.sandbox.core.model.XposedModule
 import com.modlab.sandbox.engine.api.SandboxAppController
 import com.modlab.sandbox.engine.api.XposedModuleController
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.update
@@ -26,12 +30,35 @@ import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 @HiltViewModel
-class ModulesViewModel @Inject constructor(
+class ModulesViewModel private constructor(
     private val moduleController: XposedModuleController,
     private val appController: SandboxAppController,
     private val moduleRepository: XposedModuleRepository,
     private val dispatchers: DispatcherProvider,
+    private val preferencesFlow: Flow<AppResult<UserPreferences>>,
 ) : ViewModel() {
+    @Inject
+    constructor(
+        moduleController: XposedModuleController,
+        appController: SandboxAppController,
+        moduleRepository: XposedModuleRepository,
+        dispatchers: DispatcherProvider,
+        preferencesRepository: UserPreferencesRepository,
+    ) : this(
+        moduleController = moduleController,
+        appController = appController,
+        moduleRepository = moduleRepository,
+        dispatchers = dispatchers,
+        preferencesFlow = preferencesRepository.observePreferences(),
+    )
+
+    internal constructor(
+        moduleController: XposedModuleController,
+        appController: SandboxAppController,
+        moduleRepository: XposedModuleRepository,
+        dispatchers: DispatcherProvider,
+    ) : this(moduleController, appController, moduleRepository, dispatchers, emptyFlow())
+
     private val mutableUiState = MutableStateFlow(ModulesUiState())
     val uiState: StateFlow<ModulesUiState> = mutableUiState.asStateFlow()
 
@@ -40,6 +67,7 @@ class ModulesViewModel @Inject constructor(
     init {
         observeModules()
         observeInstalledApps()
+        observeIconBadgePolicy()
     }
 
     fun onEvent(event: ModulesUiEvent) {
@@ -49,6 +77,7 @@ class ModulesViewModel @Inject constructor(
             is ModulesUiEvent.ImportFailed -> recordError(event.error)
             is ModulesUiEvent.ToggleModuleEnabled -> toggleModuleEnabled(event.packageName, event.enabled)
             is ModulesUiEvent.SelectSourceFilter -> mutableUiState.update { it.copy(sourceFilter = event.filter) }
+            is ModulesUiEvent.UpdateSearchQuery -> mutableUiState.update { it.copy(searchQuery = event.query) }
             is ModulesUiEvent.ScopeEvent -> handleScopeEvent(event)
             ModulesUiEvent.DismissErrorBanner -> mutableUiState.update { it.copy(bannerError = null) }
             ModulesUiEvent.DismissSnackbar -> mutableUiState.update { it.copy(snackbar = null) }
@@ -58,11 +87,34 @@ class ModulesViewModel @Inject constructor(
     private fun handleScopeEvent(event: ModulesUiEvent.ScopeEvent) {
         when (event) {
             is ModulesUiEvent.OpenScopeEditor -> openScopeEditor(event.module)
+
+            is ModulesUiEvent.UpdateScopeSearchQuery -> mutableUiState.update { state ->
+                val editor = state.scopeEditor ?: return@update state
+                state.copy(scopeEditor = editor.copy(searchQuery = event.query))
+            }
+
             is ModulesUiEvent.ToggleScopeTarget -> toggleScopeTarget(event.target)
+
             ModulesUiEvent.SelectAllScopeTargets -> selectAllScopeTargets()
+
             ModulesUiEvent.ClearAllScopeTargets -> clearAllScopeTargets()
+
             ModulesUiEvent.SaveScopes -> saveScopes()
+
             ModulesUiEvent.DismissScopeEditor -> mutableUiState.update { it.copy(scopeEditor = null) }
+        }
+    }
+
+    private fun observeIconBadgePolicy() {
+        viewModelScope.launch(dispatchers.main) {
+            preferencesFlow
+                .flowOn(dispatchers.io)
+                .catch { /* keep default IconBadgePolicy */ }
+                .collect { result ->
+                    if (result is AppResult.Success) {
+                        mutableUiState.update { it.copy(iconBadgePolicy = result.data.iconBadgePolicy) }
+                    }
+                }
         }
     }
 

@@ -61,6 +61,14 @@ class SettingsViewModel @Inject constructor(
                 preferencesRepository.setDynamicColorEnabled(event.enabled)
             }
 
+            is SettingsUiEvent.SetShowSandboxIconBadge -> updatePreference {
+                preferencesRepository.setShowSandboxIconBadge(event.enabled)
+            }
+
+            is SettingsUiEvent.SetSandboxIconBadgePosition -> updatePreference {
+                preferencesRepository.setSandboxIconBadgePosition(event.position)
+            }
+
             is SettingsUiEvent.SetXposedEnabled -> updatePreference {
                 preferencesRepository.setXposedEnabled(event.enabled)
             }
@@ -96,6 +104,7 @@ class SettingsViewModel @Inject constructor(
                     is AppResult.Success -> mutableUiState.update { current ->
                         current.copy(
                             preferences = result.data,
+                            iconBadgePolicy = result.data.iconBadgePolicy,
                             isLoading = false,
                         )
                     }

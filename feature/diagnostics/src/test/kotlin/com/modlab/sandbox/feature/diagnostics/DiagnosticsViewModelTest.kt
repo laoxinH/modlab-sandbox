@@ -4,6 +4,8 @@ import app.cash.turbine.test
 import com.modlab.sandbox.core.designsystem.components.ModLabErrorFormatter
 import com.modlab.sandbox.core.error.AppError
 import com.modlab.sandbox.core.error.EngineError
+import com.modlab.sandbox.core.model.XposedLogEntry
+import com.modlab.sandbox.core.model.XposedLogLevel
 import com.modlab.sandbox.core.testing.FakeEngineDiagnosticsProvider
 import com.modlab.sandbox.core.testing.TestDispatcherProvider
 import com.modlab.sandbox.engine.api.EngineHealthSnapshot
@@ -63,13 +65,11 @@ class DiagnosticsViewModelTest {
     @Test
     fun `cold start with 16kb aligned and zero slots reports neutral standby`() = runTest(testDispatcher) {
         val standbyProvider = FakeEngineDiagnosticsProvider(
-            initialHealth = EngineHealthSnapshot(
-                isHiddenApiExempted = false,
-                isNativeIoReady = false,
-                isXposedReady = false,
-                isPageSize16KbAligned = true,
-                activeBinderProxyCount = 0,
-                activeSlotCount = 0,
+            initialHealth = healthSnapshot(
+                hiddenApi = false,
+                nativeIo = false,
+                xposed = false,
+                binderProxies = 0,
             ),
         )
         val viewModel = DiagnosticsViewModel(standbyProvider, dispatchers)
@@ -93,13 +93,12 @@ class DiagnosticsViewModelTest {
     @Test
     fun `unaligned 16kb page size reports degraded even when zero guest slots are active`() = runTest(testDispatcher) {
         val unalignedProvider = FakeEngineDiagnosticsProvider(
-            initialHealth = EngineHealthSnapshot(
-                isHiddenApiExempted = false,
-                isNativeIoReady = false,
-                isXposedReady = false,
-                isPageSize16KbAligned = false,
-                activeBinderProxyCount = 0,
-                activeSlotCount = 0,
+            initialHealth = healthSnapshot(
+                hiddenApi = false,
+                nativeIo = false,
+                xposed = false,
+                pageSize16Kb = false,
+                binderProxies = 0,
             ),
         )
         val viewModel = DiagnosticsViewModel(unalignedProvider, dispatchers)
@@ -114,29 +113,13 @@ class DiagnosticsViewModelTest {
     @Test
     fun `guest launch transitions standby to healthy when all subsystems report ready`() = runTest(testDispatcher) {
         val provider = FakeEngineDiagnosticsProvider(
-            initialHealth = EngineHealthSnapshot(
-                isHiddenApiExempted = false,
-                isNativeIoReady = false,
-                isXposedReady = false,
-                isPageSize16KbAligned = true,
-                activeBinderProxyCount = 0,
-                activeSlotCount = 0,
-            ),
+            initialHealth = healthSnapshot(hiddenApi = false, nativeIo = false, xposed = false, binderProxies = 0),
         )
         val viewModel = DiagnosticsViewModel(provider, dispatchers)
         advanceUntilIdle()
         assertEquals(DiagnosticStatus.STANDBY, viewModel.uiState.value.overallStatus)
 
-        provider.emitHealth(
-            EngineHealthSnapshot(
-                isHiddenApiExempted = true,
-                isNativeIoReady = true,
-                isXposedReady = true,
-                isPageSize16KbAligned = true,
-                activeBinderProxyCount = 15,
-                activeSlotCount = 1,
-            ),
-        )
+        provider.emitHealth(healthSnapshot(slots = 1))
         advanceUntilIdle()
 
         val healthy = viewModel.uiState.value
@@ -156,13 +139,11 @@ class DiagnosticsViewModelTest {
             assertEquals(DiagnosticStatus.HEALTHY, initial.overallStatus)
 
             fakeProvider.emitHealth(
-                EngineHealthSnapshot(
-                    isHiddenApiExempted = true,
-                    isNativeIoReady = false,
-                    isXposedReady = false,
-                    isPageSize16KbAligned = true,
-                    activeBinderProxyCount = 0,
-                    activeSlotCount = DiagnosticsUiState.MAX_PROCESS_SLOTS,
+                healthSnapshot(
+                    nativeIo = false,
+                    xposed = false,
+                    binderProxies = 0,
+                    slots = DiagnosticsUiState.MAX_PROCESS_SLOTS,
                 ),
             )
 
@@ -319,16 +300,7 @@ class DiagnosticsViewModelTest {
     fun `active guest with lazy-skipped xposed reports healthy 4 of 4 and zero-trace xposed label`() =
         runTest(testDispatcher) {
             val provider = FakeEngineDiagnosticsProvider(
-                initialHealth = EngineHealthSnapshot(
-                    isHiddenApiExempted = true,
-                    isNativeIoReady = true,
-                    isXposedReady = false,
-                    isPageSize16KbAligned = true,
-                    activeBinderProxyCount = 15,
-                    activeSlotCount = 1,
-                    nativeIoBackend = "LSPLT",
-                    xposedLazySkipped = true,
-                ),
+                initialHealth = healthSnapshot(xposed = false, slots = 1, xposedLazySkipped = true),
             )
             val viewModel = DiagnosticsViewModel(provider, dispatchers)
             advanceUntilIdle()
@@ -345,17 +317,7 @@ class DiagnosticsViewModelTest {
 
     @Test
     fun `native io metric reflects live nativeIoBackend value including LSPLT`() = runTest(testDispatcher) {
-        val provider = FakeEngineDiagnosticsProvider(
-            initialHealth = EngineHealthSnapshot(
-                isHiddenApiExempted = true,
-                isNativeIoReady = true,
-                isXposedReady = true,
-                isPageSize16KbAligned = true,
-                activeBinderProxyCount = 15,
-                activeSlotCount = 1,
-                nativeIoBackend = "LSPLT",
-            ),
-        )
+        val provider = FakeEngineDiagnosticsProvider(initialHealth = healthSnapshot(slots = 1))
         val viewModel = DiagnosticsViewModel(provider, dispatchers)
         advanceUntilIdle()
 
@@ -371,5 +333,70 @@ class DiagnosticsViewModelTest {
         assertTrue(byteHookMetric.supportingText.contains("BYTEHOOK"))
     }
 
+    @Test
+    fun `xposedLogs stream updates state reactively and preserves filters`() = runTest(testDispatcher) {
+        val viewModel = DiagnosticsViewModel(fakeProvider, dispatchers)
+        val first = logEntry(id = 1L, module = "com.xp.alpha", level = XposedLogLevel.INFO, message = "hook installed")
+        val second = logEntry(id = 2L, module = "com.xp.beta", level = XposedLogLevel.ERROR, message = "hook crash")
+
+        viewModel.uiState.test {
+            val initial = awaitItem()
+            assertEquals(DiagnosticsTab.HEALTH, initial.selectedTab)
+            assertTrue(initial.xposedLogs.isEmpty())
+
+            fakeProvider.appendXposedLog(first)
+            val afterFirst = awaitItem()
+            assertEquals(listOf(1L), afterFirst.xposedLogs.map { it.id })
+            assertEquals(listOf("com.xp.alpha"), afterFirst.availableLogModules)
+
+            fakeProvider.appendXposedLog(second)
+            val afterSecond = awaitItem()
+            assertEquals(listOf(1L, 2L), afterSecond.filteredXposedLogs.map { it.id })
+            assertEquals(listOf("com.xp.alpha", "com.xp.beta"), afterSecond.availableLogModules)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
     private fun DiagnosticsUiState.metric(id: DiagnosticMetricId): DiagnosticMetricItem = metrics.first { it.id == id }
+
+    private fun healthSnapshot(
+        hiddenApi: Boolean = true,
+        nativeIo: Boolean = true,
+        xposed: Boolean = true,
+        pageSize16Kb: Boolean = true,
+        binderProxies: Int = 15,
+        slots: Int = 0,
+        nativeIoBackend: String = "LSPLT",
+        xposedLazySkipped: Boolean = false,
+    ): EngineHealthSnapshot = EngineHealthSnapshot(
+        isHiddenApiExempted = hiddenApi,
+        isNativeIoReady = nativeIo,
+        isXposedReady = xposed,
+        isPageSize16KbAligned = pageSize16Kb,
+        activeBinderProxyCount = binderProxies,
+        activeSlotCount = slots,
+        nativeIoBackend = nativeIoBackend,
+        xposedLazySkipped = xposedLazySkipped,
+    )
+
+    private fun logEntry(
+        id: Long,
+        module: String,
+        target: String = "com.guest.app",
+        level: XposedLogLevel = XposedLogLevel.INFO,
+        tag: String = "Xposed",
+        message: String = "msg",
+        stackTrace: String? = null,
+    ): XposedLogEntry = XposedLogEntry(
+        id = id,
+        timestampMs = 1_700_000_000_000L + id,
+        level = level,
+        modulePackage = module,
+        targetPackage = target,
+        userId = 0,
+        slotIndex = 0,
+        tag = tag,
+        message = message,
+        stackTrace = stackTrace,
+    )
 }

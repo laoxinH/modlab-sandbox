@@ -100,4 +100,42 @@ class ProcessSlotPoolTest {
         assertEquals((0 until 16).toSet(), successes.map { it.data.slotIndex }.toSet())
         assertTrue(failures.all { (it.error as? EngineError.Process)?.code == ProcessSlotPool.CODE_SLOTS_EXHAUSTED })
     }
+
+    @Test
+    fun `allocates distinct slots per processName, caps at 4 per instance with primary fallback, and releases all`() =
+        runTest {
+            val pool = ProcessSlotPool()
+            val pkg = "com.example.multiprocess"
+
+            val main = (pool.acquireSlot(pkg, userId = 0, processName = pkg) as AppResult.Success).data
+            val remote = (pool.acquireSlot(pkg, userId = 0, processName = ":remote") as AppResult.Success).data
+            val push = (pool.acquireSlot(pkg, userId = 0, processName = "$pkg:push") as AppResult.Success).data
+            val player = (pool.acquireSlot(pkg, userId = 0, processName = ":player") as AppResult.Success).data
+
+            assertEquals(listOf(0, 1, 2, 3), listOf(main.slotIndex, remote.slotIndex, push.slotIndex, player.slotIndex))
+            assertEquals("$pkg:remote", remote.processName)
+            assertEquals(4, pool.findSlotsByPackage(pkg, userId = 0).size)
+
+            // Reusing an existing process name returns its exact slot.
+            val remoteReuse = (pool.acquireSlot(pkg, userId = 0, processName = "$pkg:remote") as AppResult.Success).data
+            assertEquals(remote.slotIndex, remoteReuse.slotIndex)
+            assertTrue(remoteReuse.reused)
+
+            // Requesting a 5th distinct process for the same (pkg, userId) gracefully falls back to primary slot.
+            val fifth = (pool.acquireSlot(pkg, userId = 0, processName = ":fifth") as AppResult.Success).data
+            assertEquals(main.slotIndex, fifth.slotIndex)
+            assertTrue(fifth.reused)
+            assertEquals(4, pool.activeSlotCount())
+
+            // Another userId gets its own independent quota.
+            val cloneMain = (pool.acquireSlot(pkg, userId = 1, processName = pkg) as AppResult.Success).data
+            assertEquals(4, cloneMain.slotIndex)
+            assertFalse(cloneMain.reused)
+
+            // releaseAllByPackage frees all 4 slots for user 0 while leaving user 1 intact.
+            val released = (pool.releaseAllByPackage(pkg, userId = 0) as AppResult.Success).data
+            assertEquals(4, released.size)
+            assertTrue(pool.findSlotsByPackage(pkg, userId = 0).isEmpty())
+            assertEquals(1, pool.findSlotsByPackage(pkg, userId = 1).size)
+        }
 }

@@ -19,10 +19,13 @@ import com.modlab.sandbox.engine.sandbox.controller.SandboxPackageInstaller
 import com.modlab.sandbox.engine.sandbox.diagnostics.AndroidPageAlignmentProbe
 import com.modlab.sandbox.engine.sandbox.diagnostics.ModLabEngineDiagnosticsProvider
 import com.modlab.sandbox.engine.sandbox.diagnostics.PageAlignmentProbe
+import com.modlab.sandbox.engine.sandbox.ipc.GuestControlChannel
+import com.modlab.sandbox.engine.sandbox.ipc.GuestXposedLogForwarder
 import com.modlab.sandbox.engine.sandbox.path.SandboxPathLayout
 import com.modlab.sandbox.engine.sandbox.pkg.AndroidApkPackageParser
 import com.modlab.sandbox.engine.sandbox.pkg.AndroidHostPackageSource
 import com.modlab.sandbox.engine.sandbox.pkg.ApkPackageParser
+import com.modlab.sandbox.engine.sandbox.pkg.AppIconExtractor
 import com.modlab.sandbox.engine.sandbox.pkg.HostInstalledAppScanner
 import com.modlab.sandbox.engine.sandbox.pkg.NativeLibExtractor
 import com.modlab.sandbox.engine.sandbox.pkg.VirtualComponentResolver
@@ -74,7 +77,13 @@ object SandboxEngineModule {
         pathLayout: SandboxPathLayout,
         apkPackageParser: ApkPackageParser,
         nativeLibExtractor: NativeLibExtractor,
-    ): SandboxPackageInstaller = SandboxPackageInstaller(pathLayout, apkPackageParser, nativeLibExtractor)
+        iconExtractor: AppIconExtractor,
+    ): SandboxPackageInstaller = SandboxPackageInstaller(
+        pathLayout = pathLayout,
+        apkPackageParser = apkPackageParser,
+        nativeLibExtractor = nativeLibExtractor,
+        iconExtractor = iconExtractor,
+    )
 
     @Provides
     @Singleton
@@ -102,6 +111,7 @@ object SandboxEngineModule {
         slotPool: ProcessSlotPool,
         intentRewriter: StubIntentRewriter,
         processLauncher: GuestProcessLauncher,
+        crashLoopBreaker: com.modlab.sandbox.engine.sandbox.ipc.CrashLoopCircuitBreaker,
         logger: ModLabLogger,
     ): SandboxCoreCoordinator = SandboxCoreCoordinator(
         packageStore = packageStore,
@@ -110,6 +120,7 @@ object SandboxEngineModule {
         intentRewriter = intentRewriter,
         processLauncher = processLauncher,
         logger = logger,
+        onSlotManuallyStopped = crashLoopBreaker::reset,
     )
 
     @Provides
@@ -119,8 +130,14 @@ object SandboxEngineModule {
 
     @Provides
     @Singleton
-    fun provideXposedRuntimeEngine(moduleLoader: DualSourceModuleLoader): XposedRuntimeEngine =
-        XposedRuntimeEngine(moduleLoader = moduleLoader)
+    fun provideXposedRuntimeEngine(
+        moduleLoader: DualSourceModuleLoader,
+        xposedLogForwarder: GuestXposedLogForwarder,
+    ): XposedRuntimeEngine = XposedRuntimeEngine(
+        faultListener = xposedLogForwarder,
+        moduleLogSink = xposedLogForwarder,
+        moduleLoader = moduleLoader,
+    )
 
     @Provides
     @Singleton
@@ -152,12 +169,14 @@ object SandboxEngineModule {
         componentResolver: VirtualComponentResolver,
         intentRewriter: StubIntentRewriter,
         handlerHolder: SharedActivityThreadHandlerHolder,
+        controlChannel: GuestControlChannel,
         logger: ModLabLogger,
     ): DefaultBinderProxyBootstrapStep = DefaultBinderProxyBootstrapStep(
         packageStore = packageStore,
         componentResolver = componentResolver,
         intentRewriter = intentRewriter,
         handlerHolder = handlerHolder,
+        controlChannel = controlChannel,
         logger = logger,
     )
 

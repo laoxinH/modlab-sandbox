@@ -36,7 +36,7 @@ class ModLabXposedInterface internal constructor(
     private val moduleAppInfo: ApplicationInfo,
     private val dispatcher: XposedChainDispatcher,
     private val backend: ArtHookBackend,
-    private val logSink: XposedLogSink = XposedLogSink { _, _, _, _ -> },
+    private val logSink: ModuleAwareXposedLogSink = ModuleAwareXposedLogSink.NO_OP,
     private val remotePrefsProvider: ((String) -> SharedPreferences)? = null,
     internal val hookRegistry: ModuleHookRegistry = ModuleHookRegistry(),
 ) : XposedInterface {
@@ -45,14 +45,31 @@ class ModLabXposedInterface internal constructor(
         moduleAppInfo: ApplicationInfo,
         dispatcher: XposedChainDispatcher,
         backend: ArtHookBackend,
-        logSink: XposedLogSink = XposedLogSink { _, _, _, _ -> },
+        logSink: XposedLogSink,
         remotePrefsProvider: ((String) -> SharedPreferences)? = null,
     ) : this(
         modulePackage = modulePackage,
         moduleAppInfo = moduleAppInfo,
         dispatcher = dispatcher,
         backend = backend,
-        logSink = logSink,
+        logSink = ModuleAwareXposedLogSink.fromLegacy(logSink),
+        remotePrefsProvider = remotePrefsProvider,
+        hookRegistry = ModuleHookRegistry(),
+    )
+
+    constructor(
+        modulePackage: String,
+        moduleAppInfo: ApplicationInfo,
+        dispatcher: XposedChainDispatcher,
+        backend: ArtHookBackend,
+        moduleLogSink: ModuleAwareXposedLogSink = ModuleAwareXposedLogSink.NO_OP,
+        remotePrefsProvider: ((String) -> SharedPreferences)? = null,
+    ) : this(
+        modulePackage = modulePackage,
+        moduleAppInfo = moduleAppInfo,
+        dispatcher = dispatcher,
+        backend = backend,
+        logSink = moduleLogSink,
         remotePrefsProvider = remotePrefsProvider,
         hookRegistry = ModuleHookRegistry(),
     )
@@ -78,11 +95,11 @@ class ModLabXposedInterface internal constructor(
         CtorInvokerImpl(constructor, dispatcher)
 
     override fun log(priority: Int, tag: String?, msg: String) {
-        logSink.log(priority, tag ?: modulePackage, msg, null)
+        logSink.log(modulePackage, priority, tag ?: modulePackage, msg, null)
     }
 
     override fun log(priority: Int, tag: String?, msg: String, tr: Throwable?) {
-        logSink.log(priority, tag ?: modulePackage, msg, tr)
+        logSink.log(modulePackage, priority, tag ?: modulePackage, msg, tr)
     }
 
     override fun getModuleApplicationInfo(): ApplicationInfo = moduleAppInfo

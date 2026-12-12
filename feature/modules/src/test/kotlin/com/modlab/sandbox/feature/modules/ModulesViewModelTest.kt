@@ -248,6 +248,74 @@ class ModulesViewModelTest {
         viewModel.onEvent(ModulesUiEvent.DismissScopeEditor)
         assertNull(viewModel.uiState.value.scopeEditor)
     }
+
+    @Test
+    fun `filters modules by real-time search query`() = runTest(testDispatcher) {
+        val hostMod = TestFixtures.xposedModule(
+            "com.xp.bilihelper",
+            "Bili Helper",
+            source = ModuleSource.HOST_INSTALLED,
+        )
+        val localMod = TestFixtures.xposedModule(
+            "com.modlab.sample.xposed",
+            "Demo Hook",
+            source = ModuleSource.LOCAL_IMPORTED,
+        )
+        val moduleController = FakeXposedModuleController(initialModules = listOf(hostMod, localMod))
+        val viewModel =
+            ModulesViewModel(
+                moduleController,
+                FakeSandboxAppController(),
+                FakeScopeRepository(moduleController),
+                dispatchers,
+            )
+        advanceUntilIdle()
+
+        viewModel.onEvent(ModulesUiEvent.UpdateSearchQuery("bili"))
+        assertTrue(viewModel.uiState.value.isSearchActive)
+        assertEquals(listOf("com.xp.bilihelper"), viewModel.uiState.value.visibleHostModules.map { it.packageName })
+        assertTrue(viewModel.uiState.value.visibleLocalModules.isEmpty())
+
+        viewModel.onEvent(ModulesUiEvent.UpdateSearchQuery("sample.xposed"))
+        assertEquals(
+            listOf("com.modlab.sample.xposed"),
+            viewModel.uiState.value.visibleLocalModules.map {
+                it.packageName
+            },
+        )
+
+        viewModel.onEvent(ModulesUiEvent.UpdateSearchQuery(""))
+        assertFalse(viewModel.uiState.value.isSearchActive)
+        assertEquals(1, viewModel.uiState.value.visibleHostModules.size)
+        assertEquals(1, viewModel.uiState.value.visibleLocalModules.size)
+    }
+
+    @Test
+    fun `filters scope editor targets by label alias and packageName`() = runTest(testDispatcher) {
+        val localMod = TestFixtures.xposedModule(
+            "com.modlab.sample.xposed",
+            "Demo Hook",
+            source = ModuleSource.LOCAL_IMPORTED,
+        )
+        val appA = TestFixtures.virtualApp("tv.danmaku.bili", "哔哩哔哩", userId = 0)
+        val appAClone = TestFixtures.virtualApp("tv.danmaku.bili", "哔哩哔哩", userId = 1, displayAlias = "工作号")
+        val appB = TestFixtures.virtualApp("com.modlab.sample.guest", "ModLab Guest Demo", userId = 0)
+        val moduleController = FakeXposedModuleController(initialModules = listOf(localMod))
+        val appController = FakeSandboxAppController(initialApps = listOf(appA, appAClone, appB))
+        val viewModel =
+            ModulesViewModel(moduleController, appController, FakeScopeRepository(moduleController), dispatchers)
+        advanceUntilIdle()
+
+        viewModel.onEvent(ModulesUiEvent.OpenScopeEditor(localMod))
+        advanceUntilIdle()
+        viewModel.onEvent(ModulesUiEvent.UpdateScopeSearchQuery("工作号"))
+        val aliasMatches = viewModel.uiState.value.scopeEditor!!.filterApps(viewModel.uiState.value.installedApps)
+        assertEquals(listOf("tv.danmaku.bili:1"), aliasMatches.map { it.instanceKey })
+
+        viewModel.onEvent(ModulesUiEvent.UpdateScopeSearchQuery("guest"))
+        val pkgMatches = viewModel.uiState.value.scopeEditor!!.filterApps(viewModel.uiState.value.installedApps)
+        assertEquals(listOf("com.modlab.sample.guest:0"), pkgMatches.map { it.instanceKey })
+    }
 }
 
 private class FakeScopeRepository(private val controller: FakeXposedModuleController) : XposedModuleRepository {

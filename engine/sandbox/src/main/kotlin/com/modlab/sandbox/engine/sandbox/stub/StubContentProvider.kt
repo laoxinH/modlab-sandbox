@@ -1,10 +1,67 @@
 package com.modlab.sandbox.engine.sandbox.stub
 
 import android.content.ContentProvider
+import android.content.ContentProviderOperation
+import android.content.ContentProviderResult
 import android.content.ContentValues
+import android.content.res.AssetFileDescriptor
 import android.database.Cursor
 import android.net.Uri
+import android.os.Bundle
+import android.os.CancellationSignal
+import android.os.ParcelFileDescriptor
 
+/**
+ * Runtime dispatcher forwarding `StubContentProvider$P0..P15` calls to real guest [ContentProvider]s.
+ */
+interface StubContentProviderDispatcher {
+    fun query(
+        slotIndex: Int,
+        uri: Uri,
+        projection: Array<out String>?,
+        selection: String?,
+        selectionArgs: Array<out String>?,
+        sortOrder: String?,
+    ): Cursor?
+
+    fun queryWithArgs(
+        slotIndex: Int,
+        uri: Uri,
+        projection: Array<out String>?,
+        queryArgs: Bundle?,
+        cancellationSignal: CancellationSignal?,
+    ): Cursor?
+
+    fun getType(slotIndex: Int, uri: Uri): String?
+
+    fun insert(slotIndex: Int, uri: Uri, values: ContentValues?): Uri?
+
+    fun bulkInsert(slotIndex: Int, uri: Uri, values: Array<out ContentValues>): Int
+
+    fun update(
+        slotIndex: Int,
+        uri: Uri,
+        values: ContentValues?,
+        selection: String?,
+        selectionArgs: Array<out String>?,
+    ): Int
+
+    fun delete(slotIndex: Int, uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int
+
+    fun call(slotIndex: Int, authority: String, method: String, arg: String?, extras: Bundle?): Bundle?
+
+    fun openFile(slotIndex: Int, uri: Uri, mode: String, signal: CancellationSignal?): ParcelFileDescriptor?
+
+    fun openAssetFile(slotIndex: Int, uri: Uri, mode: String, signal: CancellationSignal?): AssetFileDescriptor?
+
+    fun applyBatch(
+        slotIndex: Int,
+        authority: String,
+        operations: ArrayList<ContentProviderOperation>,
+    ): Array<ContentProviderResult>
+}
+
+@Suppress("TooManyFunctions")
 open class StubContentProvider : ContentProvider() {
     open val slotIndex: Int = StubActivity.UNASSIGNED_SLOT
 
@@ -19,16 +76,68 @@ open class StubContentProvider : ContentProvider() {
         selection: String?,
         selectionArgs: Array<out String>?,
         sortOrder: String?,
-    ): Cursor? = null
+    ): Cursor? = StubRuntimeHooks.awaitProviderDispatcher()?.query(
+        slotIndex = slotIndex,
+        uri = uri,
+        projection = projection,
+        selection = selection,
+        selectionArgs = selectionArgs,
+        sortOrder = sortOrder,
+    )
 
-    override fun getType(uri: Uri): String? = null
+    override fun query(
+        uri: Uri,
+        projection: Array<out String>?,
+        queryArgs: Bundle?,
+        cancellationSignal: CancellationSignal?,
+    ): Cursor? = StubRuntimeHooks.awaitProviderDispatcher()?.queryWithArgs(
+        slotIndex = slotIndex,
+        uri = uri,
+        projection = projection,
+        queryArgs = queryArgs,
+        cancellationSignal = cancellationSignal,
+    )
 
-    override fun insert(uri: Uri, values: ContentValues?): Uri? = null
+    override fun getType(uri: Uri): String? = StubRuntimeHooks.awaitProviderDispatcher()?.getType(slotIndex, uri)
 
-    override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int = 0
+    override fun insert(uri: Uri, values: ContentValues?): Uri? =
+        StubRuntimeHooks.awaitProviderDispatcher()?.insert(slotIndex, uri, values)
+
+    override fun bulkInsert(uri: Uri, values: Array<out ContentValues>): Int =
+        StubRuntimeHooks.awaitProviderDispatcher()?.bulkInsert(slotIndex, uri, values) ?: 0
+
+    override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int =
+        StubRuntimeHooks.awaitProviderDispatcher()?.delete(slotIndex, uri, selection, selectionArgs) ?: 0
 
     override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?): Int =
-        0
+        StubRuntimeHooks.awaitProviderDispatcher()?.update(slotIndex, uri, values, selection, selectionArgs) ?: 0
+
+    override fun call(method: String, arg: String?, extras: Bundle?): Bundle? =
+        StubRuntimeHooks.awaitProviderDispatcher()?.call(slotIndex, "", method, arg, extras)
+
+    override fun call(authority: String, method: String, arg: String?, extras: Bundle?): Bundle? =
+        StubRuntimeHooks.awaitProviderDispatcher()?.call(slotIndex, authority, method, arg, extras)
+
+    override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor? =
+        StubRuntimeHooks.awaitProviderDispatcher()?.openFile(slotIndex, uri, mode, null)
+
+    override fun openFile(uri: Uri, mode: String, signal: CancellationSignal?): ParcelFileDescriptor? =
+        StubRuntimeHooks.awaitProviderDispatcher()?.openFile(slotIndex, uri, mode, signal)
+
+    override fun openAssetFile(uri: Uri, mode: String): AssetFileDescriptor? =
+        StubRuntimeHooks.awaitProviderDispatcher()?.openAssetFile(slotIndex, uri, mode, null)
+
+    override fun openAssetFile(uri: Uri, mode: String, signal: CancellationSignal?): AssetFileDescriptor? =
+        StubRuntimeHooks.awaitProviderDispatcher()?.openAssetFile(slotIndex, uri, mode, signal)
+
+    override fun applyBatch(operations: ArrayList<ContentProviderOperation>): Array<ContentProviderResult> =
+        StubRuntimeHooks.awaitProviderDispatcher()?.applyBatch(slotIndex, "", operations) ?: emptyArray()
+
+    override fun applyBatch(
+        authority: String,
+        operations: ArrayList<ContentProviderOperation>,
+    ): Array<ContentProviderResult> =
+        StubRuntimeHooks.awaitProviderDispatcher()?.applyBatch(slotIndex, authority, operations) ?: emptyArray()
 
     class P0 : StubContentProvider() {
         override val slotIndex: Int = 0

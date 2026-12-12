@@ -48,7 +48,8 @@ object StubComponentNames {
     fun stubProviderAuthority(hostPackageName: String, slotIndex: Int): String =
         "$hostPackageName$AUTHORITY_MARKER$slotIndex"
 
-    fun parseSlotIndexFromClassName(className: String): Int? {
+    fun parseSlotIndexFromClassName(className: String?): Int? {
+        if (className.isNullOrBlank()) return null
         val raw = when {
             className.startsWith(ACTIVITY_PREFIX) -> className.removePrefix(ACTIVITY_PREFIX)
             className.startsWith(TRANSLUCENT_ACTIVITY_PREFIX) -> className.removePrefix(TRANSLUCENT_ACTIVITY_PREFIX)
@@ -56,7 +57,17 @@ object StubComponentNames {
             className.startsWith(PROVIDER_PREFIX) -> className.removePrefix(PROVIDER_PREFIX)
             else -> return null
         }
-        return raw.toIntOrNull()?.takeIf(::isValidSlotIndex)
+        return raw.toIntOrNull()?.takeIf { isValidSlotIndex(it) && raw == it.toString() }
+    }
+
+    fun parseActivitySlotIndexFromClassName(className: String?): Int? {
+        if (className.isNullOrBlank()) return null
+        val raw = when {
+            className.startsWith(ACTIVITY_PREFIX) -> className.removePrefix(ACTIVITY_PREFIX)
+            className.startsWith(TRANSLUCENT_ACTIVITY_PREFIX) -> className.removePrefix(TRANSLUCENT_ACTIVITY_PREFIX)
+            else -> return null
+        }
+        return raw.toIntOrNull()?.takeIf { isValidSlotIndex(it) && raw == it.toString() }
     }
 
     fun parseSlotIndexFromAuthority(authority: String): Int? {

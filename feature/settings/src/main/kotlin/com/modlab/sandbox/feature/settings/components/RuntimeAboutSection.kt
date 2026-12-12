@@ -4,13 +4,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.rounded.Android
-import androidx.compose.material.icons.rounded.Code
-import androidx.compose.material.icons.rounded.FolderCopy
-import androidx.compose.material.icons.rounded.HealthAndSafety
-import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItemDefaults
@@ -21,6 +14,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.modlab.sandbox.core.designsystem.components.ModLabSegmentedListItem
+import com.modlab.sandbox.core.designsystem.icon.ModLabIcons
 import com.modlab.sandbox.core.designsystem.theme.ModLabSpacing
 import com.modlab.sandbox.engine.api.EngineHealthSnapshot
 import com.modlab.sandbox.feature.settings.RuntimeEnvironmentSpec
@@ -129,7 +123,7 @@ private fun DiagnosticsShortcutRow(
         onClick = onNavigateToDiagnostics,
         leadingContent = {
             Icon(
-                imageVector = Icons.Rounded.HealthAndSafety,
+                imageVector = ModLabIcons.HealthAndSafety,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.primary,
             )
@@ -143,7 +137,7 @@ private fun DiagnosticsShortcutRow(
         },
         trailingContent = {
             Icon(
-                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                imageVector = ModLabIcons.KeyboardArrowRight,
                 contentDescription = "进入诊断中心",
             )
         },
@@ -168,9 +162,10 @@ private fun formatHealthSummary(health: EngineHealthSnapshot?): String {
     return "$statusText · 活跃进程槽 ${health.activeSlotCount}/${SettingsUiState.MAX_PROCESS_SLOTS}"
 }
 
+@Composable
 private fun RuntimeSpecId.toIcon(): ImageVector = when (this) {
-    RuntimeSpecId.ANDROID_BASELINE -> Icons.Rounded.Android
-    RuntimeSpecId.ABI_PAGE_SIZE -> Icons.Rounded.Memory
-    RuntimeSpecId.XPOSED_RUNTIME -> Icons.Rounded.Code
-    RuntimeSpecId.NATIVE_IO_BACKEND -> Icons.Rounded.FolderCopy
+    RuntimeSpecId.ANDROID_BASELINE -> ModLabIcons.Android
+    RuntimeSpecId.ABI_PAGE_SIZE -> ModLabIcons.Memory
+    RuntimeSpecId.XPOSED_RUNTIME -> ModLabIcons.Code
+    RuntimeSpecId.NATIVE_IO_BACKEND -> ModLabIcons.FolderCopy
 }

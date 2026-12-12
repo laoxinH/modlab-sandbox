@@ -3,6 +3,8 @@ package com.modlab.sandbox.engine.sandbox.stub
 import android.app.Service
 import android.content.Intent
 import android.os.IBinder
+import android.os.Process
+import com.modlab.sandbox.engine.sandbox.process.StubComponentNames
 
 open class StubService : Service() {
     open val slotIndex: Int = StubActivity.UNASSIGNED_SLOT
@@ -28,6 +30,27 @@ open class StubService : Service() {
     override fun onDestroy() {
         StubRuntimeHooks.serviceDispatcher?.onStubDestroyed(slotIndex, this)
         super.onDestroy()
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        super.onTaskRemoved(rootIntent)
+        handleTaskRemoved(rootIntent?.component?.className)
+    }
+
+    internal fun handleTaskRemoved(
+        rootClassName: String?,
+        onKillSelf: () -> Unit = {
+            stopSelf()
+            Process.killProcess(Process.myPid())
+        },
+    ): Boolean {
+        val removedSlot = StubComponentNames.parseSlotIndexFromClassName(rootClassName)
+        if (slotIndex < 0 || removedSlot == null || removedSlot != slotIndex) {
+            return false
+        }
+        StubRuntimeHooks.lifecycleHook?.onStubTaskRemoved(slotIndex)
+        onKillSelf()
+        return true
     }
 
     class P0 : StubService() {

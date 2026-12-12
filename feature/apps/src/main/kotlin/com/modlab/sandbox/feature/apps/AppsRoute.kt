@@ -13,6 +13,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.modlab.sandbox.core.error.AppResult
+import com.modlab.sandbox.core.model.IconBadgePolicy
 import com.modlab.sandbox.core.model.VirtualApp
 import com.modlab.sandbox.feature.apps.components.SafApkStager
 import com.modlab.sandbox.feature.apps.components.SafBackupBridge
@@ -31,6 +32,8 @@ private val ZIP_OPEN_MIME_TYPES = arrayOf("application/zip", "application/octet-
 fun AppsRoute(
     onNavigateToDiagnostics: () -> Unit,
     modifier: Modifier = Modifier,
+    onRequestLaunchApp: ((VirtualApp) -> Unit)? = null,
+    onRequestPinShortcut: (VirtualApp, IconBadgePolicy) -> Unit = { _, _ -> },
     viewModel: AppsViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -103,5 +106,7 @@ fun AppsRoute(
         },
         onNavigateToDiagnostics = onNavigateToDiagnostics,
         modifier = modifier,
+        onRequestLaunchApp = onRequestLaunchApp,
+        onRequestPinShortcut = onRequestPinShortcut,
     )
 }

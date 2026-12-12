@@ -177,6 +177,7 @@ class DefaultNativeIoBootstrapStep(private val nativeIoClient: NativeIoEngineCli
         }
         val pkg = request.packageRecord.packageName
         val userId = request.packageRecord.userId
+        val targetProcess = request.resolvedProcessName
         val virtualCodeDir = StealthVirtualCodePath.resolveVirtualAppDir(request.stealthPolicy, pkg, userId)
         val spec = StealthProcRuleBuilder.build(
             policy = request.stealthPolicy,
@@ -186,17 +187,18 @@ class DefaultNativeIoBootstrapStep(private val nativeIoClient: NativeIoEngineCli
             userId = userId,
             virtualCodeDir = virtualCodeDir,
         )
+        val processShortName = StealthProcRuleBuilder.computeProcessShortName(targetProcess)
         val procConfig = ProcStealthConfig(
             hideTokens = spec.hideTokens,
             pathRewrites = spec.pathRewrites,
             reverseReadlinkRewrites = spec.reverseReadlinkRewrites,
-            processShortName = spec.processShortName,
+            processShortName = processShortName,
             tempFallbackDir = spec.tempFallbackDir,
         )
         val configureResult = nativeIoClient.configureProcStealth(procConfig)
         return when (configureResult) {
             is AppResult.Failure -> configureResult
-            is AppResult.Success -> nativeIoClient.setProcessShortName(spec.processShortName)
+            is AppResult.Success -> nativeIoClient.setProcessShortName(processShortName)
         }
     }
 

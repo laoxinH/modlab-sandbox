@@ -13,6 +13,8 @@ import com.modlab.sandbox.engine.binder.proxies.AppWidgetManagerProxy
 import com.modlab.sandbox.engine.binder.proxies.AutofillManagerProxy
 import com.modlab.sandbox.engine.binder.proxies.ConnectivityManagerProxy
 import com.modlab.sandbox.engine.binder.proxies.ContentProviderProxy
+import com.modlab.sandbox.engine.binder.proxies.ContentProviderResolutionDelegate
+import com.modlab.sandbox.engine.binder.proxies.ContentProviderUriTransformer
 import com.modlab.sandbox.engine.binder.proxies.ContentServiceProxy
 import com.modlab.sandbox.engine.binder.proxies.InputMethodManagerProxy
 import com.modlab.sandbox.engine.binder.proxies.JobInfoDelegate
@@ -43,6 +45,8 @@ data class BinderProxyDelegates(
     val virtualPackageDelegate: VirtualPackageDelegate? = null,
     val storageVolumeDelegate: StorageVolumeDelegate? = null,
     val jobInfoDelegate: JobInfoDelegate? = null,
+    val contentProviderResolutionDelegate: ContentProviderResolutionDelegate? = null,
+    val contentProviderUriTransformer: ContentProviderUriTransformer? = null,
 )
 
 /**
@@ -164,7 +168,11 @@ class BinderProxyRegistry(private val binderContext: BinderContext) {
             delegates: BinderProxyDelegates = BinderProxyDelegates(),
         ): BinderProxyRegistry {
             val registry = BinderProxyRegistry(binderContext)
-            val contentProviderProxy = ContentProviderProxy(binderContext, serviceManagerHook)
+            val contentProviderProxy = ContentProviderProxy(
+                binderContext = binderContext,
+                serviceManagerHook = serviceManagerHook,
+                uriTransformer = delegates.contentProviderUriTransformer,
+            )
             registry.register(contentProviderProxy)
             registry.registerAll(
                 buildComponentProxies(binderContext, serviceManagerHook, contentProviderProxy, delegates),
@@ -184,6 +192,7 @@ class BinderProxyRegistry(private val binderContext: BinderContext) {
                 serviceManagerHook = serviceManagerHook,
                 contentProviderProxy = contentProviderProxy,
                 intentDelegate = delegates.activityServiceIntentDelegate,
+                contentProviderResolutionDelegate = delegates.contentProviderResolutionDelegate,
             ),
             ActivityTaskManagerProxy(
                 binderContext = binderContext,

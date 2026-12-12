@@ -6,10 +6,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.HealthAndSafety
-import androidx.compose.material.icons.rounded.HourglassEmpty
-import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -22,6 +18,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import com.modlab.sandbox.core.designsystem.icon.ModLabIcons
 import com.modlab.sandbox.core.designsystem.theme.ModLabSpacing
 import com.modlab.sandbox.feature.diagnostics.DiagnosticStatus
 import com.modlab.sandbox.feature.diagnostics.DiagnosticsUiState
@@ -177,10 +174,11 @@ private fun SummaryChip(label: String, value: String, modifier: Modifier = Modif
     }
 }
 
+@Composable
 private fun DiagnosticStatus.toHeaderIcon(): ImageVector = when (this) {
-    DiagnosticStatus.HEALTHY -> Icons.Rounded.HealthAndSafety
-    DiagnosticStatus.STANDBY -> Icons.Rounded.HourglassEmpty
-    DiagnosticStatus.DEGRADED -> Icons.Rounded.WarningAmber
+    DiagnosticStatus.HEALTHY -> ModLabIcons.HealthAndSafety
+    DiagnosticStatus.STANDBY -> ModLabIcons.HourglassEmpty
+    DiagnosticStatus.DEGRADED -> ModLabIcons.WarningAmber
 }
 
 private fun DiagnosticStatus.toHeaderTitle(): String = when (this) {

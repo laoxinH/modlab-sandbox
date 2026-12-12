@@ -16,20 +16,28 @@ import com.modlab.sandbox.engine.sandbox.bootstrap.GuestProcessBootstrapper
 import com.modlab.sandbox.engine.sandbox.bootstrap.GuestSlotRuntimeCoordinator
 import com.modlab.sandbox.engine.sandbox.bootstrap.SharedActivityThreadHandlerHolder
 import com.modlab.sandbox.engine.sandbox.controller.SandboxPackageInstaller
+import com.modlab.sandbox.engine.sandbox.diagnostics.XposedLogRingBuffer
 import com.modlab.sandbox.engine.sandbox.ipc.AndroidGuestIpcClient
 import com.modlab.sandbox.engine.sandbox.ipc.CrashLoopCircuitBreaker
 import com.modlab.sandbox.engine.sandbox.ipc.GuestControlChannel
+import com.modlab.sandbox.engine.sandbox.ipc.GuestXposedLogForwarder
 import com.modlab.sandbox.engine.sandbox.ipc.SandboxHostIpcBridge
 import com.modlab.sandbox.engine.sandbox.ipc.SandboxLaunchSnapshotPublisher
 import com.modlab.sandbox.engine.sandbox.ipc.SandboxLaunchSnapshotStore
+import com.modlab.sandbox.engine.sandbox.ipc.SlotDeathMonitor
 import com.modlab.sandbox.engine.sandbox.path.SandboxPathLayout
+import com.modlab.sandbox.engine.sandbox.persistence.IconBadgePolicyProvider
 import com.modlab.sandbox.engine.sandbox.persistence.SandboxPersistenceAdapter
 import com.modlab.sandbox.engine.sandbox.persistence.SharedPublicDirectoriesProvider
 import com.modlab.sandbox.engine.sandbox.persistence.StealthPolicyProvider
+import com.modlab.sandbox.engine.sandbox.pkg.AppIconExtractor
+import com.modlab.sandbox.engine.sandbox.pkg.SandboxAppIconExtractor
 import com.modlab.sandbox.engine.sandbox.pkg.VirtualComponentResolver
 import com.modlab.sandbox.engine.sandbox.pkg.VirtualPackageStore
+import com.modlab.sandbox.engine.sandbox.process.ProcessSlotPool
 import com.modlab.sandbox.engine.sandbox.process.SandboxCoreCoordinator
 import com.modlab.sandbox.engine.sandbox.process.StubIntentRewriter
+import com.modlab.sandbox.engine.sandbox.runtime.SandboxTaskWatcherController
 import com.modlab.sandbox.engine.stealth.signature.OriginalSignatureExtractor
 import com.modlab.sandbox.engine.stealth.signature.PackageSignatureCache
 import dagger.Module
@@ -79,43 +87,78 @@ object SandboxRuntimeModule {
 
     @Provides
     @Singleton
+    fun provideGuestXposedLogForwarder(
+        controlChannel: GuestControlChannel,
+        logger: ModLabLogger,
+    ): GuestXposedLogForwarder = GuestXposedLogForwarder(
+        sendBatch = controlChannel::reportXposedLogs,
+        logger = logger,
+    )
+
+    @Provides
+    @Singleton
+    fun provideAppIconExtractor(@ApplicationContext context: Context): AppIconExtractor =
+        AppIconExtractor { baseApkPath, targetIconFile, packageName ->
+            SandboxAppIconExtractor.extractAndCacheIcon(context, baseApkPath, targetIconFile, packageName)
+        }
+
+    @Provides
+    @Singleton
+    fun provideSlotDeathMonitor(logger: ModLabLogger): SlotDeathMonitor = SlotDeathMonitor(logger)
+
+    @Provides
+    @Singleton
     fun provideSandboxHostIpcBridge(
         @ApplicationContext context: Context,
         pathLayout: SandboxPathLayout,
         packageStore: VirtualPackageStore,
         packageInstaller: SandboxPackageInstaller,
         persistence: SandboxPersistenceAdapter,
+        slotPool: ProcessSlotPool,
         coreCoordinator: SandboxCoreCoordinator,
         telemetrySink: BootstrapTelemetrySink,
         snapshotStore: SandboxLaunchSnapshotStore,
         crashLoopBreaker: CrashLoopCircuitBreaker,
         sharedDirsProvider: SharedPublicDirectoriesProvider,
         stealthPolicyProvider: StealthPolicyProvider,
+        iconBadgePolicyProvider: IconBadgePolicyProvider,
+        slotDeathMonitor: SlotDeathMonitor,
+        xposedLogRingBuffer: XposedLogRingBuffer,
         logger: ModLabLogger,
-    ): SandboxHostIpcBridge = SandboxHostIpcBridge(
-        hostPackageName = context.packageName,
-        hostUid = Process.myUid(),
-        pathLayout = pathLayout,
-        packageStore = packageStore,
-        packageInstaller = packageInstaller,
-        persistence = persistence,
-        coreCoordinator = coreCoordinator,
-        telemetrySink = telemetrySink,
-        snapshotStore = snapshotStore,
-        crashLoopBreaker = crashLoopBreaker,
-        sharedPublicDirsProvider = sharedDirsProvider::getSharedDirectories,
-        stealthPolicyProvider = stealthPolicyProvider,
-        signatureExtractor = { apkPath, packageName, versionCode ->
-            OriginalSignatureExtractor.extractFromApk(context, apkPath, packageName, versionCode)
-        },
-        signatureCache = PackageSignatureCache,
-        onCrashLoopDetected = { error ->
-            Handler(Looper.getMainLooper()).post {
-                Toast.makeText(context, error.message, Toast.LENGTH_LONG).show()
-            }
-        },
-        logger = logger,
-    )
+    ): SandboxHostIpcBridge {
+        val syncWatcher: (Int) -> Unit = { activeCount ->
+            SandboxTaskWatcherController.syncWithActiveSlots(context, activeCount, logger)
+        }
+        slotPool.addSlotChangeListener { slots -> syncWatcher(slots.count { it.isActive }) }
+        return SandboxHostIpcBridge(
+            hostPackageName = context.packageName,
+            hostUid = Process.myUid(),
+            pathLayout = pathLayout,
+            packageStore = packageStore,
+            packageInstaller = packageInstaller,
+            persistence = persistence,
+            coreCoordinator = coreCoordinator,
+            telemetrySink = telemetrySink,
+            snapshotStore = snapshotStore,
+            crashLoopBreaker = crashLoopBreaker,
+            sharedPublicDirsProvider = sharedDirsProvider::getSharedDirectories,
+            stealthPolicyProvider = stealthPolicyProvider,
+            iconBadgePolicyProvider = iconBadgePolicyProvider,
+            signatureExtractor = { apkPath, packageName, versionCode ->
+                OriginalSignatureExtractor.extractFromApk(context, apkPath, packageName, versionCode)
+            },
+            signatureCache = PackageSignatureCache,
+            onCrashLoopDetected = { error ->
+                Handler(Looper.getMainLooper()).post {
+                    Toast.makeText(context, error.message, Toast.LENGTH_LONG).show()
+                }
+            },
+            xposedLogRingBuffer = xposedLogRingBuffer,
+            slotDeathMonitor = slotDeathMonitor,
+            onSyncTaskWatcher = syncWatcher,
+            logger = logger,
+        )
+    }
 
     @Provides
     @Singleton
@@ -132,6 +175,7 @@ object SandboxRuntimeModule {
         controlChannel: GuestControlChannel,
         handlerHolder: SharedActivityThreadHandlerHolder,
         crashLoopBreaker: CrashLoopCircuitBreaker,
+        xposedLogForwarder: GuestXposedLogForwarder,
         logger: ModLabLogger,
     ): GuestSlotRuntimeCoordinator = GuestSlotRuntimeCoordinator(
         hostPackageName = context.packageName,
@@ -143,6 +187,7 @@ object SandboxRuntimeModule {
         controlChannel = controlChannel,
         handlerHolder = handlerHolder,
         crashLoopBreaker = crashLoopBreaker,
+        xposedLogForwarder = xposedLogForwarder,
         logger = logger,
     )
 }

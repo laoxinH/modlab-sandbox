@@ -17,10 +17,22 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.modlab.sandbox.core.error.AppError
 
 @Composable
-fun DiagnosticsRoute(modifier: Modifier = Modifier, viewModel: DiagnosticsViewModel = hiltViewModel()) {
+fun DiagnosticsRoute(
+    modifier: Modifier = Modifier,
+    initialModuleFilter: String? = null,
+    onInitialModuleFilterConsumed: () -> Unit = {},
+    viewModel: DiagnosticsViewModel = hiltViewModel(),
+) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val context = LocalContext.current
+
+    LaunchedEffect(initialModuleFilter) {
+        if (!initialModuleFilter.isNullOrBlank()) {
+            viewModel.onEvent(DiagnosticsUiEvent.ApplyInitialModuleFilter(initialModuleFilter))
+            onInitialModuleFilterConsumed()
+        }
+    }
 
     LaunchedEffect(uiState.snackbarMessage) {
         val message = uiState.snackbarMessage ?: return@LaunchedEffect
@@ -31,9 +43,17 @@ fun DiagnosticsRoute(modifier: Modifier = Modifier, viewModel: DiagnosticsViewMo
     LaunchedEffect(viewModel, context) {
         viewModel.effects.collect { effect ->
             when (effect) {
-                is DiagnosticsUiEffect.CopyToClipboard -> copyDiagnosticJson(
+                is DiagnosticsUiEffect.CopyToClipboard -> copyPlainText(
                     context = context,
-                    json = effect.json,
+                    label = CLIPBOARD_LABEL,
+                    text = effect.json,
+                    onError = { viewModel.onEvent(DiagnosticsUiEvent.ReportActionError(it)) },
+                )
+
+                is DiagnosticsUiEffect.CopyLogsToClipboard -> copyPlainText(
+                    context = context,
+                    label = CLIPBOARD_LOGS_LABEL,
+                    text = effect.text,
                     onError = { viewModel.onEvent(DiagnosticsUiEvent.ReportActionError(it)) },
                 )
 
@@ -54,7 +74,7 @@ fun DiagnosticsRoute(modifier: Modifier = Modifier, viewModel: DiagnosticsViewMo
     )
 }
 
-private fun copyDiagnosticJson(context: Context, json: String, onError: (AppError) -> Unit) {
+private fun copyPlainText(context: Context, label: String, text: String, onError: (AppError) -> Unit) {
     val clipboard = context.getSystemService(ClipboardManager::class.java)
     if (clipboard == null) {
         onError(
@@ -67,7 +87,7 @@ private fun copyDiagnosticJson(context: Context, json: String, onError: (AppErro
         return
     }
     try {
-        val clip = ClipData.newPlainText(CLIPBOARD_LABEL, json)
+        val clip = ClipData.newPlainText(label, text)
         clipboard.setPrimaryClip(clip)
     } catch (ex: SecurityException) {
         onError(
@@ -105,6 +125,7 @@ private fun shareDiagnosticJson(context: Context, json: String, onError: (AppErr
 }
 
 private const val CLIPBOARD_LABEL = "ModLab Sandbox Diagnostics"
+private const val CLIPBOARD_LOGS_LABEL = "ModLab Xposed Logs"
 private const val MIME_JSON = "application/json"
 private const val SHARE_SUBJECT = "ModLab Sandbox Diagnostic Report"
 private const val SHARE_CHOOSER_TITLE = "分享 ModLab 诊断报告"

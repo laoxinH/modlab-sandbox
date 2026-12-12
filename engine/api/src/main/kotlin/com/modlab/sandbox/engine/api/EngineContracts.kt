@@ -6,6 +6,7 @@ import com.modlab.sandbox.core.model.ModuleScope
 import com.modlab.sandbox.core.model.SandboxBackupSummary
 import com.modlab.sandbox.core.model.SandboxRestoreSummary
 import com.modlab.sandbox.core.model.VirtualApp
+import com.modlab.sandbox.core.model.XposedLogEntry
 import com.modlab.sandbox.core.model.XposedModule
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
@@ -20,6 +21,12 @@ data class EngineHealthSnapshot(
     val nativeIoBackend: String = "LSPLT",
     val xposedLazySkipped: Boolean = false,
 )
+
+enum class LaunchStage {
+    PREPARING_ENVIRONMENT,
+    PREWARMING_PROCESS,
+    STARTING_ACTIVITY,
+}
 
 interface SandboxAppController {
     fun observeInstalledApps(userId: Int = VirtualApp.DEFAULT_USER_ID): Flow<List<VirtualApp>>
@@ -60,6 +67,16 @@ interface SandboxAppController {
 
     suspend fun launchApp(packageName: String, userId: Int = VirtualApp.DEFAULT_USER_ID): AppResult<Unit>
 
+    suspend fun launchAppWithProgress(
+        packageName: String,
+        userId: Int = VirtualApp.DEFAULT_USER_ID,
+        onStageChanged: (LaunchStage) -> Unit = {},
+    ): AppResult<Unit> {
+        onStageChanged(LaunchStage.PREPARING_ENVIRONMENT)
+        onStageChanged(LaunchStage.STARTING_ACTIVITY)
+        return launchApp(packageName, userId)
+    }
+
     suspend fun forceStopApp(packageName: String, userId: Int = VirtualApp.DEFAULT_USER_ID): AppResult<Unit>
 
     suspend fun uninstallApp(packageName: String, userId: Int = VirtualApp.DEFAULT_USER_ID): AppResult<Unit>
@@ -79,6 +96,10 @@ interface XposedModuleController {
 
 interface EngineDiagnosticsProvider {
     val health: StateFlow<EngineHealthSnapshot>
+
+    val xposedLogs: StateFlow<List<XposedLogEntry>>
+
+    fun clearXposedLogs()
 
     suspend fun exportDiagnosticJson(): AppResult<String>
 }

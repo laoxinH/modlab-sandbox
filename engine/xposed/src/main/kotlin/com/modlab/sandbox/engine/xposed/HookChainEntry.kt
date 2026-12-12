@@ -19,6 +19,22 @@ fun interface XposedLogSink {
     fun log(priority: Int, tag: String?, message: String, throwable: Throwable?)
 }
 
+/**
+ * Receives module-attributed log events emitted through [XposedInterface.log].
+ */
+fun interface ModuleAwareXposedLogSink {
+    fun log(modulePackage: String, priority: Int, tag: String, message: String, throwable: Throwable?)
+
+    companion object {
+        val NO_OP: ModuleAwareXposedLogSink = ModuleAwareXposedLogSink { _, _, _, _, _ -> }
+
+        fun fromLegacy(sink: XposedLogSink): ModuleAwareXposedLogSink =
+            ModuleAwareXposedLogSink { _, priority, tag, message, throwable ->
+                sink.log(priority, tag, message, throwable)
+            }
+    }
+}
+
 internal data class HookRegistrationSpec(
     val modulePackage: String,
     val priority: Int,

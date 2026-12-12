@@ -1,11 +1,18 @@
 package com.modlab.sandbox.feature.diagnostics
 
 import com.modlab.sandbox.core.error.ModLabError
+import com.modlab.sandbox.core.model.XposedLogEntry
+import com.modlab.sandbox.core.model.XposedLogLevel
 import com.modlab.sandbox.engine.api.EngineHealthSnapshot
 import kotlinx.serialization.Serializable
 
 @Serializable
 data object DiagnosticsDestination
+
+enum class DiagnosticsTab {
+    HEALTH,
+    XPOSED_LOGS,
+}
 
 enum class DiagnosticStatus {
     HEALTHY,
@@ -39,6 +46,14 @@ data class DiagnosticsUiState(
     val readySubsystemCount: Int,
     val totalSubsystemCount: Int = CORE_SUBSYSTEM_COUNT,
     val metrics: List<DiagnosticMetricItem>,
+    val selectedTab: DiagnosticsTab = DiagnosticsTab.HEALTH,
+    val xposedLogs: List<XposedLogEntry> = emptyList(),
+    val filteredXposedLogs: List<XposedLogEntry> = emptyList(),
+    val availableLogModules: List<String> = emptyList(),
+    val selectedModuleFilter: String? = null,
+    val minLogLevel: XposedLogLevel = XposedLogLevel.VERBOSE,
+    val logSearchQuery: String = "",
+    val expandedLogIds: Set<Long> = emptySet(),
     val exportedJson: String? = null,
     val isExporting: Boolean = false,
     val isJsonPreviewExpanded: Boolean = true,
@@ -48,6 +63,11 @@ data class DiagnosticsUiState(
     val isOverallHealthy: Boolean
         get() = overallStatus == DiagnosticStatus.HEALTHY
 
+    val hasActiveLogFilters: Boolean
+        get() = selectedModuleFilter != null ||
+            minLogLevel != XposedLogLevel.VERBOSE ||
+            logSearchQuery.isNotBlank()
+
     companion object {
         const val CORE_SUBSYSTEM_COUNT = 4
         const val MAX_PROCESS_SLOTS = 16
@@ -55,6 +75,8 @@ data class DiagnosticsUiState(
 }
 
 sealed interface DiagnosticsUiEvent {
+    sealed interface LogEvent : DiagnosticsUiEvent
+
     data object ExportDiagnosticJson : DiagnosticsUiEvent
 
     data object CopyDiagnosticJson : DiagnosticsUiEvent
@@ -68,10 +90,28 @@ sealed interface DiagnosticsUiEvent {
     data object DismissErrorBanner : DiagnosticsUiEvent
 
     data object ConsumeSnackbar : DiagnosticsUiEvent
+
+    data class SelectTab(val tab: DiagnosticsTab) : LogEvent
+
+    data class SelectModuleFilter(val modulePackage: String?) : LogEvent
+
+    data class SelectMinLogLevel(val level: XposedLogLevel) : LogEvent
+
+    data class UpdateLogSearchQuery(val query: String) : LogEvent
+
+    data class ToggleLogExpanded(val id: Long) : LogEvent
+
+    data object CopyFilteredLogs : LogEvent
+
+    data object ClearXposedLogs : LogEvent
+
+    data class ApplyInitialModuleFilter(val modulePackage: String?) : LogEvent
 }
 
 sealed interface DiagnosticsUiEffect {
     data class CopyToClipboard(val json: String) : DiagnosticsUiEffect
+
+    data class CopyLogsToClipboard(val text: String) : DiagnosticsUiEffect
 
     data class ShareDiagnosticJson(val json: String) : DiagnosticsUiEffect
 }

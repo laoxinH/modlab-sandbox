@@ -3,8 +3,6 @@ package com.modlab.sandbox.feature.modules
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FloatingToolbarDefaults
@@ -25,6 +23,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.tooling.preview.Preview
 import com.modlab.sandbox.core.designsystem.components.ModLabErrorFormatter
 import com.modlab.sandbox.core.designsystem.components.ModLabTopAppBar
+import com.modlab.sandbox.core.designsystem.icon.ModLabIcons
 import com.modlab.sandbox.core.designsystem.theme.ModLabTheme
 import com.modlab.sandbox.core.model.ModuleSource
 import com.modlab.sandbox.core.model.XposedModule
@@ -41,6 +40,7 @@ fun ModulesScreen(
     onRequestImportLocalApk: () -> Unit,
     onNavigateToDiagnostics: () -> Unit,
     modifier: Modifier = Modifier,
+    onOpenModuleLogs: (String) -> Unit = {},
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
@@ -66,7 +66,7 @@ fun ModulesScreen(
                         enabled = !uiState.isRefreshingHost,
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Refresh,
+                            imageVector = ModLabIcons.Refresh,
                             contentDescription = "刷新宿主机模块",
                         )
                     }
@@ -89,6 +89,7 @@ fun ModulesScreen(
                     onEvent = onEvent,
                     onRequestImportLocalApk = onRequestImportLocalApk,
                     onNavigateToDiagnostics = onNavigateToDiagnostics,
+                    onOpenModuleLogs = onOpenModuleLogs,
                 )
             }
             ModulesFloatingToolbar(
@@ -108,6 +109,8 @@ fun ModulesScreen(
         ModuleScopeBottomSheet(
             editorState = editor,
             installedApps = uiState.installedApps,
+            iconBadgePolicy = uiState.iconBadgePolicy,
+            onSearchQueryChange = { onEvent(ModulesUiEvent.UpdateScopeSearchQuery(it)) },
             onToggleTarget = { onEvent(ModulesUiEvent.ToggleScopeTarget(it)) },
             onSelectAll = { onEvent(ModulesUiEvent.SelectAllScopeTargets) },
             onClearAll = { onEvent(ModulesUiEvent.ClearAllScopeTargets) },

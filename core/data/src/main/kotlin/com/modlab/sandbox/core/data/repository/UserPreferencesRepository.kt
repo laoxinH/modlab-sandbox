@@ -10,6 +10,8 @@ import com.modlab.sandbox.core.data.preferences.UserPreferenceKeys
 import com.modlab.sandbox.core.data.preferences.UserPreferences
 import com.modlab.sandbox.core.data.preferences.toUserPreferences
 import com.modlab.sandbox.core.error.AppResult
+import com.modlab.sandbox.core.model.IconBadgePolicy
+import com.modlab.sandbox.core.model.IconBadgePosition
 import com.modlab.sandbox.core.model.SharedPublicDirectory
 import com.modlab.sandbox.core.model.StealthPolicy
 import kotlinx.coroutines.flow.Flow
@@ -34,6 +36,12 @@ interface UserPreferencesRepository {
     suspend fun setSharedPublicDirectoryEnabled(directory: SharedPublicDirectory, enabled: Boolean): AppResult<Unit>
 
     suspend fun setStealthPolicy(policy: StealthPolicy): AppResult<Unit>
+
+    suspend fun setIconBadgePolicy(policy: IconBadgePolicy): AppResult<Unit> = AppResult.Success(Unit)
+
+    suspend fun setShowSandboxIconBadge(enabled: Boolean): AppResult<Unit> = AppResult.Success(Unit)
+
+    suspend fun setSandboxIconBadgePosition(position: IconBadgePosition): AppResult<Unit> = AppResult.Success(Unit)
 
     suspend fun resetToDefaults(): AppResult<Unit>
 }
@@ -112,6 +120,25 @@ class DefaultUserPreferencesRepository @Inject constructor(
         prefs[UserPreferenceKeys.STEALTH_SPOOF_CODE_PATH] = policy.spoofProcessAndCodePath
         prefs[UserPreferenceKeys.STEALTH_LAZY_XPOSED] = policy.lazyLoadXposedRuntime
         prefs[UserPreferenceKeys.STEALTH_INSTALLER_PACKAGE] = policy.spoofedInstallerPackage
+    }
+
+    override suspend fun setIconBadgePolicy(policy: IconBadgePolicy): AppResult<Unit> = editPreferences(
+        keyName = "icon_badge_policy",
+    ) { prefs ->
+        prefs[UserPreferenceKeys.SHOW_SANDBOX_ICON_BADGE] = policy.enabled
+        prefs[UserPreferenceKeys.SANDBOX_ICON_BADGE_POSITION] = policy.position.name
+    }
+
+    override suspend fun setShowSandboxIconBadge(enabled: Boolean): AppResult<Unit> = editPreferences(
+        keyName = UserPreferenceKeys.SHOW_SANDBOX_ICON_BADGE.name,
+    ) { prefs ->
+        prefs[UserPreferenceKeys.SHOW_SANDBOX_ICON_BADGE] = enabled
+    }
+
+    override suspend fun setSandboxIconBadgePosition(position: IconBadgePosition): AppResult<Unit> = editPreferences(
+        keyName = UserPreferenceKeys.SANDBOX_ICON_BADGE_POSITION.name,
+    ) { prefs ->
+        prefs[UserPreferenceKeys.SANDBOX_ICON_BADGE_POSITION] = position.name
     }
 
     override suspend fun resetToDefaults(): AppResult<Unit> = editPreferences(keyName = "reset") { prefs ->

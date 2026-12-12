@@ -5,6 +5,7 @@ import android.system.OsConstants
 import com.modlab.sandbox.core.error.AppError
 import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.core.error.runCatchingResult
+import com.modlab.sandbox.core.model.XposedLogEntry
 import com.modlab.sandbox.engine.api.EngineDiagnosticsProvider
 import com.modlab.sandbox.engine.api.EngineHealthSnapshot
 import com.modlab.sandbox.engine.binder.BinderHealthSnapshot
@@ -23,7 +24,6 @@ import com.modlab.sandbox.engine.xposed.XposedRuntimeEngine
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
@@ -72,71 +72,10 @@ class AndroidPageAlignmentProbe(
     }
 }
 
-@Serializable
-data class NativeIoDiagnosticDto(
-    val libraryLoaded: Boolean,
-    val initialized: Boolean,
-    val interceptionEnabled: Boolean,
-    val backendName: String,
-    val activeHookCount: Int,
-    val ruleCount: Int,
-)
-
-@Serializable
-data class XposedDiagnosticDto(
-    val isReady: Boolean,
-    val loadedModules: List<String>,
-    val failureCount: Int,
-    val lazySkipped: Boolean = false,
-)
-
-@Serializable
-data class BinderDiagnosticDto(
-    val totalCount: Int,
-    val installedCount: Int,
-    val degradedCount: Int,
-    val failedCount: Int,
-    val totalInvocations: Long,
-    val totalErrors: Long,
-)
-
-@Serializable
-data class SlotDiagnosticDto(
-    val slotIndex: Int,
-    val processSuffix: String,
-    val state: String,
-    val packageName: String? = null,
-    val userId: Int? = null,
-    val pid: Int? = null,
-)
-
-@Serializable
-data class PageAlignmentDiagnosticDto(
-    val systemPageSizeBytes: Long,
-    val is16KbAligned: Boolean,
-    val checkedLibraryCount: Int,
-    val unalignedLibraries: List<String>,
-)
-
-@Serializable
-data class SandboxDiagnosticReportDto(
-    val schemaVersion: Int,
-    val generatedAtMs: Long,
-    val isHiddenApiExempted: Boolean,
-    val nativeIoBackend: String = ModLabEngineDiagnosticsProvider.DEFAULT_NATIVE_IO_BACKEND,
-    val xposedLazySkipped: Boolean = false,
-    val pageAlignment: PageAlignmentDiagnosticDto,
-    val nativeIo: NativeIoDiagnosticDto,
-    val xposed: XposedDiagnosticDto,
-    val binder: BinderDiagnosticDto,
-    val slotCapacity: Int,
-    val activeSlotCount: Int,
-    val activeSlots: List<SlotDiagnosticDto>,
-)
-
 /**
  * Production implementation of [EngineDiagnosticsProvider] aggregating 16KB page alignment,
- * Native IO `PltHookBackend` state, LSPlant/Xposed readiness, Binder proxy counts, and 16-slot activity.
+ * Native IO `PltHookBackend` state, LSPlant/Xposed readiness, runtime Xposed logs, Binder proxy counts,
+ * and 16-slot activity.
  */
 @Singleton
 class ModLabEngineDiagnosticsProvider(
@@ -151,6 +90,7 @@ class ModLabEngineDiagnosticsProvider(
             unalignedLibraries = emptyList(),
         )
     },
+    private val xposedLogRingBuffer: XposedLogRingBuffer = XposedLogRingBuffer(),
     private val clock: () -> Long = System::currentTimeMillis,
 ) : EngineDiagnosticsProvider,
     BootstrapTelemetrySink {
@@ -160,11 +100,13 @@ class ModLabEngineDiagnosticsProvider(
         nativeIoClient: NativeIoEngineClient,
         xposedRuntimeEngine: XposedRuntimeEngine,
         pageAlignmentProbe: PageAlignmentProbe,
+        xposedLogRingBuffer: XposedLogRingBuffer,
     ) : this(
         slotPool = slotPool,
         nativeIoClient = nativeIoClient,
         xposedRuntimeEngine = xposedRuntimeEngine,
         pageAlignmentProbe = pageAlignmentProbe,
+        xposedLogRingBuffer = xposedLogRingBuffer,
         clock = System::currentTimeMillis,
     )
 
@@ -190,6 +132,16 @@ class ModLabEngineDiagnosticsProvider(
     }
 
     override val health: StateFlow<EngineHealthSnapshot> = healthState.asStateFlow()
+
+    override val xposedLogs: StateFlow<List<XposedLogEntry>> = xposedLogRingBuffer.logs
+
+    override fun clearXposedLogs() {
+        xposedLogRingBuffer.clear()
+    }
+
+    fun recordXposedLogs(entries: List<XposedLogEntry>) {
+        xposedLogRingBuffer.appendBatch(entries)
+    }
 
     fun refresh(): EngineHealthSnapshot {
         val snapshot = computeSnapshot()
@@ -242,6 +194,8 @@ class ModLabEngineDiagnosticsProvider(
 
         val resolvedBackend = ioStatus.backendName.ifBlank { DEFAULT_NATIVE_IO_BACKEND }
         val xposedLazySkipped = lastXposedReport?.lazySkipped == true
+        val logSnapshot = xposedLogRingBuffer.snapshot()
+        val recentLogs = logSnapshot.takeLast(EXPORT_XPOSED_LOG_TAIL_LIMIT).map { it.toDiagnosticDto() }
 
         return SandboxDiagnosticReportDto(
             schemaVersion = SCHEMA_VERSION,
@@ -261,6 +215,8 @@ class ModLabEngineDiagnosticsProvider(
             slotCapacity = StubComponentNames.SLOT_COUNT,
             activeSlotCount = activeSlots.size,
             activeSlots = activeSlots,
+            xposedLogCount = logSnapshot.size,
+            recentXposedLogs = recentLogs,
         )
     }
 
@@ -316,6 +272,7 @@ class ModLabEngineDiagnosticsProvider(
         processSuffix = processSuffix,
         state = state.name,
         packageName = packageName,
+        processName = processName,
         userId = userId,
         pid = pid,
     )
@@ -324,6 +281,7 @@ class ModLabEngineDiagnosticsProvider(
         const val SCHEMA_VERSION = 1
         const val DEFAULT_NATIVE_IO_BACKEND = "LSPLT"
         const val CODE_EXPORT_JSON_FAILED = "APP_UNEXP_DIAG_EXPORT"
+        const val EXPORT_XPOSED_LOG_TAIL_LIMIT = 50
         private val DIAGNOSTIC_JSON = Json {
             prettyPrint = true
             encodeDefaults = true

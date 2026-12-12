@@ -4,6 +4,7 @@ import com.modlab.sandbox.core.error.AppError
 import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.core.model.VirtualApp
 import com.modlab.sandbox.engine.nativeio.SandboxIoConfig
+import java.io.File
 
 /**
  * Pure JVM path calculator for ModLab Sandbox storage layout (Android 15+, `arm64-v8a`).
@@ -124,6 +125,7 @@ class SandboxPathLayout(rawSandboxRoot: String) {
 
     companion object {
         const val PRIMARY_ABI = "arm64-v8a"
+        const val APP_ICON_FILE_NAME = "icon.png"
         private val PACKAGE_NAME_REGEX = Regex("^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+$")
         private val SEGMENT_REGEX = Regex("^[A-Za-z0-9._-]+$")
 
@@ -158,6 +160,9 @@ class SandboxPathLayout(rawSandboxRoot: String) {
         }
     }
 }
+
+fun SandboxPathLayout.appIconFile(userId: Int = VirtualApp.DEFAULT_USER_ID, packageName: String): File =
+    File(appDir(userId, packageName), SandboxPathLayout.APP_ICON_FILE_NAME)
 
 fun SandboxPathLayout.externalFilesDir(userId: Int = VirtualApp.DEFAULT_USER_ID, packageName: String): String =
     "${externalDataDir(userId, packageName)}/files"

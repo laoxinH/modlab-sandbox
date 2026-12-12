@@ -2,6 +2,7 @@ package com.modlab.sandbox.core.testing
 
 import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.core.error.ModLabError
+import com.modlab.sandbox.core.model.XposedLogEntry
 import com.modlab.sandbox.engine.api.EngineDiagnosticsProvider
 import com.modlab.sandbox.engine.api.EngineHealthSnapshot
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -14,19 +15,33 @@ enum class DiagnosticsOperation {
     EXPORT_JSON,
 }
 
-class FakeEngineDiagnosticsProvider(initialHealth: EngineHealthSnapshot = defaultHealthySnapshot()) :
-    EngineDiagnosticsProvider {
+class FakeEngineDiagnosticsProvider(
+    initialHealth: EngineHealthSnapshot = defaultHealthySnapshot(),
+    initialXposedLogs: List<XposedLogEntry> = emptyList(),
+) : EngineDiagnosticsProvider {
     private val healthState = MutableStateFlow(initialHealth)
+    private val xposedLogsState = MutableStateFlow(initialXposedLogs)
     private val errorInjector = FakeErrorInjector<DiagnosticsOperation>()
     private val exportCounter = AtomicInteger(0)
+    private val clearLogsCounter = AtomicInteger(0)
 
     @Volatile
     private var customDiagnosticJson: String? = null
 
     override val health: StateFlow<EngineHealthSnapshot> = healthState.asStateFlow()
 
+    override val xposedLogs: StateFlow<List<XposedLogEntry>> = xposedLogsState.asStateFlow()
+
     val exportCallCount: Int
         get() = exportCounter.get()
+
+    val clearXposedLogsCallCount: Int
+        get() = clearLogsCounter.get()
+
+    override fun clearXposedLogs() {
+        clearLogsCounter.incrementAndGet()
+        xposedLogsState.value = emptyList()
+    }
 
     override suspend fun exportDiagnosticJson(): AppResult<String> {
         exportCounter.incrementAndGet()
@@ -41,6 +56,14 @@ class FakeEngineDiagnosticsProvider(initialHealth: EngineHealthSnapshot = defaul
 
     fun updateHealth(transform: (EngineHealthSnapshot) -> EngineHealthSnapshot) {
         healthState.update(transform)
+    }
+
+    fun setXposedLogs(entries: List<XposedLogEntry>) {
+        xposedLogsState.value = entries
+    }
+
+    fun appendXposedLog(entry: XposedLogEntry) {
+        xposedLogsState.update { it + entry }
     }
 
     fun setCustomDiagnosticJson(json: String?) {

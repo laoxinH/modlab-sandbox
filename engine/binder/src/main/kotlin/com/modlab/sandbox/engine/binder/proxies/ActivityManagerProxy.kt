@@ -29,12 +29,19 @@ class ActivityManagerProxy(
     serviceManagerHook: ServiceManagerHook = ServiceManagerHook.Default,
     private val contentProviderProxy: ContentProviderProxy? = null,
     private val intentDelegate: ActivityServiceIntentDelegate? = null,
+    private val contentProviderResolutionDelegate: ContentProviderResolutionDelegate? = null,
+    coldStartConfig: ContentProviderColdStartConfig = ContentProviderColdStartConfig(),
 ) : AbstractBinderProxy(
     serviceName = SERVICE_NAME,
     binderContext = binderContext,
     serviceManagerHook = serviceManagerHook,
 ) {
     override val stubClassName: String = STUB_CLASS
+
+    private val coldStartHelper = ContentProviderColdStartHelper(
+        serviceName = SERVICE_NAME,
+        config = coldStartConfig,
+    )
 
     init {
         registerInterceptors(
@@ -93,16 +100,65 @@ class ActivityManagerProxy(
 
     private fun interceptContentProviderAcquisition(invocation: InvocationContext): Any? {
         invocation.rewriteArgs()
-        val holder = invocation.proceed() ?: return null
-        val providerProxy = contentProviderProxy ?: return holder
-        wrapContentProviderHolder(holder, providerProxy, invocation.method.name)
+        val resolved = resolveAndRewriteProviderAuthority(invocation)
+        val initialHolder = invocation.proceed() ?: return null
+        val holder = if (resolved != null) {
+            coldStartHelper.awaitPublishedHolder(
+                invocation = invocation,
+                initialHolder = initialHolder,
+                resolved = resolved,
+                onDiagnostic = { methodName, code, message, cause ->
+                    recordInvocationError(
+                        methodName = methodName,
+                        code = code,
+                        message = message,
+                        cause = cause,
+                    )
+                },
+            )
+        } else {
+            initialHolder
+        }
+        if (holder != null) {
+            contentProviderProxy?.let { providerProxy ->
+                wrapContentProviderHolder(holder, providerProxy, invocation.method.name, resolved?.guestAuthority)
+            }
+        }
         return holder
     }
 
-    private fun wrapContentProviderHolder(holder: Any, providerProxy: ContentProviderProxy, methodName: String) {
+    private fun resolveAndRewriteProviderAuthority(invocation: InvocationContext): ResolvedStubProvider? {
+        val delegate = contentProviderResolutionDelegate ?: return null
+        for (index in invocation.args.indices) {
+            val candidate = invocation.args[index] as? String
+            if (candidate != null && !shouldSkipAuthorityCandidate(candidate)) {
+                val resolved = delegate.resolveStubProvider(candidate)
+                if (resolved != null) {
+                    invocation.args[index] = resolved.stubAuthority
+                    return resolved
+                }
+            }
+        }
+        return null
+    }
+
+    private fun shouldSkipAuthorityCandidate(candidate: String): Boolean {
+        if (candidate.isBlank()) return true
+        if (candidate == binderContext.hostPackageName || candidate == binderContext.guestPackageName) return true
+        val hostProcessPrefix = "${binderContext.hostPackageName}:"
+        val guestProcessPrefix = "${binderContext.guestPackageName}:"
+        return candidate.startsWith(hostProcessPrefix) || candidate.startsWith(guestProcessPrefix)
+    }
+
+    private fun wrapContentProviderHolder(
+        holder: Any,
+        providerProxy: ContentProviderProxy,
+        methodName: String,
+        targetGuestAuthority: String?,
+    ) {
         val providerResult = BinderReflection.getFieldValue(holder, holder.javaClass, "provider", SERVICE_NAME)
         val rawProvider = (providerResult as? AppResult.Success)?.data ?: return
-        when (val wrapped = providerProxy.wrap(rawProvider)) {
+        when (val wrapped = providerProxy.wrap(rawProvider, targetGuestAuthority = targetGuestAuthority)) {
             is AppResult.Success -> {
                 val setResult = BinderReflection.setFieldValue(
                     target = holder,

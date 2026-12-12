@@ -2,6 +2,7 @@ package com.modlab.sandbox.core.common.di
 
 import com.modlab.sandbox.core.common.DefaultDispatcherProvider
 import com.modlab.sandbox.core.common.DispatcherProvider
+import com.modlab.sandbox.core.common.icon.SandboxIconMemoryCache
 import com.modlab.sandbox.core.common.logging.AndroidModLabLogger
 import com.modlab.sandbox.core.common.logging.ModLabLogger
 import com.modlab.sandbox.core.common.reflection.HiddenApiReflector
@@ -25,4 +26,8 @@ object CommonModule {
     @Provides
     @Singleton
     fun provideHiddenApiReflector(): HiddenApiReflector = HiddenApiReflector()
+
+    @Provides
+    @Singleton
+    fun provideSandboxIconMemoryCache(): SandboxIconMemoryCache = SandboxIconMemoryCache.shared
 }

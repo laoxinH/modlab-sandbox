@@ -1,7 +1,9 @@
 package com.modlab.sample.guest
 
 import android.app.Application
+import android.net.Uri
 import android.os.Bundle
+import android.os.Process
 import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -29,6 +31,7 @@ private data class GuestProbeSnapshot(
     val processName: String,
     val ioProbeResult: String,
     val statusBanner: String,
+    val remoteProviderResult: String,
 )
 
 class MainActivity : ComponentActivity() {
@@ -39,7 +42,8 @@ class MainActivity : ComponentActivity() {
         Log.i(
             TAG,
             "package=${initial.packageName} process=${initial.processName} " +
-                "banner=${initial.statusBanner} io=${initial.ioProbeResult}",
+                "banner=${initial.statusBanner} io=${initial.ioProbeResult} " +
+                "remote=${initial.remoteProviderResult}",
         )
         setContent {
             MaterialTheme {
@@ -57,7 +61,23 @@ class MainActivity : ComponentActivity() {
         processName = Application.getProcessName(),
         ioProbeResult = GuestProbe.runFilesDirSelfTest(filesDir),
         statusBanner = GuestProbe.getStatusBanner(),
+        remoteProviderResult = probeRemoteContentProvider(),
     )
+
+    private fun probeRemoteContentProvider(): String {
+        val mainPid = Process.myPid()
+        val uri = Uri.parse(RemoteProbeProvider.CONTENT_URI_STRING)
+        return runCatching {
+            val reply = contentResolver.call(uri, RemoteProbeProvider.METHOD_PING, null, null)
+                ?: return@runCatching "REMOTE_CP_NULL mainPid=$mainPid"
+            val status = reply.getString(RemoteProbeProvider.KEY_STATUS) ?: "REMOTE_CP_NO_STATUS"
+            val remotePid = reply.getInt(RemoteProbeProvider.KEY_PID, -1)
+            val remoteProc = reply.getString(RemoteProbeProvider.KEY_PROCESS_NAME).orEmpty()
+            "$status pid=$remotePid mainPid=$mainPid proc=$remoteProc"
+        }.getOrElse { err ->
+            "REMOTE_CP_ERR mainPid=$mainPid ${err.javaClass.simpleName}:${err.message}"
+        }
+    }
 
     companion object {
         private const val TAG = "ModLabGuestDemo"
@@ -79,6 +99,7 @@ private fun GuestDemoScreen(snapshot: GuestProbeSnapshot, onRefresh: () -> Unit)
             ProbeInfoCard(label = "Process Name", value = snapshot.processName)
             ProbeInfoCard(label = "FilesDir IO Probe", value = snapshot.ioProbeResult)
             ProbeInfoCard(label = "Hook Status Banner", value = snapshot.statusBanner)
+            ProbeInfoCard(label = "Remote Provider Probe", value = snapshot.remoteProviderResult)
             Button(onClick = onRefresh, modifier = Modifier.fillMaxWidth()) {
                 Text(text = "Re-run Probe")
             }

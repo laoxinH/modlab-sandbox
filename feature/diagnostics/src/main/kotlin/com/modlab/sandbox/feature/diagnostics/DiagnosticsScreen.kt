@@ -11,15 +11,20 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FloatingToolbarDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -32,6 +37,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.tooling.preview.Preview
 import com.modlab.sandbox.core.designsystem.components.ModLabErrorBanner
 import com.modlab.sandbox.core.designsystem.components.ModLabTopAppBar
+import com.modlab.sandbox.core.designsystem.icon.ModLabIcons
 import com.modlab.sandbox.core.designsystem.theme.ModLabSpacing
 import com.modlab.sandbox.core.designsystem.theme.ModLabTheme
 import com.modlab.sandbox.engine.api.EngineHealthSnapshot
@@ -39,6 +45,7 @@ import com.modlab.sandbox.feature.diagnostics.components.DiagnosticJsonPreviewCa
 import com.modlab.sandbox.feature.diagnostics.components.DiagnosticMetricRow
 import com.modlab.sandbox.feature.diagnostics.components.DiagnosticsFloatingActionBar
 import com.modlab.sandbox.feature.diagnostics.components.HealthOverviewCard
+import com.modlab.sandbox.feature.diagnostics.components.XposedLogTabContent
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -57,27 +64,85 @@ fun DiagnosticsScreen(
         topBar = {
             ModLabTopAppBar(
                 title = "诊断中心",
-                subtitle = "引擎健康监测与诊断报告",
+                subtitle = "引擎健康监测与模块日志",
                 scrollBehavior = scrollBehavior,
             )
         },
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
     ) { innerPadding ->
-        Box(
+        Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding),
         ) {
-            DiagnosticsContentList(
-                uiState = uiState,
-                onEvent = onEvent,
+            DiagnosticsTabSwitcher(
+                selectedTab = uiState.selectedTab,
+                logCount = uiState.xposedLogs.size,
+                onSelectTab = { onEvent(DiagnosticsUiEvent.SelectTab(it)) },
             )
-            DiagnosticsFloatingActionBar(
-                isExporting = uiState.isExporting,
-                onEvent = onEvent,
-                modifier = Modifier.align(Alignment.BottomCenter),
-            )
+            when (uiState.selectedTab) {
+                DiagnosticsTab.HEALTH -> DiagnosticsHealthTab(
+                    uiState = uiState,
+                    onEvent = onEvent,
+                    modifier = Modifier.weight(1f),
+                )
+
+                DiagnosticsTab.XPOSED_LOGS -> XposedLogTabContent(
+                    uiState = uiState,
+                    onEvent = onEvent,
+                    modifier = Modifier.weight(1f),
+                )
+            }
         }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DiagnosticsTabSwitcher(selectedTab: DiagnosticsTab, logCount: Int, onSelectTab: (DiagnosticsTab) -> Unit) {
+    val tabs = DiagnosticsTab.entries
+    SingleChoiceSegmentedButtonRow(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(
+                horizontal = ModLabSpacing.Medium,
+                vertical = ModLabSpacing.Small,
+            ),
+    ) {
+        tabs.forEachIndexed { index, tab ->
+            val selected = selectedTab == tab
+            val icon = if (tab == DiagnosticsTab.HEALTH) ModLabIcons.HealthAndSafety else ModLabIcons.Terminal
+            val label = if (tab == DiagnosticsTab.HEALTH) "引擎健康" else "模块日志 ($logCount)"
+            SegmentedButton(
+                selected = selected,
+                onClick = { onSelectTab(tab) },
+                shape = SegmentedButtonDefaults.itemShape(index = index, count = tabs.size),
+                icon = {
+                    SegmentedButtonDefaults.Icon(active = selected) {
+                        Icon(imageVector = icon, contentDescription = null)
+                    }
+                },
+            ) { Text(text = label) }
+        }
+    }
+}
+
+@Composable
+private fun DiagnosticsHealthTab(
+    uiState: DiagnosticsUiState,
+    onEvent: (DiagnosticsUiEvent) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Box(modifier = modifier.fillMaxSize()) {
+        DiagnosticsContentList(
+            uiState = uiState,
+            onEvent = onEvent,
+        )
+        DiagnosticsFloatingActionBar(
+            isExporting = uiState.isExporting,
+            onEvent = onEvent,
+            modifier = Modifier.align(Alignment.BottomCenter),
+        )
     }
 }
 
@@ -160,40 +225,17 @@ private fun DiagnosticsMetricsGroup(metrics: List<DiagnosticMetricItem>, onMetri
 @Preview(showBackground = true)
 @Composable
 private fun DiagnosticsScreenHealthyPreview() {
-    val snapshot = EngineHealthSnapshot(
+    val state = EngineHealthSnapshot(
         isHiddenApiExempted = true,
         isNativeIoReady = true,
         isXposedReady = true,
         isPageSize16KbAligned = true,
         activeBinderProxyCount = 15,
         activeSlotCount = 2,
-    )
-    val state = snapshot.toDiagnosticsUiState().copy(
-        exportedJson = """{"isHiddenApiExempted":true,"activeBinderProxyCount":15,"activeSlotCount":2}""",
-    )
+    ).toDiagnosticsUiState()
     ModLabTheme(darkTheme = false, dynamicColor = false) {
         DiagnosticsScreen(
             uiState = state,
-            snackbarHostState = remember { SnackbarHostState() },
-            onEvent = {},
-        )
-    }
-}
-
-@Preview(showBackground = true)
-@Composable
-private fun DiagnosticsScreenDegradedPreview() {
-    val snapshot = EngineHealthSnapshot(
-        isHiddenApiExempted = true,
-        isNativeIoReady = false,
-        isXposedReady = false,
-        isPageSize16KbAligned = true,
-        activeBinderProxyCount = 0,
-        activeSlotCount = 16,
-    )
-    ModLabTheme(darkTheme = true, dynamicColor = false) {
-        DiagnosticsScreen(
-            uiState = snapshot.toDiagnosticsUiState(),
             snackbarHostState = remember { SnackbarHostState() },
             onEvent = {},
         )

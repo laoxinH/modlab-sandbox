@@ -41,24 +41,24 @@
 
 | 模块路径 | 职责边界 | 允许依赖 |
 | :--- | :--- | :--- |
-| `build-logic/` | Gradle Convention Plugins、质量门禁、`StubManifestGeneratorPlugin` | 仅 Gradle / AGP 9 插件 API |
-| `app/` | 壳工程、`Application`、Hilt 根 DI 装配、Type-Safe `NavHost`、SplashScreen 冷启动 | `feature:*`, `core:*`, `engine:api`, `engine:sandbox` |
-| `core/model/` | 纯领域模型（`VirtualApp`, `SharedPublicDirectory`, `SandboxBackupSummary`, `StealthPolicy`, `PackageSignatureSnapshot`, `XposedModule`, `ModuleScope`, `DiagnosticEvent`） | 无（纯 JVM Kotlin） |
+| `build-logic/` | Gradle Convention Plugins、质量门禁、`StubManifestGeneratorPlugin`（每槽独立 `taskAffinity` + 日夜自适应 `Theme.ModLab.StubLaunch`） | 仅 Gradle / AGP 9 插件 API |
+| `app/` | 壳工程、`Application`、Hilt 根 DI 装配、Type-Safe `NavHost`、SplashScreen、M3 Expressive 启动过渡页 (`GuestLaunchSplashActivity`)、桌面快捷方式直达 (`SandboxShortcutLaunchActivity`)、`releaseVerify` R8 验测构建 | `feature:*`, `core:*`, `engine:api`, `engine:sandbox` |
+| `core/model/` | 纯领域模型（`VirtualApp` 含 `iconPath`, `IconBadgePolicy`, `SharedPublicDirectory`, `SandboxBackupSummary`, `StealthPolicy`, `PackageSignatureSnapshot`, `XposedModule`, `ModuleScope`, `XposedLogEntry`） | 无（纯 JVM Kotlin） |
 | `core/error/` | `ModLabError` 密封错误树与 `AppResult<T>` | 无（纯 JVM Kotlin） |
-| `core/common/` | 协程 `DispatcherProvider`、`HiddenApi` 轻量封装、日志抽象 | `core:error` |
-| `core/data/` | DataStore 偏好设置（含 `sharedPublicDirectories`、`stealthPolicy`）+ Room v2（`MIGRATION_1_2` 非破坏性迁移，严禁破坏性清空） | `core:model`, `core:error`, `core:common` |
-| `core/designsystem/` | M3 Expressive Theme、Color/Typography/Shapes Tokens、Adaptive 导航壳、Segmented 列表项、ErrorBanner、TopAppBar | `core:error`, Compose Material 3 (`1.5.0+`) |
+| `core/common/` | 协程 `DispatcherProvider`、`HiddenApi` 轻量封装、日志抽象、共享 `SandboxIconBadgeRenderer` 与 `SandboxIconMemoryCache` | `core:model`, `core:error` |
+| `core/data/` | DataStore 偏好设置（含 `sharedPublicDirectories`、`stealthPolicy`、`iconBadgePolicy`）+ Room v2（`MIGRATION_1_2` 非破坏性迁移，严禁破坏性清空） | `core:model`, `core:error`, `core:common` |
+| `core/designsystem/` | M3 Expressive Theme、`ModLabIcons`（移除 `material-icons-extended`，改用 `material-icons-core` + 56 个轻量 Vector Drawables）、`ModLabSearchBar`、Adaptive 导航壳、Segmented 列表项、ErrorBanner、TopAppBar | `core:error`, Compose Material 3 (`1.5.0+`) |
 | `core/testing/` | 测试调度器、Fake `engine:api` 实现、共享测试夹具 | `core:model`, `core:error`, `core:common`, `engine:api` |
-| `engine/api/` | 引擎对外稳定契约接口（`SandboxAppController`, `XposedModuleController`, `EngineDiagnosticsProvider`） | `core:model`, `core:error` |
-| `engine/binder/` | 抗版本变更 Binder Proxy 框架、23 个核心系统服务代理（含 `PackageManagerProxy` 签名/包过滤支持）及 `ServiceManagerFallbackHook` + `GenericPackageRewriteProxy` | `core:common`, `core:error` |
+| `engine/api/` | 引擎对外稳定契约接口（`SandboxAppController` 含 `launchAppWithProgress`、`XposedModuleController`、`EngineDiagnosticsProvider` 含 `xposedLogs`） | `core:model`, `core:error` |
+| `engine/binder/` | 抗版本变更 Binder Proxy 框架、23 个核心系统服务代理（含跨槽 `ContentProvider` 代理与冷启动 25ms 退避重试）、`ServiceManagerFallbackHook` + `GenericPackageRewriteProxy` | `core:common`, `core:error` |
 | `engine/native-io/` | C++20 + `PltHookBackend`（33 POSIX 符号含 `close`、默认静态 `LSPLT` 零 `libbytehook.so` / `-Pmodlab.pltBackend=BYTEHOOK` 回退、`proc_virtualizer` 双保险虚拟 `memfd`，16KB 页对齐） | `core:error` |
 | `engine/stealth/` | 纯 Kotlin/Android 可插拔隐蔽扩展（零 `.so`）：原包签名提取/缓存、`SigningInfo` 构建、`/proc` 过滤规则、虚拟 `/data/app` 代码路径与可疑包过滤 | `core:model`, `core:error`, `core:common` |
-| `engine/xposed/` | C++20 + LSPlant (`6.4-afa9007`) + ShadowHook + `.gnu_debugdata` 解析 + `libxposed API 102` 运行时（含按需懒加载快速路径）与双来源加载器 | `core:model`, `core:error`, `core:common` |
-| `engine/sandbox/` | 16 槽进程管理(`P0`–`P15`)、多开分身(`userId > 0`)、`SandboxDataBackupManager`、AOSP `GET_META_DATA` 保真委托、`StubTranslucentActivity`、`VirtualActiveServices`、`GuestContextIdentityPatcher`、`CrashLoopCircuitBreaker` 与 6 步启动管线 | `engine:api`, `engine:binder`, `engine:native-io`, `engine:xposed`, `engine:stealth`, `core:common` |
-| `feature/apps/` | 沙盒应用与分身列表、宿主应用克隆选择器、SAF APK 导入、创建分身、SAF 数据备份/恢复、按实例独立启停/卸载 | `core:designsystem`, `core:data`, `core:model`, `core:error`, `engine:api` |
-| `feature/modules/` | Xposed 模块列表（宿主扫描 + 本地导入）与按 `(packageName, userId)` 粒度作用域绑定 | 同上 |
-| `feature/diagnostics/` | 引擎健康状态（含 `LSPLT` 后端标识与 Xposed 懒加载正常态）、实时诊断日志、诊断包导出 | `core:designsystem`, `core:model`, `core:error`, `engine:api` |
-| `feature/settings/` | 主题/动态取色、公共存储目录共享开关（`exemptPrefixes`）、隐私与隐蔽模式总/子开关（`StealthPolicy`）、引擎配置 | `core:designsystem`, `core:data`, `engine:api` |
+| `engine/xposed/` | C++20 + LSPlant (`6.4-afa9007`) + ShadowHook + `.gnu_debugdata` 解析 + `libxposed API 102` 运行时（按需懒加载 + `ModuleAwareXposedLogSink` 日志回流）与双来源加载器 | `core:model`, `core:error`, `core:common` |
+| `engine/sandbox/` | 16 槽多进程池 `(pkg, proc, userId)`（单实例上限 4 槽）、两段式 `METHOD_PREWARM_GUEST` 预热与死槽自动重试、无损跨槽 `StubContentProvider`、离线真图标水合、`TaskDescription` 异步注入、`SandboxTaskWatcherService` + `SlotDeathMonitor` 划卡即终止、`GuestXposedLogForwarder` + `XposedLogRingBuffer` 与 6 步启动管线 | `engine:api`, `engine:binder`, `engine:native-io`, `engine:xposed`, `engine:stealth`, `core:common` |
+| `feature/apps/` | 沙盒应用与分身列表（离线真图标 + 角标、实时搜索、`ModLabSearchBar`）、宿主应用克隆选择器、SAF APK 导入、添加到桌面快捷方式、SAF 数据备份/恢复 | `core:designsystem`, `core:data`, `core:model`, `core:error`, `engine:api` |
+| `feature/modules/` | Xposed 模块列表（真实应用图标 + Shape-morphing 容器 + 实时搜索）、一键直达模块日志、按 `(packageName, userId)` 粒度可搜索作用域绑定（展示沙盒应用真图标） | 同上 |
+| `feature/diagnostics/` | 引擎健康状态（含 `LSPLT` 后端与 Xposed 懒加载正常态）、顶部双分段「模块日志」实时调试视图（过滤/搜索/展开堆栈/复制/清空）、诊断包导出 | `core:designsystem`, `core:model`, `core:error`, `engine:api` |
+| `feature/settings/` | 主题/动态取色、应用图标角标开关与位置（右下角/左下角）、公共存储目录共享开关、隐私与隐蔽模式总/子开关、引擎配置 | `core:designsystem`, `core:data`, `engine:api` |
 | `sdk/hook-dsl/` | 面向插件开发者的 `libxposed API 102` (`Chain`) Kotlin DSL 扩展 | `io.github.libxposed:api:102.0.0` |
 
 > 参考源码位于同级只读目录 `../NewBlackbox/`，严禁修改 `../NewBlackbox/` 内任何文件，也严禁直接复制粘贴未清洗的旧代码。
@@ -79,8 +79,8 @@
 # 3. 仅运行某模块单元测试（示例）
 ./gradlew :engine:binder:testDebugUnitTest
 
-# 4. 构建 Debug APK（arm64-v8a）
-./gradlew :app:assembleDebug
+# 4. 构建 Debug 与 R8 混淆验测 APK（arm64-v8a）
+./gradlew :app:assembleDebug :app:assembleReleaseVerify
 
 # 5. 检查 C++ 代码格式（如本机安装 clang-format）
 clang-format --dry-run --Werror -style=file:config/clang-format/.clang-format engine/native-io/src/main/cpp/*.cpp engine/native-io/src/main/cpp/*.h engine/xposed/src/main/cpp/*.cpp

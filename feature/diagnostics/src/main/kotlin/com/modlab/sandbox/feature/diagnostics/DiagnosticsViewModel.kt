@@ -6,6 +6,7 @@ import com.modlab.sandbox.core.common.DispatcherProvider
 import com.modlab.sandbox.core.designsystem.components.ModLabErrorFormatter
 import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.core.error.ModLabError
+import com.modlab.sandbox.core.model.XposedLogEntry
 import com.modlab.sandbox.engine.api.EngineDiagnosticsProvider
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -24,7 +25,11 @@ class DiagnosticsViewModel @Inject constructor(
     private val diagnosticsProvider: EngineDiagnosticsProvider,
     private val dispatchers: DispatcherProvider,
 ) : ViewModel() {
-    private val mutableUiState = MutableStateFlow(diagnosticsProvider.health.value.toDiagnosticsUiState())
+    private val mutableUiState = MutableStateFlow(
+        diagnosticsProvider.health.value
+            .toDiagnosticsUiState()
+            .withUpdatedXposedLogs(diagnosticsProvider.xposedLogs.value),
+    )
     val uiState: StateFlow<DiagnosticsUiState> = mutableUiState.asStateFlow()
 
     private val mutableEffects = MutableSharedFlow<DiagnosticsUiEffect>(extraBufferCapacity = EFFECT_BUFFER_CAPACITY)
@@ -34,6 +39,11 @@ class DiagnosticsViewModel @Inject constructor(
         viewModelScope.launch(dispatchers.main) {
             diagnosticsProvider.health.collect { snapshot ->
                 mutableUiState.update { current -> snapshot.toDiagnosticsUiState(previous = current) }
+            }
+        }
+        viewModelScope.launch(dispatchers.main) {
+            diagnosticsProvider.xposedLogs.collect { logs ->
+                mutableUiState.update { current -> current.withUpdatedXposedLogs(logs) }
             }
         }
     }
@@ -47,6 +57,79 @@ class DiagnosticsViewModel @Inject constructor(
             is DiagnosticsUiEvent.ReportActionError -> reportActionError(event.error)
             DiagnosticsUiEvent.DismissErrorBanner -> mutableUiState.update { it.copy(bannerError = null) }
             DiagnosticsUiEvent.ConsumeSnackbar -> mutableUiState.update { it.copy(snackbarMessage = null) }
+            is DiagnosticsUiEvent.LogEvent -> handleLogEvent(event)
+        }
+    }
+
+    fun formatLogsForClipboard(logs: List<XposedLogEntry> = uiState.value.filteredXposedLogs): String =
+        formatXposedLogsForClipboard(logs)
+
+    private fun handleLogEvent(event: DiagnosticsUiEvent.LogEvent) {
+        when (event) {
+            is DiagnosticsUiEvent.SelectTab -> mutableUiState.update { it.copy(selectedTab = event.tab) }
+
+            is DiagnosticsUiEvent.SelectModuleFilter -> mutableUiState.update { current ->
+                current.copy(selectedModuleFilter = event.modulePackage?.trim()?.takeIf { it.isNotEmpty() })
+                    .recomputeLogView()
+            }
+
+            is DiagnosticsUiEvent.SelectMinLogLevel -> mutableUiState.update { current ->
+                current.copy(minLogLevel = event.level).recomputeLogView()
+            }
+
+            is DiagnosticsUiEvent.UpdateLogSearchQuery -> mutableUiState.update { current ->
+                current.copy(logSearchQuery = event.query).recomputeLogView()
+            }
+
+            is DiagnosticsUiEvent.ToggleLogExpanded -> toggleLogExpanded(event.id)
+
+            DiagnosticsUiEvent.CopyFilteredLogs -> handleCopyLogsRequest()
+
+            DiagnosticsUiEvent.ClearXposedLogs -> clearXposedLogs()
+
+            is DiagnosticsUiEvent.ApplyInitialModuleFilter -> applyInitialModuleFilter(event.modulePackage)
+        }
+    }
+
+    private fun toggleLogExpanded(id: Long) {
+        mutableUiState.update { current ->
+            val updated = if (id in current.expandedLogIds) {
+                current.expandedLogIds - id
+            } else {
+                current.expandedLogIds + id
+            }
+            current.copy(expandedLogIds = updated)
+        }
+    }
+
+    private fun handleCopyLogsRequest() {
+        val formatted = formatLogsForClipboard()
+        if (formatted.isBlank()) {
+            mutableUiState.update { it.copy(snackbarMessage = MSG_NO_LOGS_TO_COPY) }
+            return
+        }
+        mutableEffects.tryEmit(DiagnosticsUiEffect.CopyLogsToClipboard(formatted))
+        mutableUiState.update { it.copy(snackbarMessage = MSG_LOGS_COPIED) }
+    }
+
+    private fun clearXposedLogs() {
+        diagnosticsProvider.clearXposedLogs()
+        mutableUiState.update { current ->
+            current.copy(
+                xposedLogs = emptyList(),
+                expandedLogIds = emptySet(),
+                snackbarMessage = MSG_LOGS_CLEARED,
+            ).recomputeLogView()
+        }
+    }
+
+    private fun applyInitialModuleFilter(modulePackage: String?) {
+        val normalized = modulePackage?.trim()?.takeIf { it.isNotEmpty() } ?: return
+        mutableUiState.update { current ->
+            current.copy(
+                selectedTab = DiagnosticsTab.XPOSED_LOGS,
+                selectedModuleFilter = normalized,
+            ).recomputeLogView()
         }
     }
 
@@ -141,5 +224,8 @@ class DiagnosticsViewModel @Inject constructor(
         const val MSG_EXPORTED = "诊断 JSON 已生成"
         const val MSG_COPIED = "诊断 JSON 已复制到剪贴板"
         const val MSG_EXPORTED_AND_COPIED = "诊断 JSON 已生成并复制到剪贴板"
+        const val MSG_LOGS_COPIED = "过滤后的模块日志已复制到剪贴板"
+        const val MSG_NO_LOGS_TO_COPY = "当前没有可复制的模块日志"
+        const val MSG_LOGS_CLEARED = "模块日志已清空"
     }
 }

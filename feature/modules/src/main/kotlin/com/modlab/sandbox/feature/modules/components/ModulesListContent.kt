@@ -22,6 +22,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import com.modlab.sandbox.core.designsystem.components.ModLabErrorBanner
+import com.modlab.sandbox.core.designsystem.components.ModLabSearchBar
 import com.modlab.sandbox.core.designsystem.theme.ModLabSpacing
 import com.modlab.sandbox.core.model.XposedModule
 import com.modlab.sandbox.feature.modules.ModuleSourceFilter
@@ -36,6 +37,7 @@ fun ModulesListContent(
     onRequestImportLocalApk: () -> Unit,
     onNavigateToDiagnostics: () -> Unit,
     modifier: Modifier = Modifier,
+    onOpenModuleLogs: (String) -> Unit = {},
 ) {
     val bottomClearance = FloatingToolbarDefaults.ContainerSize +
         FloatingToolbarDefaults.ScreenOffset +
@@ -58,6 +60,14 @@ fun ModulesListContent(
                 onDismiss = { onEvent(ModulesUiEvent.DismissErrorBanner) },
             )
         }
+        item(key = "modules_search_bar") {
+            ModLabSearchBar(
+                query = uiState.searchQuery,
+                onQueryChange = { onEvent(ModulesUiEvent.UpdateSearchQuery(it)) },
+                placeholder = "搜索模块名称或包名",
+                modifier = Modifier.padding(bottom = ModLabSpacing.Small),
+            )
+        }
         item(key = "modules_filter_bar") {
             ModulesFilterBar(
                 selectedFilter = uiState.sourceFilter,
@@ -72,15 +82,23 @@ fun ModulesListContent(
             item(key = "modules_empty_state") {
                 ModulesEmptyState(
                     isFiltered = uiState.modules.isNotEmpty(),
+                    isSearchActive = uiState.isSearchActive,
                     isRefreshingHost = uiState.isRefreshingHost,
                     isImporting = uiState.isImporting,
                     onRefreshHostModules = { onEvent(ModulesUiEvent.RefreshHostModules) },
                     onImportLocalApk = onRequestImportLocalApk,
-                    onResetFilter = { onEvent(ModulesUiEvent.SelectSourceFilter(ModuleSourceFilter.ALL)) },
+                    onResetFilter = {
+                        onEvent(ModulesUiEvent.UpdateSearchQuery(""))
+                        onEvent(ModulesUiEvent.SelectSourceFilter(ModuleSourceFilter.ALL))
+                    },
                 )
             }
         } else {
-            renderDualSourceSections(uiState = uiState, onEvent = onEvent)
+            renderDualSourceSections(
+                uiState = uiState,
+                onEvent = onEvent,
+                onOpenModuleLogs = onOpenModuleLogs,
+            )
         }
     }
 }
@@ -110,15 +128,19 @@ private fun ModulesErrorBannerSlot(
     }
 }
 
-private fun LazyListScope.renderDualSourceSections(uiState: ModulesUiState, onEvent: (ModulesUiEvent) -> Unit) {
+private fun LazyListScope.renderDualSourceSections(
+    uiState: ModulesUiState,
+    onEvent: (ModulesUiEvent) -> Unit,
+    onOpenModuleLogs: (String) -> Unit,
+) {
     if (uiState.visibleHostModules.isNotEmpty()) {
         moduleSection(
             sectionKey = "section_host_modules",
             title = "宿主机已装 (${uiState.visibleHostModules.size})",
             modules = uiState.visibleHostModules,
-            busyModules = uiState.busyModules,
-            scopeCounts = uiState.scopeCounts,
+            uiState = uiState,
             onEvent = onEvent,
+            onOpenModuleLogs = onOpenModuleLogs,
         )
     }
     if (uiState.visibleHostModules.isNotEmpty() && uiState.visibleLocalModules.isNotEmpty()) {
@@ -131,9 +153,9 @@ private fun LazyListScope.renderDualSourceSections(uiState: ModulesUiState, onEv
             sectionKey = "section_local_modules",
             title = "本地导入 (${uiState.visibleLocalModules.size})",
             modules = uiState.visibleLocalModules,
-            busyModules = uiState.busyModules,
-            scopeCounts = uiState.scopeCounts,
+            uiState = uiState,
             onEvent = onEvent,
+            onOpenModuleLogs = onOpenModuleLogs,
         )
     }
 }
@@ -143,9 +165,9 @@ private fun LazyListScope.moduleSection(
     sectionKey: String,
     title: String,
     modules: List<XposedModule>,
-    busyModules: Set<String>,
-    scopeCounts: Map<String, Int>,
+    uiState: ModulesUiState,
     onEvent: (ModulesUiEvent) -> Unit,
+    onOpenModuleLogs: (String) -> Unit,
 ) {
     item(key = sectionKey) {
         Text(
@@ -163,12 +185,13 @@ private fun LazyListScope.moduleSection(
             module = module,
             index = index,
             count = modules.size,
-            isBusy = module.packageName in busyModules,
-            scopeCount = scopeCounts[module.packageName],
+            isBusy = module.packageName in uiState.busyModules,
+            scopeCount = uiState.scopeCounts[module.packageName],
             onToggleEnabled = { enabled ->
                 onEvent(ModulesUiEvent.ToggleModuleEnabled(module.packageName, enabled))
             },
             onOpenScopes = { onEvent(ModulesUiEvent.OpenScopeEditor(module)) },
+            onOpenLogs = { onOpenModuleLogs(module.packageName) },
         )
     }
 }

@@ -3,6 +3,7 @@ package com.modlab.sandbox.feature.apps
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.modlab.sandbox.core.common.DispatcherProvider
+import com.modlab.sandbox.core.data.repository.UserPreferencesRepository
 import com.modlab.sandbox.core.error.AppError
 import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.core.error.EngineError
@@ -25,6 +26,7 @@ import javax.inject.Inject
 @HiltViewModel
 class AppsViewModel @Inject constructor(
     private val sandboxAppController: SandboxAppController,
+    private val userPreferencesRepository: UserPreferencesRepository,
     private val dispatchers: DispatcherProvider,
 ) : ViewModel() {
     private val mutableUiState = MutableStateFlow(AppsUiState())
@@ -32,21 +34,30 @@ class AppsViewModel @Inject constructor(
 
     init {
         observeInstalledApps()
+        observeIconBadgePolicy()
     }
 
     fun onEvent(event: AppsUiEvent) {
-        if (handleImportEvent(event) || handleCloneAndBackupEvent(event)) return
+        if (handleImportEvent(event) || handleCloneAndBackupEvent(event) || handleFilterAndFeedbackEvent(event)) return
         when (event) {
             is AppsUiEvent.LaunchApp -> launchApp(event.packageName, event.userId)
             is AppsUiEvent.ForceStopApp -> forceStopApp(event.packageName, event.userId)
             is AppsUiEvent.RequestUninstall -> mutableUiState.update { it.copy(pendingUninstallApp = event.app) }
             AppsUiEvent.CancelUninstall -> mutableUiState.update { it.copy(pendingUninstallApp = null) }
             AppsUiEvent.ConfirmUninstall -> confirmUninstall()
-            is AppsUiEvent.SelectFilter -> mutableUiState.update { it.copy(filter = event.filter) }
-            AppsUiEvent.DismissErrorBanner -> mutableUiState.update { it.copy(bannerError = null) }
-            AppsUiEvent.DismissSnackbar -> mutableUiState.update { it.copy(snackbar = null) }
             else -> Unit
         }
+    }
+
+    private fun handleFilterAndFeedbackEvent(event: AppsUiEvent): Boolean {
+        when (event) {
+            is AppsUiEvent.SelectFilter -> mutableUiState.update { it.copy(filter = event.filter) }
+            is AppsUiEvent.UpdateSearchQuery -> mutableUiState.update { it.copy(searchQuery = event.query) }
+            AppsUiEvent.DismissErrorBanner -> mutableUiState.update { it.copy(bannerError = null) }
+            AppsUiEvent.DismissSnackbar -> mutableUiState.update { it.copy(snackbar = null) }
+            else -> return false
+        }
+        return true
     }
 
     private fun handleCloneAndBackupEvent(event: AppsUiEvent): Boolean {
@@ -86,6 +97,19 @@ class AppsViewModel @Inject constructor(
             else -> return false
         }
         return true
+    }
+
+    private fun observeIconBadgePolicy() {
+        viewModelScope.launch(dispatchers.main) {
+            userPreferencesRepository
+                .observePreferences()
+                .flowOn(dispatchers.io)
+                .collect { result ->
+                    if (result is AppResult.Success) {
+                        mutableUiState.update { it.copy(iconBadgePolicy = result.data.iconBadgePolicy) }
+                    }
+                }
+        }
     }
 
     private fun observeInstalledApps() {

@@ -99,6 +99,49 @@ class GuestSlotRuntimeCoordinatorTest {
     }
 
     @Test
+    fun `onStubTaskRemoved and onStubActivityFinished forward reportSlotExited to controlChannel`() {
+        val exitedSlots = mutableListOf<Int>()
+        val record = sampleRecord()
+        val store = VirtualPackageStore()
+        val handlerProxy = mockk<ActivityThreadHandlerProxy>()
+        every { handlerProxy.install() } returns BinderHookResult.Installed("activity_thread_h")
+        val coordinator = GuestSlotRuntimeCoordinator(
+            hostPackageName = "com.modlab.sandbox",
+            hiddenApiStep = HiddenApiExemptionStep { AppResult.Success(Unit) },
+            intentRewriter = StubIntentRewriter(
+                "com.modlab.sandbox",
+                fakeCarrier(record, mockk(relaxed = true), mockk(relaxed = true)),
+            ),
+            packageStore = store,
+            componentResolver = VirtualComponentResolver(store),
+            bootstrapper = createFakeBootstrapper(record, onBoot = {}),
+            controlChannel = object : GuestControlChannel {
+                override fun fetchLaunchBundle(targetPackageName: String, userId: Int, slotIndex: Int) =
+                    fakeChannel(record, mutableListOf(), mutableListOf()).fetchLaunchBundle(
+                        targetPackageName,
+                        userId,
+                        slotIndex,
+                    )
+
+                override fun reportSlotHeartbeat(payload: SlotHeartbeatPayload) = AppResult.Success(Unit)
+
+                override fun reportTelemetry(payload: GuestTelemetryPayload) = AppResult.Success(Unit)
+
+                override fun reportSlotExited(slotIndex: Int): AppResult<Unit> {
+                    exitedSlots.add(slotIndex)
+                    return AppResult.Success(Unit)
+                }
+            },
+            earlyHandlerFactory = { _, _ -> handlerProxy },
+        )
+
+        assertInstanceOf(AppResult.Success::class.java, coordinator.installEarlyHooks(4))
+        StubRuntimeHooks.lifecycleHook?.onStubTaskRemoved(4)
+        StubRuntimeHooks.lifecycleHook?.onStubActivityFinished(4)
+        assertEquals(listOf(4, 4), exitedSlots)
+    }
+
+    @Test
     fun `early hook and Step 3 binder bootstrap share single ActivityThreadHandlerProxy`() {
         val stubIntent = mockk<Intent>(relaxed = true)
         val targetIntent = mockk<Intent>(relaxed = true)

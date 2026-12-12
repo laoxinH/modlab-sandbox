@@ -25,12 +25,16 @@ data class ProcessSlotSnapshot(
     val processSuffix: String,
     val state: ProcessSlotState,
     val packageName: String? = null,
+    val processName: String? = null,
     val userId: Int? = null,
     val pid: Int? = null,
     val allocatedAtMs: Long? = null,
 ) {
     val isActive: Boolean
         get() = state == ProcessSlotState.STARTING || state == ProcessSlotState.RUNNING
+
+    val effectiveProcessName: String?
+        get() = processName?.takeIf { it.isNotBlank() } ?: packageName
 }
 
 data class SlotAllocation(
@@ -39,21 +43,28 @@ data class SlotAllocation(
     val userId: Int,
     val reused: Boolean,
     val processSuffix: String,
+    val processName: String = packageName,
 )
 
 /**
  * Coroutine-safe manager for the 16 guest process slots (`P0`..`P15`).
  *
- * Supports atomic allocation, reuse for already-bound `(userId, packageName)`, lifecycle state
- * transitions, release, and deterministic [EngineError.Process] failure when all 16 slots are full.
+ * Keyed by `(packageName, processName, userId)` (defaulting `processName = packageName` for
+ * backward compatibility). Enforces [MAX_SLOTS_PER_APP_INSTANCE] per `(packageName, userId)` with
+ * graceful fallback to that instance's primary slot rather than crashing multi-process guests.
  */
 @Singleton
 class ProcessSlotPool(
     private val slotCount: Int = StubComponentNames.SLOT_COUNT,
+    private val maxSlotsPerAppInstance: Int = MAX_SLOTS_PER_APP_INSTANCE,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
     @Inject
-    constructor() : this(slotCount = StubComponentNames.SLOT_COUNT, clock = System::currentTimeMillis)
+    constructor() : this(
+        slotCount = StubComponentNames.SLOT_COUNT,
+        maxSlotsPerAppInstance = MAX_SLOTS_PER_APP_INSTANCE,
+        clock = System::currentTimeMillis,
+    )
 
     private val mutex = Mutex()
     private val slots = Array(slotCount) { index -> emptySlot(index) }
@@ -70,33 +81,77 @@ class ProcessSlotPool(
 
     fun getSlot(slotIndex: Int): ProcessSlotSnapshot? = slotsFlow.value.getOrNull(slotIndex)
 
-    fun findSlot(packageName: String, userId: Int = VirtualApp.DEFAULT_USER_ID): ProcessSlotSnapshot? =
-        slotsFlow.value.firstOrNull { slot ->
+    fun findSlot(
+        packageName: String,
+        userId: Int = VirtualApp.DEFAULT_USER_ID,
+        processName: String? = null,
+    ): ProcessSlotSnapshot? {
+        val activeForPkg = slotsFlow.value.filter { slot ->
+            slot.isActive && slot.packageName == packageName && slot.userId == userId
+        }
+        if (processName != null) {
+            val normalized = normalizeProcessName(packageName, processName)
+            return activeForPkg.firstOrNull { it.effectiveProcessName == normalized }
+        }
+        return activeForPkg.firstOrNull { it.effectiveProcessName == packageName }
+            ?: activeForPkg.firstOrNull()
+    }
+
+    fun findSlotsByPackage(packageName: String, userId: Int = VirtualApp.DEFAULT_USER_ID): List<ProcessSlotSnapshot> =
+        slotsFlow.value.filter { slot ->
             slot.isActive && slot.packageName == packageName && slot.userId == userId
         }
 
-    suspend fun acquireSlot(packageName: String, userId: Int = VirtualApp.DEFAULT_USER_ID): AppResult<SlotAllocation> {
+    suspend fun acquireSlot(
+        packageName: String,
+        userId: Int = VirtualApp.DEFAULT_USER_ID,
+        processName: String = packageName,
+        excludeSlots: Set<Int> = emptySet(),
+    ): AppResult<SlotAllocation> {
         val validationError = SandboxPathLayout.validatePackageName(packageName)
             ?: SandboxPathLayout.validateUserId(userId)
         if (validationError != null) return AppResult.Failure(validationError)
 
+        val resolvedProcess = normalizeProcessName(packageName, processName)
         return mutex.withLock {
-            val existing = slots.firstOrNull { slot ->
-                slot.isActive && slot.packageName == packageName && slot.userId == userId
-            }
-            if (existing != null) {
-                return@withLock AppResult.Success(
-                    SlotAllocation(
-                        slotIndex = existing.slotIndex,
-                        packageName = packageName,
-                        userId = userId,
-                        reused = true,
-                        processSuffix = existing.processSuffix,
-                    ),
-                )
-            }
-            allocateFreeSlotLocked(packageName, userId)
+            acquireSlotLocked(packageName, userId, resolvedProcess, excludeSlots)
         }
+    }
+
+    private fun acquireSlotLocked(
+        packageName: String,
+        userId: Int,
+        resolvedProcess: String,
+        excludeSlots: Set<Int>,
+    ): AppResult<SlotAllocation> {
+        val existing = findReusableSlotLocked(packageName, userId, resolvedProcess, excludeSlots)
+        val instanceSlots = slots.filter { slot ->
+            slot.isActive && slot.packageName == packageName && slot.userId == userId
+        }
+        return when {
+            existing != null -> AppResult.Success(existing.toReusedAllocation(packageName, userId))
+
+            instanceSlots.size >= maxSlotsPerAppInstance -> {
+                val fallback = instanceSlots.firstOrNull { it.effectiveProcessName == packageName }
+                    ?: instanceSlots.first()
+                AppResult.Success(fallback.toReusedAllocation(packageName, userId))
+            }
+
+            else -> allocateFreeSlotLocked(packageName, userId, resolvedProcess, excludeSlots)
+        }
+    }
+
+    private fun findReusableSlotLocked(
+        packageName: String,
+        userId: Int,
+        resolvedProcess: String,
+        excludeSlots: Set<Int>,
+    ): ProcessSlotSnapshot? = slots.firstOrNull { slot ->
+        slot.isActive &&
+            slot.slotIndex !in excludeSlots &&
+            slot.packageName == packageName &&
+            slot.userId == userId &&
+            slot.effectiveProcessName == resolvedProcess
     }
 
     suspend fun markRunning(slotIndex: Int, pid: Int): AppResult<ProcessSlotSnapshot> {
@@ -152,6 +207,24 @@ class ProcessSlotPool(
         }
     }
 
+    suspend fun releaseAllByPackage(
+        packageName: String,
+        userId: Int = VirtualApp.DEFAULT_USER_ID,
+    ): AppResult<List<ProcessSlotSnapshot>> = mutex.withLock {
+        val released = mutableListOf<ProcessSlotSnapshot>()
+        for (index in slots.indices) {
+            val slot = slots[index]
+            if (slot.packageName == packageName && slot.userId == userId && slot.state != ProcessSlotState.IDLE) {
+                released.add(slot)
+                slots[index] = emptySlot(index)
+            }
+        }
+        if (released.isNotEmpty()) {
+            publishLocked()
+        }
+        AppResult.Success(released)
+    }
+
     suspend fun releaseAll() {
         mutex.withLock {
             for (index in slots.indices) {
@@ -161,8 +234,15 @@ class ProcessSlotPool(
         }
     }
 
-    private fun allocateFreeSlotLocked(packageName: String, userId: Int): AppResult<SlotAllocation> {
-        val freeIndex = slots.indexOfFirst { it.state == ProcessSlotState.IDLE }
+    private fun allocateFreeSlotLocked(
+        packageName: String,
+        userId: Int,
+        processName: String,
+        excludeSlots: Set<Int> = emptySet(),
+    ): AppResult<SlotAllocation> {
+        val freeIndex = slots.indexOfFirst { it.state == ProcessSlotState.IDLE && it.slotIndex !in excludeSlots }
+            .takeIf { it >= 0 }
+            ?: slots.indexOfFirst { it.state == ProcessSlotState.IDLE }
         if (freeIndex < 0) {
             return AppResult.Failure(
                 EngineError.Process(
@@ -173,6 +253,7 @@ class ProcessSlotPool(
                     context = mapOf(
                         "capacity" to slotCount.toString(),
                         "userId" to userId.toString(),
+                        "processName" to processName,
                     ),
                 ),
             )
@@ -182,6 +263,7 @@ class ProcessSlotPool(
             processSuffix = StubComponentNames.processSuffix(freeIndex),
             state = ProcessSlotState.STARTING,
             packageName = packageName,
+            processName = processName,
             userId = userId,
             pid = null,
             allocatedAtMs = clock(),
@@ -195,9 +277,20 @@ class ProcessSlotPool(
                 userId = userId,
                 reused = false,
                 processSuffix = allocated.processSuffix,
+                processName = processName,
             ),
         )
     }
+
+    private fun ProcessSlotSnapshot.toReusedAllocation(packageName: String, userId: Int): SlotAllocation =
+        SlotAllocation(
+            slotIndex = slotIndex,
+            packageName = packageName,
+            userId = userId,
+            reused = true,
+            processSuffix = processSuffix,
+            processName = effectiveProcessName ?: packageName,
+        )
 
     private fun publishLocked() {
         val snapshot = slots.toList()
@@ -219,7 +312,17 @@ class ProcessSlotPool(
     )
 
     companion object {
+        const val MAX_SLOTS_PER_APP_INSTANCE = 4
         const val CODE_SLOTS_EXHAUSTED = "ENG_PROC_SLOTS_EXHAUSTED"
         const val CODE_SLOT_NOT_ALLOCATED = "ENG_PROC_SLOT_IDLE"
+
+        fun normalizeProcessName(packageName: String, processName: String?): String {
+            val trimmed = processName?.trim().orEmpty()
+            return when {
+                trimmed.isEmpty() -> packageName
+                trimmed.startsWith(":") -> "$packageName$trimmed"
+                else -> trimmed
+            }
+        }
     }
 }

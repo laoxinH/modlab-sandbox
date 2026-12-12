@@ -19,6 +19,7 @@ internal object BinderReflection {
     private val hiddenApiExempted = AtomicBoolean(false)
     private val classCache = ConcurrentHashMap<String, Class<*>>()
     private val fieldCache = ConcurrentHashMap<String, Field>()
+    private val methodCache = ConcurrentHashMap<String, Method>()
 
     @Volatile
     var lastExemptionFailure: Throwable? = null
@@ -134,17 +135,21 @@ internal object BinderReflection {
         }
     }
 
-    fun invokeMethod(
-        target: Any?,
+    fun findMethod(
         clazz: Class<*>,
         methodName: String,
         paramTypes: Array<Class<*>>,
-        args: Array<Any?>,
         serviceName: String,
-    ): AppResult<Any?> {
+    ): AppResult<Method> {
         ensureHiddenApiExempt()
-        val method = resolveMethodInHierarchy(clazz, methodName, paramTypes)
-            ?: return AppResult.Failure(
+        val key = buildMethodCacheKey(clazz, methodName, paramTypes)
+        methodCache[key]?.let { return AppResult.Success(it) }
+        val resolved = resolveMethodInHierarchy(clazz, methodName, paramTypes)
+        return if (resolved != null) {
+            methodCache[key] = resolved
+            AppResult.Success(resolved)
+        } else {
+            AppResult.Failure(
                 EngineError.Binder(
                     serviceName = serviceName,
                     methodName = methodName,
@@ -153,31 +158,58 @@ internal object BinderReflection {
                     context = mapOf("className" to clazz.name),
                 ),
             )
-        return try {
-            AppResult.Success(method.invoke(target, *args))
-        } catch (ex: InvocationTargetException) {
-            AppResult.Failure(
-                EngineError.Binder(
-                    serviceName = serviceName,
-                    methodName = methodName,
-                    code = BinderErrorCodes.REFLECTION_METHOD_FAILED,
-                    message = "Invocation of ${clazz.name}.$methodName threw an exception",
-                    cause = ex.targetException ?: ex,
-                    context = mapOf("className" to clazz.name),
-                ),
-            )
-        } catch (ex: Exception) {
-            AppResult.Failure(
-                EngineError.Binder(
-                    serviceName = serviceName,
-                    methodName = methodName,
-                    code = BinderErrorCodes.REFLECTION_METHOD_FAILED,
-                    message = "Failed invoking ${clazz.name}.$methodName",
-                    cause = ex,
-                    context = mapOf("className" to clazz.name),
-                ),
-            )
         }
+    }
+
+    fun invokeMethod(
+        target: Any?,
+        clazz: Class<*>,
+        methodName: String,
+        paramTypes: Array<Class<*>>,
+        args: Array<Any?>,
+        serviceName: String,
+    ): AppResult<Any?> {
+        val methodResult = findMethod(clazz, methodName, paramTypes, serviceName)
+        if (methodResult is AppResult.Failure) return methodResult
+        return invokeResolvedMethod(
+            method = (methodResult as AppResult.Success).data,
+            target = target,
+            args = args,
+            serviceName = serviceName,
+            ownerClassName = clazz.name,
+        )
+    }
+
+    fun invokeResolvedMethod(
+        method: Method,
+        target: Any?,
+        args: Array<Any?>,
+        serviceName: String,
+        ownerClassName: String = method.declaringClass.name,
+    ): AppResult<Any?> = try {
+        AppResult.Success(method.invoke(target, *args))
+    } catch (ex: InvocationTargetException) {
+        AppResult.Failure(
+            EngineError.Binder(
+                serviceName = serviceName,
+                methodName = method.name,
+                code = BinderErrorCodes.REFLECTION_METHOD_FAILED,
+                message = "Invocation of $ownerClassName.${method.name} threw an exception",
+                cause = ex.targetException ?: ex,
+                context = mapOf("className" to ownerClassName),
+            ),
+        )
+    } catch (ex: Exception) {
+        AppResult.Failure(
+            EngineError.Binder(
+                serviceName = serviceName,
+                methodName = method.name,
+                code = BinderErrorCodes.REFLECTION_METHOD_FAILED,
+                message = "Failed invoking $ownerClassName.${method.name}",
+                cause = ex,
+                context = mapOf("className" to ownerClassName),
+            ),
+        )
     }
 
     fun collectAllInterfaces(targetClass: Class<*>): Array<Class<*>> {
@@ -211,6 +243,11 @@ internal object BinderReflection {
         return null
     }
 
+    private fun buildMethodCacheKey(clazz: Class<*>, methodName: String, paramTypes: Array<Class<*>>): String {
+        val signature = paramTypes.joinToString(separator = ",") { it.name }
+        return "${clazz.name}#$methodName($signature)"
+    }
+
     private fun resolveMethodInHierarchy(
         startClass: Class<*>,
         methodName: String,
@@ -227,6 +264,10 @@ internal object BinderReflection {
             }
             current = current.superclass
         }
-        return null
+        return collectAllInterfaces(startClass).firstNotNullOfOrNull { iface ->
+            iface.declaredMethods.firstOrNull {
+                it.name == methodName && it.parameterTypes.contentEquals(paramTypes)
+            }?.also { it.isAccessible = true }
+        }
     }
 }

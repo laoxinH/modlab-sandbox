@@ -3,15 +3,14 @@ package com.modlab.sandbox.feature.apps
 import app.cash.turbine.test
 import com.modlab.sandbox.core.error.AppError
 import com.modlab.sandbox.core.error.EngineError
-import com.modlab.sandbox.core.model.HostInstalledApp
-import com.modlab.sandbox.core.model.VirtualApp
+import com.modlab.sandbox.core.model.IconBadgePolicy
+import com.modlab.sandbox.core.model.IconBadgePosition
 import com.modlab.sandbox.core.testing.FakeSandboxAppController
 import com.modlab.sandbox.core.testing.SandboxAppOperation
 import com.modlab.sandbox.core.testing.TestDispatcherProvider
 import com.modlab.sandbox.core.testing.TestFixtures
+import com.modlab.sandbox.engine.api.SandboxAppController
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
@@ -29,10 +28,12 @@ import org.junit.jupiter.api.Test
 class AppsViewModelTest {
     private val testDispatcher = StandardTestDispatcher()
     private val dispatchers = TestDispatcherProvider(testDispatcher)
+    private lateinit var preferencesRepository: FakeAppsPreferencesRepository
 
     @BeforeEach
     fun setUp() {
         Dispatchers.setMain(testDispatcher)
+        preferencesRepository = FakeAppsPreferencesRepository()
     }
 
     @AfterEach
@@ -40,10 +41,12 @@ class AppsViewModelTest {
         Dispatchers.resetMain()
     }
 
+    private fun createViewModel(controller: SandboxAppController = FakeSandboxAppController()): AppsViewModel =
+        AppsViewModel(controller, preferencesRepository, dispatchers)
+
     @Test
     fun `emits empty non-loading state when no sandbox apps are installed`() = runTest(testDispatcher) {
-        val controller = FakeSandboxAppController()
-        val viewModel = AppsViewModel(controller, dispatchers)
+        val viewModel = createViewModel()
 
         viewModel.uiState.test {
             val initial = awaitItem()
@@ -65,7 +68,7 @@ class AppsViewModelTest {
         val runningAlpha = TestFixtures.virtualApp(packageName = "com.a", label = "Alpha", isRunning = true)
         val stoppedAlpha = TestFixtures.virtualApp(packageName = "com.c", label = "AA Stopped", isRunning = false)
         val controller = FakeSandboxAppController(initialApps = listOf(stoppedBeta, runningAlpha, stoppedAlpha))
-        val viewModel = AppsViewModel(controller, dispatchers)
+        val viewModel = createViewModel(controller)
 
         advanceUntilIdle()
         assertEquals(listOf("com.a", "com.c", "com.b"), viewModel.uiState.value.apps.map { it.packageName })
@@ -84,8 +87,7 @@ class AppsViewModelTest {
 
     @Test
     fun `imports APK successfully and emits info snackbar`() = runTest(testDispatcher) {
-        val controller = FakeSandboxAppController()
-        val viewModel = AppsViewModel(controller, dispatchers)
+        val viewModel = createViewModel()
         advanceUntilIdle()
 
         viewModel.uiState.test {
@@ -107,7 +109,7 @@ class AppsViewModelTest {
     fun `maps recoverable package and storage errors to snackbar without triggering banner`() =
         runTest(testDispatcher) {
             val controller = FakeSandboxAppController()
-            val viewModel = AppsViewModel(controller, dispatchers)
+            val viewModel = createViewModel(controller)
             advanceUntilIdle()
 
             viewModel.onEvent(AppsUiEvent.ImportApkPath(" "))
@@ -151,7 +153,7 @@ class AppsViewModelTest {
     fun `launches and force stops installed app updating running state`() = runTest(testDispatcher) {
         val app = TestFixtures.virtualApp(packageName = "com.example.guest", isRunning = false)
         val controller = FakeSandboxAppController(initialApps = listOf(app))
-        val viewModel = AppsViewModel(controller, dispatchers)
+        val viewModel = createViewModel(controller)
         advanceUntilIdle()
 
         viewModel.onEvent(AppsUiEvent.LaunchApp(app.packageName))
@@ -170,7 +172,7 @@ class AppsViewModelTest {
     fun `handles uninstall confirmation and cancellation flows`() = runTest(testDispatcher) {
         val app = TestFixtures.virtualApp(packageName = "com.example.guest", label = "Guest")
         val controller = FakeSandboxAppController(initialApps = listOf(app))
-        val viewModel = AppsViewModel(controller, dispatchers)
+        val viewModel = createViewModel(controller)
         advanceUntilIdle()
 
         viewModel.onEvent(AppsUiEvent.RequestUninstall(app))
@@ -194,7 +196,7 @@ class AppsViewModelTest {
     fun `maps severe engine errors to persistent banner and supports dismissal`() = runTest(testDispatcher) {
         val app = TestFixtures.virtualApp(packageName = "com.example.guest")
         val controller = FakeSandboxAppController(initialApps = listOf(app))
-        val viewModel = AppsViewModel(controller, dispatchers)
+        val viewModel = createViewModel(controller)
         advanceUntilIdle()
 
         val binderError = TestFixtures.binderError(message = "AMS proxy detached")
@@ -222,45 +224,7 @@ class AppsViewModelTest {
 
     @Test
     fun `catches upstream flow exception into unexpected recoverable error`() = runTest(testDispatcher) {
-        val failingController = object : com.modlab.sandbox.engine.api.SandboxAppController {
-            override fun observeInstalledApps(userId: Int): Flow<List<VirtualApp>> = flow {
-                throw IllegalStateException("sandbox database offline")
-            }
-
-            override fun observeAllInstalledApps(): Flow<List<VirtualApp>> = flow {
-                throw IllegalStateException("sandbox database offline")
-            }
-
-            override suspend fun installFromApkPath(apkPath: String, userId: Int) = error("unused")
-
-            override suspend fun listHostInstalledApps(includeSystemApps: Boolean, userId: Int) = error("unused")
-
-            override suspend fun installFromHostPackage(packageName: String, userId: Int) = error("unused")
-
-            override suspend fun createAppClone(packageName: String, sourceUserId: Int, displayAlias: String?) =
-                error("unused")
-
-            override suspend fun exportAppDataBackup(
-                packageName: String,
-                userId: Int,
-                outputZipPath: String,
-                onProgress: (Float) -> Unit,
-            ) = error("unused")
-
-            override suspend fun restoreAppDataBackup(
-                packageName: String,
-                userId: Int,
-                inputZipPath: String,
-                onProgress: (Float) -> Unit,
-            ) = error("unused")
-
-            override suspend fun launchApp(packageName: String, userId: Int) = error("unused")
-
-            override suspend fun forceStopApp(packageName: String, userId: Int) = error("unused")
-
-            override suspend fun uninstallApp(packageName: String, userId: Int) = error("unused")
-        }
-        val viewModel = AppsViewModel(failingController, dispatchers)
+        val viewModel = createViewModel(FailingObserveAppsController())
         advanceUntilIdle()
 
         assertFalse(viewModel.uiState.value.isLoading)
@@ -275,7 +239,7 @@ class AppsViewModelTest {
     @Test
     fun `host app picker loads, searches, toggles system apps, and imports host package`() = runTest(testDispatcher) {
         val controller = FakeSandboxAppController(initialHostApps = sampleHostApps())
-        val viewModel = AppsViewModel(controller, dispatchers)
+        val viewModel = createViewModel(controller)
         advanceUntilIdle()
 
         viewModel.onEvent(AppsUiEvent.OpenImportSourceChooser)
@@ -310,36 +274,10 @@ class AppsViewModelTest {
         assertTrue(snackbar.message.contains("ZArchiver Pro"))
     }
 
-    private fun sampleHostApps(): List<HostInstalledApp> = listOf(
-        HostInstalledApp(
-            packageName = "io.github.vvb2060.keyattestation",
-            label = "Key Attestation",
-            versionName = "1.8.4",
-            versionCode = 184L,
-            sourceApkPath = "/data/app/key/base.apk",
-        ),
-        HostInstalledApp(
-            packageName = "ru.zdevs.zarchiver.pro",
-            label = "ZArchiver Pro",
-            versionName = "1.0.10",
-            versionCode = 1010L,
-            sourceApkPath = "/data/app/zarchiver/base.apk",
-            splitApkPaths = listOf("/data/app/zarchiver/split_config.arm64_v8a.apk"),
-        ),
-        HostInstalledApp(
-            packageName = "com.android.settings",
-            label = "Settings",
-            versionName = "17",
-            versionCode = 37L,
-            sourceApkPath = "/system/priv-app/Settings/Settings.apk",
-            isSystemApp = true,
-        ),
-    )
-
     @Test
     fun `host app picker surfaces scan and host package import failures cleanly`() = runTest(testDispatcher) {
         val controller = FakeSandboxAppController()
-        val viewModel = AppsViewModel(controller, dispatchers)
+        val viewModel = createViewModel(controller)
         advanceUntilIdle()
 
         val scanError = EngineError.Package(
@@ -367,7 +305,7 @@ class AppsViewModelTest {
     fun `creates multi-instance clone and runs export and restore backup flows`() = runTest(testDispatcher) {
         val primary = TestFixtures.virtualApp(packageName = "com.guest.demo", label = "Demo", userId = 0)
         val controller = FakeSandboxAppController(initialApps = listOf(primary))
-        val viewModel = AppsViewModel(controller, dispatchers)
+        val viewModel = createViewModel(controller)
         advanceUntilIdle()
 
         viewModel.onEvent(AppsUiEvent.RequestCreateClone(primary))
@@ -398,5 +336,86 @@ class AppsViewModelTest {
         assertNull(viewModel.uiState.value.pendingRestoreConfirmApp)
         val restoreSnack = assertInstanceOf(AppsSnackbar.Info::class.java, viewModel.uiState.value.snackbar)
         assertTrue(restoreSnack.message.contains("已恢复"))
+    }
+
+    @Test
+    fun `searches apps by label, displayAlias, and packageName and restores list on clear`() = runTest(testDispatcher) {
+        val apps = listOf(
+            TestFixtures.virtualApp(packageName = "com.chat.messenger", label = "Messenger", isRunning = true),
+            TestFixtures.virtualApp(
+                packageName = "com.chat.messenger",
+                label = "Messenger",
+                userId = 1,
+                displayAlias = "工作号",
+                isRunning = false,
+            ),
+            TestFixtures.virtualApp(packageName = "io.tools.notes", label = "Quick Notes", isRunning = true),
+        )
+        val viewModel = createViewModel(FakeSandboxAppController(initialApps = apps))
+        advanceUntilIdle()
+
+        assertFalse(viewModel.uiState.value.isSearchActive)
+        assertEquals(3, viewModel.uiState.value.filteredApps.size)
+
+        viewModel.onEvent(AppsUiEvent.UpdateSearchQuery("quick"))
+        assertTrue(viewModel.uiState.value.isSearchActive)
+        assertEquals(listOf("io.tools.notes:0"), viewModel.uiState.value.filteredApps.map { it.instanceKey })
+
+        viewModel.onEvent(AppsUiEvent.UpdateSearchQuery("工作号"))
+        assertEquals(listOf("com.chat.messenger:1"), viewModel.uiState.value.filteredApps.map { it.instanceKey })
+
+        viewModel.onEvent(AppsUiEvent.UpdateSearchQuery("COM.CHAT.MESSENGER"))
+        assertEquals(2, viewModel.uiState.value.filteredApps.size)
+
+        viewModel.onEvent(AppsUiEvent.UpdateSearchQuery(""))
+        assertFalse(viewModel.uiState.value.isSearchActive)
+        assertEquals(3, viewModel.uiState.value.filteredApps.size)
+    }
+
+    @Test
+    fun `combines live search query with running filter and handles no-match queries`() = runTest(testDispatcher) {
+        val apps = listOf(
+            TestFixtures.virtualApp(packageName = "com.chat.app", label = "Chat", userId = 0, isRunning = true),
+            TestFixtures.virtualApp(
+                packageName = "com.chat.app",
+                label = "Chat",
+                userId = 1,
+                displayAlias = "测试号",
+                isRunning = false,
+            ),
+            TestFixtures.virtualApp(packageName = "com.media.player", label = "Player", isRunning = true),
+        )
+        val viewModel = createViewModel(FakeSandboxAppController(initialApps = apps))
+        advanceUntilIdle()
+
+        viewModel.onEvent(AppsUiEvent.SelectFilter(AppFilter.RUNNING))
+        viewModel.onEvent(AppsUiEvent.UpdateSearchQuery("chat"))
+        assertEquals(listOf("com.chat.app:0"), viewModel.uiState.value.filteredApps.map { it.instanceKey })
+
+        viewModel.onEvent(AppsUiEvent.UpdateSearchQuery("测试号"))
+        assertTrue(viewModel.uiState.value.isSearchActive)
+        assertTrue(viewModel.uiState.value.filteredApps.isEmpty())
+
+        viewModel.onEvent(AppsUiEvent.UpdateSearchQuery("   "))
+        assertFalse(viewModel.uiState.value.isSearchActive)
+        assertEquals(2, viewModel.uiState.value.filteredApps.size)
+    }
+
+    @Test
+    fun `updates iconBadgePolicy reactively from UserPreferencesRepository`() = runTest(testDispatcher) {
+        val viewModel = createViewModel()
+        advanceUntilIdle()
+
+        assertEquals(IconBadgePolicy(), viewModel.uiState.value.iconBadgePolicy)
+
+        val bottomStartPolicy = IconBadgePolicy(enabled = true, position = IconBadgePosition.BOTTOM_START)
+        preferencesRepository.emitIconBadgePolicy(bottomStartPolicy)
+        advanceUntilIdle()
+        assertEquals(bottomStartPolicy, viewModel.uiState.value.iconBadgePolicy)
+
+        val disabledPolicy = IconBadgePolicy(enabled = false, position = IconBadgePosition.BOTTOM_START)
+        preferencesRepository.emitIconBadgePolicy(disabledPolicy)
+        advanceUntilIdle()
+        assertEquals(disabledPolicy, viewModel.uiState.value.iconBadgePolicy)
     }
 }

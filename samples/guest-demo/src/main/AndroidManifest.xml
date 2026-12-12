@@ -15,5 +15,11 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <provider
+            android:name=".RemoteProbeProvider"
+            android:authorities="com.modlab.sample.guest.remoteprobe"
+            android:exported="false"
+            android:process=":remote" />
     </application>
 </manifest>

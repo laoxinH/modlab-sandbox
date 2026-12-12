@@ -23,10 +23,18 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import com.modlab.sandbox.core.designsystem.components.ModLabErrorBanner
 import com.modlab.sandbox.core.designsystem.theme.ModLabSpacing
+import com.modlab.sandbox.core.model.IconBadgePolicy
 import com.modlab.sandbox.core.model.VirtualApp
 import com.modlab.sandbox.feature.apps.AppFilter
 import com.modlab.sandbox.feature.apps.AppsUiEvent
 import com.modlab.sandbox.feature.apps.AppsUiState
+
+private data class AppListCallbacks(
+    val onEvent: (AppsUiEvent) -> Unit,
+    val onRequestExportBackup: (VirtualApp) -> Unit,
+    val onRequestLaunchApp: ((VirtualApp) -> Unit)?,
+    val onRequestPinShortcut: (VirtualApp, IconBadgePolicy) -> Unit,
+)
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -37,10 +45,18 @@ fun AppsListContent(
     onRequestExportBackup: (VirtualApp) -> Unit,
     onNavigateToDiagnostics: () -> Unit,
     modifier: Modifier = Modifier,
+    onRequestLaunchApp: ((VirtualApp) -> Unit)? = null,
+    onRequestPinShortcut: (VirtualApp, IconBadgePolicy) -> Unit = { _, _ -> },
 ) {
     val bottomClearance = FloatingToolbarDefaults.ContainerSize +
         FloatingToolbarDefaults.ScreenOffset +
         ModLabSpacing.Large
+    val callbacks = AppListCallbacks(
+        onEvent = onEvent,
+        onRequestExportBackup = onRequestExportBackup,
+        onRequestLaunchApp = onRequestLaunchApp,
+        onRequestPinShortcut = onRequestPinShortcut,
+    )
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -59,6 +75,13 @@ fun AppsListContent(
                 onDismiss = { onEvent(AppsUiEvent.DismissErrorBanner) },
             )
         }
+        item(key = "apps_search_bar") {
+            AppsSearchBar(
+                query = uiState.searchQuery,
+                onQueryChange = { onEvent(AppsUiEvent.UpdateSearchQuery(it)) },
+                modifier = Modifier.padding(bottom = ModLabSpacing.Small),
+            )
+        }
         item(key = "apps_filter_bar") {
             AppsFilterBar(
                 selectedFilter = uiState.filter,
@@ -71,19 +94,24 @@ fun AppsListContent(
         }
         if (uiState.filteredApps.isEmpty()) {
             item(key = "apps_empty_state") {
-                AppsEmptyState(
-                    isFiltered = uiState.apps.isNotEmpty(),
-                    isImporting = uiState.isImporting,
-                    onImportApk = onRequestImportApk,
-                    onResetFilter = { onEvent(AppsUiEvent.SelectFilter(AppFilter.ALL)) },
-                )
+                if (uiState.isSearchActive && uiState.apps.isNotEmpty()) {
+                    AppsSearchEmptyState(
+                        searchQuery = uiState.searchQuery,
+                        onClearSearch = { onEvent(AppsUiEvent.UpdateSearchQuery("")) },
+                        hasActiveFilter = uiState.filter != AppFilter.ALL,
+                        onResetFilter = { onEvent(AppsUiEvent.SelectFilter(AppFilter.ALL)) },
+                    )
+                } else {
+                    AppsEmptyState(
+                        isFiltered = uiState.apps.isNotEmpty(),
+                        isImporting = uiState.isImporting,
+                        onImportApk = onRequestImportApk,
+                        onResetFilter = { onEvent(AppsUiEvent.SelectFilter(AppFilter.ALL)) },
+                    )
+                }
             }
         } else {
-            renderGroupedApps(
-                uiState = uiState,
-                onEvent = onEvent,
-                onRequestExportBackup = onRequestExportBackup,
-            )
+            renderGroupedApps(uiState = uiState, callbacks = callbacks)
         }
     }
 }
@@ -109,48 +137,49 @@ private fun AppsErrorBannerSlot(uiState: AppsUiState, onNavigateToDiagnostics: (
     }
 }
 
-private fun LazyListScope.renderGroupedApps(
-    uiState: AppsUiState,
-    onEvent: (AppsUiEvent) -> Unit,
-    onRequestExportBackup: (VirtualApp) -> Unit,
-) {
+private fun LazyListScope.renderGroupedApps(uiState: AppsUiState, callbacks: AppListCallbacks) {
+    val runningApps = uiState.filteredApps.filter { it.isRunning }
+    val stoppedApps = uiState.filteredApps.filterNot { it.isRunning }
     val showSeparateGroups = uiState.filter == AppFilter.ALL &&
-        uiState.runningApps.isNotEmpty() &&
-        uiState.stoppedApps.isNotEmpty()
+        runningApps.isNotEmpty() &&
+        stoppedApps.isNotEmpty()
 
     if (showSeparateGroups) {
         appSection(
             sectionKey = "section_running",
-            title = "正在运行 (${uiState.runningApps.size})",
-            apps = uiState.runningApps,
-            busyInstances = uiState.busyInstances,
-            onEvent = onEvent,
-            onRequestExportBackup = onRequestExportBackup,
+            title = "正在运行 (${runningApps.size})",
+            apps = runningApps,
+            uiState = uiState,
+            callbacks = callbacks,
         )
         item(key = "section_divider_spacer") {
             Spacer(modifier = Modifier.height(ModLabSpacing.Small))
         }
         appSection(
             sectionKey = "section_stopped",
-            title = "未运行 (${uiState.stoppedApps.size})",
-            apps = uiState.stoppedApps,
-            busyInstances = uiState.busyInstances,
-            onEvent = onEvent,
-            onRequestExportBackup = onRequestExportBackup,
+            title = "未运行 (${stoppedApps.size})",
+            apps = stoppedApps,
+            uiState = uiState,
+            callbacks = callbacks,
         )
     } else {
         val header = when (uiState.filter) {
-            AppFilter.ALL -> "全部沙盒应用 (${uiState.filteredApps.size})"
+            AppFilter.ALL -> if (uiState.isSearchActive) {
+                "搜索结果 (${uiState.filteredApps.size})"
+            } else {
+                "全部沙盒应用 (${uiState.filteredApps.size})"
+            }
+
             AppFilter.RUNNING -> "正在运行 (${uiState.filteredApps.size})"
+
             AppFilter.STOPPED -> "已停止 (${uiState.filteredApps.size})"
         }
         appSection(
             sectionKey = "section_${uiState.filter.name}",
             title = header,
             apps = uiState.filteredApps,
-            busyInstances = uiState.busyInstances,
-            onEvent = onEvent,
-            onRequestExportBackup = onRequestExportBackup,
+            uiState = uiState,
+            callbacks = callbacks,
         )
     }
 }
@@ -160,9 +189,8 @@ private fun LazyListScope.appSection(
     sectionKey: String,
     title: String,
     apps: List<VirtualApp>,
-    busyInstances: Set<String>,
-    onEvent: (AppsUiEvent) -> Unit,
-    onRequestExportBackup: (VirtualApp) -> Unit,
+    uiState: AppsUiState,
+    callbacks: AppListCallbacks,
 ) {
     item(key = sectionKey) {
         Text(
@@ -178,15 +206,24 @@ private fun LazyListScope.appSection(
     ) { index, app ->
         AppListItem(
             app = app,
+            iconBadgePolicy = uiState.iconBadgePolicy,
             index = index,
             count = apps.size,
-            isBusy = app.instanceKey in busyInstances,
-            onLaunch = { onEvent(AppsUiEvent.LaunchApp(app.packageName, app.userId)) },
-            onForceStop = { onEvent(AppsUiEvent.ForceStopApp(app.packageName, app.userId)) },
-            onCreateClone = { onEvent(AppsUiEvent.RequestCreateClone(app)) },
-            onExportBackup = { onRequestExportBackup(app) },
-            onRestoreBackup = { onEvent(AppsUiEvent.RequestRestoreBackup(app)) },
-            onUninstall = { onEvent(AppsUiEvent.RequestUninstall(app)) },
+            isBusy = app.instanceKey in uiState.busyInstances,
+            onLaunch = {
+                val customLauncher = callbacks.onRequestLaunchApp
+                if (customLauncher != null) {
+                    customLauncher(app)
+                } else {
+                    callbacks.onEvent(AppsUiEvent.LaunchApp(app.packageName, app.userId))
+                }
+            },
+            onForceStop = { callbacks.onEvent(AppsUiEvent.ForceStopApp(app.packageName, app.userId)) },
+            onCreateClone = { callbacks.onEvent(AppsUiEvent.RequestCreateClone(app)) },
+            onPinShortcut = { callbacks.onRequestPinShortcut(app, uiState.iconBadgePolicy) },
+            onExportBackup = { callbacks.onRequestExportBackup(app) },
+            onRestoreBackup = { callbacks.onEvent(AppsUiEvent.RequestRestoreBackup(app)) },
+            onUninstall = { callbacks.onEvent(AppsUiEvent.RequestUninstall(app)) },
         )
     }
 }

@@ -2,6 +2,8 @@ package com.modlab.sandbox.engine.sandbox.ipc
 
 import android.content.Intent
 import com.modlab.sandbox.core.error.AppResult
+import com.modlab.sandbox.core.model.IconBadgePolicy
+import com.modlab.sandbox.core.model.IconBadgePosition
 import com.modlab.sandbox.core.model.ModuleScope
 import com.modlab.sandbox.core.model.ModuleSource
 import com.modlab.sandbox.core.model.PackageSignatureSnapshot
@@ -10,7 +12,10 @@ import com.modlab.sandbox.core.model.VirtualApp
 import com.modlab.sandbox.core.model.XposedModule
 import com.modlab.sandbox.engine.sandbox.controller.SandboxPackageInstaller
 import com.modlab.sandbox.engine.sandbox.diagnostics.ModLabEngineDiagnosticsProvider
+import com.modlab.sandbox.engine.sandbox.diagnostics.XposedLogRingBuffer
 import com.modlab.sandbox.engine.sandbox.path.SandboxPathLayout
+import com.modlab.sandbox.engine.sandbox.path.appIconFile
+import com.modlab.sandbox.engine.sandbox.persistence.IconBadgePolicyProvider
 import com.modlab.sandbox.engine.sandbox.persistence.InMemorySandboxPersistenceAdapter
 import com.modlab.sandbox.engine.sandbox.persistence.StealthPolicyProvider
 import com.modlab.sandbox.engine.sandbox.pkg.VirtualComponentKind
@@ -219,6 +224,136 @@ class SandboxIpcBridgeTest {
         assertTrue(diagnostics.health.value.xposedLazySkipped)
     }
 
+    @Test
+    fun `handleResolveComponentSlot allocates remote slot, persists targetProcessName, and supports cold fetch`() =
+        runTest {
+            val layout = SandboxPathLayout(tempDir.absolutePath)
+            val snapshotStore = SandboxLaunchSnapshotStore(layout)
+            val store = VirtualPackageStore()
+            val pkg = samplePackageRecord(tempDir)
+            store.put(pkg)
+            val slotPool = ProcessSlotPool()
+            val diagnostics = ModLabEngineDiagnosticsProvider(slotPool = slotPool)
+            val bridge = createBridge(
+                layout = layout,
+                store = store,
+                persistence = InMemorySandboxPersistenceAdapter(),
+                slotPool = slotPool,
+                diagnostics = diagnostics,
+                snapshotStore = snapshotStore,
+            )
+
+            slotPool.acquireSlot(pkg.packageName, VirtualApp.DEFAULT_USER_ID, pkg.packageName)
+            val remoteRes = bridge.handleResolveComponentSlot(pkg.packageName, ":remote", VirtualApp.DEFAULT_USER_ID)
+            val resolved = assertInstanceOf(AppResult.Success::class.java, remoteRes).data
+                as ComponentSlotResolutionPayload
+            assertEquals(1, resolved.slotIndex)
+            assertEquals("${pkg.packageName}:remote", resolved.processName)
+            assertEquals("com.modlab.sandbox.sandbox.stub.p1", resolved.stubProviderAuthority)
+
+            val snapshot = (snapshotStore.read(1) as AppResult.Success).data
+            assertNotNull(snapshot)
+            assertEquals("${pkg.packageName}:remote", snapshot!!.resolvedProcessName())
+
+            val coldFetch = bridge.prepareAndFetchLaunchBundle("", VirtualApp.DEFAULT_USER_ID, slotIndex = 1)
+            val coldBundle = assertInstanceOf(AppResult.Success::class.java, coldFetch).data as GuestLaunchBundle
+            assertEquals(pkg.packageName, coldBundle.packageRecord.packageName)
+            assertEquals("${pkg.packageName}:remote", coldBundle.resolvedProcessName())
+        }
+
+    @Test
+    fun `handleXposedLogs appends guest batch and overflow warning into ring buffer`() = runTest {
+        val layout = SandboxPathLayout(tempDir.absolutePath)
+        val slotPool = ProcessSlotPool()
+        val ringBuffer = XposedLogRingBuffer()
+        val diagnostics = ModLabEngineDiagnosticsProvider(slotPool = slotPool, xposedLogRingBuffer = ringBuffer)
+        val bridge = createBridge(
+            layout = layout,
+            store = VirtualPackageStore(),
+            persistence = InMemorySandboxPersistenceAdapter(),
+            slotPool = slotPool,
+            diagnostics = diagnostics,
+            snapshotStore = SandboxLaunchSnapshotStore(layout),
+            xposedLogRingBuffer = ringBuffer,
+        )
+
+        val logRes = bridge.handleXposedLogs(
+            XposedLogBatchPayload(
+                slotIndex = 1,
+                targetPackage = "com.example.guest",
+                userId = VirtualApp.DEFAULT_USER_ID,
+                droppedCount = 2,
+                items = listOf(
+                    XposedLogBatchItem(
+                        timestampMs = 1_700_000_000L,
+                        priority = 4,
+                        modulePackage = "com.modlab.sample.xposedmodule",
+                        tag = "ModLabXposedDemo",
+                        message = "Hooked!",
+                    ),
+                ),
+            ),
+        )
+        assertInstanceOf(AppResult.Success::class.java, logRes)
+        assertEquals(2, diagnostics.xposedLogs.value.size)
+        assertTrue(diagnostics.xposedLogs.value[0].message.contains("Dropped 2"))
+        assertEquals("Hooked!", diagnostics.xposedLogs.value[1].message)
+    }
+
+    @Test
+    fun `GuestLaunchBundle roundtrips appLabel displayAlias iconPath and icon badge policy over IPC`() = runTest {
+        val layout = SandboxPathLayout(tempDir.absolutePath)
+        val snapshotStore = SandboxLaunchSnapshotStore(layout)
+        val store = VirtualPackageStore()
+        val pkg = samplePackageRecord(tempDir).copy(userId = 1)
+        store.put(pkg)
+        val iconFile = layout.appIconFile(1, pkg.packageName).apply {
+            parentFile?.mkdirs()
+            writeBytes(byteArrayOf(1, 2, 3))
+        }
+        val persistence = InMemorySandboxPersistenceAdapter().apply {
+            upsertApp(
+                VirtualApp(
+                    packageName = pkg.packageName,
+                    label = "Guest Demo",
+                    versionName = pkg.versionName,
+                    versionCode = pkg.versionCode,
+                    userId = 1,
+                    displayAlias = "小号",
+                    iconPath = iconFile.absolutePath,
+                ),
+            )
+        }
+        val slotPool = ProcessSlotPool()
+        val bridge = createBridge(
+            layout = layout,
+            store = store,
+            persistence = persistence,
+            slotPool = slotPool,
+            diagnostics = ModLabEngineDiagnosticsProvider(slotPool = slotPool),
+            snapshotStore = snapshotStore,
+            iconBadgePolicyProvider = IconBadgePolicyProvider {
+                IconBadgePolicy(enabled = true, position = IconBadgePosition.BOTTOM_START)
+            },
+        )
+
+        val bundle = assertInstanceOf(
+            AppResult.Success::class.java,
+            bridge.prepareAndFetchLaunchBundle(pkg.packageName, userId = 1, slotIndex = 3),
+        ).data as GuestLaunchBundle
+        val readBack = (snapshotStore.read(3) as AppResult.Success).data!!
+        assertEquals("Guest Demo", readBack.appLabel)
+        assertEquals("小号", readBack.displayAlias)
+        assertEquals(iconFile.absolutePath, readBack.iconPath)
+        assertTrue(readBack.iconBadgeEnabled)
+        assertEquals(IconBadgePosition.BOTTOM_START.name, readBack.iconBadgePosition)
+        assertEquals(bundle, readBack)
+
+        slotPool.acquireSlot(pkg.packageName, userId = 1)
+        assertInstanceOf(AppResult.Success::class.java, bridge.handleSlotExited(0))
+        assertEquals(0, slotPool.activeSlotCount())
+    }
+
     private suspend fun persistenceWithTwoModules(): InMemorySandboxPersistenceAdapter =
         InMemorySandboxPersistenceAdapter().apply {
             upsertModule(
@@ -245,6 +380,7 @@ class SandboxIpcBridgeTest {
         diagnostics: ModLabEngineDiagnosticsProvider,
         snapshotStore: SandboxLaunchSnapshotStore,
         stealthPolicyProvider: StealthPolicyProvider = StealthPolicyProvider { StealthPolicy() },
+        iconBadgePolicyProvider: IconBadgePolicyProvider = IconBadgePolicyProvider { IconBadgePolicy() },
         signatureExtractor: ApkSignatureExtractor = ApkSignatureExtractor { apkPath, pkg, ver ->
             com.modlab.sandbox.engine.stealth.signature.OriginalSignatureExtractor.extractFromApkJar(
                 File(apkPath),
@@ -252,6 +388,7 @@ class SandboxIpcBridgeTest {
                 ver,
             )
         },
+        xposedLogRingBuffer: XposedLogRingBuffer = XposedLogRingBuffer(),
     ): SandboxHostIpcBridge {
         val launcher = object : GuestProcessLauncher {
             override fun createTargetActivityIntent(packageName: String, className: String): Intent =
@@ -280,7 +417,9 @@ class SandboxIpcBridgeTest {
             telemetrySink = diagnostics,
             snapshotStore = snapshotStore,
             stealthPolicyProvider = stealthPolicyProvider,
+            iconBadgePolicyProvider = iconBadgePolicyProvider,
             signatureExtractor = signatureExtractor,
+            xposedLogRingBuffer = xposedLogRingBuffer,
         )
     }
 

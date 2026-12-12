@@ -6,11 +6,13 @@ import com.modlab.sandbox.core.data.repository.XposedModuleRepository
 import com.modlab.sandbox.core.error.AppError
 import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.core.error.runCatchingResult
+import com.modlab.sandbox.core.model.IconBadgePolicy
 import com.modlab.sandbox.core.model.ModuleScope
 import com.modlab.sandbox.core.model.SharedPublicDirectory
 import com.modlab.sandbox.core.model.StealthPolicy
 import com.modlab.sandbox.core.model.VirtualApp
 import com.modlab.sandbox.core.model.XposedModule
+import com.modlab.sandbox.engine.sandbox.persistence.IconBadgePolicyProvider
 import com.modlab.sandbox.engine.sandbox.persistence.SandboxPersistenceAdapter
 import com.modlab.sandbox.engine.sandbox.persistence.SharedPublicDirectoriesProvider
 import com.modlab.sandbox.engine.sandbox.persistence.StealthPolicyProvider
@@ -226,5 +228,16 @@ class CoreDataStealthPolicyProvider @Inject constructor(private val preferencesR
         when (val result = preferencesRepository.observePreferences().first()) {
             is AppResult.Success -> result.data.stealthPolicy
             is AppResult.Failure -> StealthPolicy()
+        }
+}
+
+@Singleton
+class CoreDataIconBadgePolicyProvider @Inject constructor(
+    private val preferencesRepository: UserPreferencesRepository,
+) : IconBadgePolicyProvider {
+    override suspend fun getIconBadgePolicy(): IconBadgePolicy =
+        when (val result = preferencesRepository.observePreferences().first()) {
+            is AppResult.Success -> result.data.iconBadgePolicy
+            is AppResult.Failure -> IconBadgePolicy()
         }
 }

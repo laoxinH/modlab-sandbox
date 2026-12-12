@@ -172,12 +172,20 @@ class DefaultGuestEnvironmentBuilder(
 
         return when (val loadedApkResult = frameworkBridge.createLoadedApk(appInfo, classLoader)) {
             is AppResult.Failure -> loadedApkResult
-            is AppResult.Success -> finalizeEnvironment(record, appInfo, classLoader, loadedApkResult.data)
+
+            is AppResult.Success -> finalizeEnvironment(
+                record = record,
+                targetProcessName = request.resolvedProcessName,
+                appInfo = appInfo,
+                classLoader = classLoader,
+                loadedApk = loadedApkResult.data,
+            )
         }
     }
 
     private fun finalizeEnvironment(
         record: com.modlab.sandbox.engine.sandbox.pkg.VirtualPackageRecord,
+        targetProcessName: String,
         appInfo: ApplicationInfo,
         classLoader: ClassLoader,
         loadedApk: Any?,
@@ -186,7 +194,7 @@ class DefaultGuestEnvironmentBuilder(
             loadedApk = loadedApk,
             applicationInfo = appInfo,
             classLoader = classLoader,
-            processName = record.packageName,
+            processName = targetProcessName,
         )
         if (bindResult is AppResult.Failure) return bindResult
         return when (val ctxResult = frameworkBridge.createIsolatedContext(loadedApk, hostContext)) {

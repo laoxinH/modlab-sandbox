@@ -1,6 +1,5 @@
 package com.modlab.sandbox.engine.sandbox.bootstrap
 
-import android.content.Intent
 import com.modlab.sandbox.core.common.logging.ModLabLogger
 import com.modlab.sandbox.core.common.logging.NoOpModLabLogger
 import com.modlab.sandbox.core.error.AppResult
@@ -15,24 +14,22 @@ import com.modlab.sandbox.engine.binder.LaunchActivityEvent
 import com.modlab.sandbox.engine.binder.LaunchActivityResolution
 import com.modlab.sandbox.engine.binder.ServiceManagerFallbackHook
 import com.modlab.sandbox.engine.binder.ServiceManagerHook
-import com.modlab.sandbox.engine.binder.proxies.ActivityServiceIntentDelegate
-import com.modlab.sandbox.engine.binder.proxies.ActivityStartIntentDelegate
 import com.modlab.sandbox.engine.binder.proxies.ActivityThreadHandlerProxy
+import com.modlab.sandbox.engine.sandbox.ipc.GuestControlChannel
 import com.modlab.sandbox.engine.sandbox.path.SandboxPathLayout
 import com.modlab.sandbox.engine.sandbox.pkg.SandboxVirtualPackageDelegate
 import com.modlab.sandbox.engine.sandbox.pkg.VirtualComponentKind
-import com.modlab.sandbox.engine.sandbox.pkg.VirtualComponentRecord
 import com.modlab.sandbox.engine.sandbox.pkg.VirtualComponentResolver
-import com.modlab.sandbox.engine.sandbox.pkg.VirtualIntentQuery
 import com.modlab.sandbox.engine.sandbox.pkg.VirtualPackageStore
+import com.modlab.sandbox.engine.sandbox.process.ProcessSlotPool
 import com.modlab.sandbox.engine.sandbox.process.StubIntentRewriter
 import com.modlab.sandbox.engine.sandbox.process.UnwrappedStubIntent
-import com.modlab.sandbox.engine.sandbox.stub.StubRuntimeHooks
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Step 3 implementation: installs all ~15 core SystemService Binder proxies via [BinderProxyRegistry]
- * and attaches the [ActivityThreadHandlerProxy] callback to rewrite `LaunchActivityItem` stub intents.
+ * Step 3 implementation: installs all core SystemService Binder proxies via [BinderProxyRegistry],
+ * attaches the [ActivityThreadHandlerProxy] callback to rewrite `LaunchActivityItem` stub intents,
+ * and wires [GuestSlotProcessRouter] for cross-slot Activity/Service/ContentProvider routing.
  */
 class DefaultBinderProxyBootstrapStep(
     private val packageStore: VirtualPackageStore,
@@ -40,6 +37,7 @@ class DefaultBinderProxyBootstrapStep(
     private val intentRewriter: StubIntentRewriter,
     private val handlerHolder: SharedActivityThreadHandlerHolder = SharedActivityThreadHandlerHolder(),
     private val serviceManagerHook: ServiceManagerHook = ServiceManagerHook.Default,
+    private val controlChannel: GuestControlChannel? = null,
     private val logger: ModLabLogger = NoOpModLabLogger,
 ) : BinderProxyBootstrapStep {
     private val guestAppReady = AtomicBoolean(false)
@@ -54,7 +52,7 @@ class DefaultBinderProxyBootstrapStep(
     fun currentRegistry(): BinderProxyRegistry? = activeRegistry
 
     override fun installProxies(request: GuestBootstrapRequest): AppResult<BinderInstallReport> {
-        registerGuestProviderAuthorities(request)
+        registerLocalProviderAuthorities(request)
         val virtualDelegate = SandboxVirtualPackageDelegate(
             packageStore = packageStore,
             resolver = componentResolver,
@@ -67,13 +65,23 @@ class DefaultBinderProxyBootstrapStep(
             hostPackageName = request.hostPackageName,
             activeGuestPackageName = request.packageRecord.packageName,
         )
+        val router = GuestSlotProcessRouter(
+            request = request,
+            packageStore = packageStore,
+            componentResolver = componentResolver,
+            intentRewriter = intentRewriter,
+            controlChannel = controlChannel,
+            logger = logger,
+        )
         val binderContext = createBinderContext(request)
         val delegates = BinderProxyDelegates(
             activityLaunchCallback = createLaunchCallback(virtualDelegate),
             sharedActivityThreadHandlerProxy = handlerHolder.current(),
-            activityStartIntentDelegate = createStartActivityDelegate(request),
-            activityServiceIntentDelegate = createServiceIntentDelegate(request),
+            activityStartIntentDelegate = router.createStartActivityDelegate(),
+            activityServiceIntentDelegate = router.createServiceIntentDelegate(),
             virtualPackageDelegate = virtualDelegate,
+            contentProviderResolutionDelegate = router.createContentProviderResolutionDelegate(),
+            contentProviderUriTransformer = router.createContentProviderUriTransformer(),
         )
         val registry = BinderProxyRegistry.createDefault(
             binderContext = binderContext,
@@ -189,116 +197,19 @@ class DefaultBinderProxyBootstrapStep(
         }
     }
 
-    private fun registerGuestProviderAuthorities(request: GuestBootstrapRequest) {
+    private fun registerLocalProviderAuthorities(request: GuestBootstrapRequest) {
+        val pkgName = request.packageRecord.packageName
+        val currentProcess = request.resolvedProcessName
         request.packageRecord.components
-            .filter { it.kind == VirtualComponentKind.PROVIDER }
+            .filter { comp ->
+                comp.kind == VirtualComponentKind.PROVIDER &&
+                    ProcessSlotPool.normalizeProcessName(pkgName, comp.processName) == currentProcess
+            }
             .flatMap { it.authorities }
             .forEach { authority ->
                 intentRewriter.registerProviderAuthority(authority, request.slotIndex)
             }
     }
-
-    private fun createStartActivityDelegate(request: GuestBootstrapRequest): ActivityStartIntentDelegate =
-        ActivityStartIntentDelegate { _, intent ->
-            rewriteIfVirtualActivity(intent, request)
-        }
-
-    private fun createServiceIntentDelegate(request: GuestBootstrapRequest): ActivityServiceIntentDelegate =
-        ActivityServiceIntentDelegate { methodName, intent ->
-            when {
-                methodName == "stopService" -> handleStopVirtualService(intent, request)
-                methodName.contains("Service") -> rewriteIfVirtualService(intent, request)
-                else -> null
-            }
-        }
-
-    private fun rewriteIfVirtualActivity(intent: Intent, request: GuestBootstrapRequest): Intent? {
-        val resolved = resolveVirtualTarget(intent, VirtualComponentKind.ACTIVITY, request) ?: return null
-        val rewritten = intentRewriter.rewriteActivityIntent(
-            targetIntent = intent,
-            slotIndex = request.slotIndex,
-            targetPackageName = resolved.packageName,
-            targetClassName = resolved.className,
-            userId = request.packageRecord.userId,
-            isTranslucent = resolved.isTranslucent,
-        )
-        return (rewritten as? AppResult.Success)?.data
-    }
-
-    private fun rewriteIfVirtualService(intent: Intent, request: GuestBootstrapRequest): Intent? {
-        val resolved = resolveVirtualTarget(intent, VirtualComponentKind.SERVICE, request) ?: return null
-        val rewritten = intentRewriter.rewriteServiceIntent(
-            targetIntent = intent,
-            slotIndex = request.slotIndex,
-            targetPackageName = resolved.packageName,
-            targetClassName = resolved.className,
-            userId = request.packageRecord.userId,
-        )
-        return (rewritten as? AppResult.Success)?.data
-    }
-
-    private fun handleStopVirtualService(intent: Intent, request: GuestBootstrapRequest): Intent? {
-        val resolved = resolveVirtualTarget(intent, VirtualComponentKind.SERVICE, request) ?: return null
-        StubRuntimeHooks.serviceDispatcher?.stopVirtualService(resolved.packageName, resolved.className)
-        return null
-    }
-
-    private fun resolveVirtualTarget(
-        intent: Intent,
-        kind: VirtualComponentKind,
-        request: GuestBootstrapRequest,
-    ): ResolvedVirtualTarget? {
-        val userId = request.packageRecord.userId
-        val component = intent.component
-        return if (component != null) {
-            val guestPkg = request.packageRecord.packageName
-            val resolvedPkg = when {
-                packageStore.contains(component.packageName, userId) -> component.packageName
-
-                component.packageName == request.hostPackageName &&
-                    componentResolver.resolveComponent(guestPkg, component.className, kind, userId) != null -> guestPkg
-
-                else -> null
-            }
-            resolvedPkg?.let { pkg ->
-                val record = componentResolver.resolveComponent(pkg, component.className, kind, userId)
-                ResolvedVirtualTarget(
-                    packageName = pkg,
-                    className = component.className,
-                    isTranslucent = record?.isTranslucent == true,
-                )
-            }
-        } else {
-            resolveImplicitComponent(intent, kind, userId)?.let { matched ->
-                ResolvedVirtualTarget(
-                    packageName = matched.packageName,
-                    className = matched.className,
-                    isTranslucent = matched.isTranslucent,
-                )
-            }
-        }
-    }
-
-    private fun resolveImplicitComponent(
-        intent: Intent,
-        kind: VirtualComponentKind,
-        userId: Int,
-    ): VirtualComponentRecord? {
-        val query = VirtualIntentQuery(
-            action = intent.action,
-            categories = intent.categories?.toSet().orEmpty(),
-            packageName = intent.`package`,
-            scheme = intent.scheme,
-            mimeType = intent.type,
-        )
-        return componentResolver.resolveByQuery(query, kind, userId).firstOrNull()
-    }
-
-    private data class ResolvedVirtualTarget(
-        val packageName: String,
-        val className: String,
-        val isTranslucent: Boolean,
-    )
 
     companion object {
         private const val TAG = "BinderBootstrap"

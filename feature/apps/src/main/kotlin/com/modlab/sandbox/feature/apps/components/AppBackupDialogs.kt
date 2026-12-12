@@ -3,9 +3,6 @@ package com.modlab.sandbox.feature.apps.components
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
@@ -20,6 +17,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import com.modlab.sandbox.core.designsystem.icon.ModLabIcons
 import com.modlab.sandbox.core.designsystem.theme.ModLabSpacing
 import com.modlab.sandbox.core.model.VirtualApp
 import com.modlab.sandbox.feature.apps.BackupProgressState
@@ -30,7 +28,7 @@ internal fun CreateCloneDialog(sourceApp: VirtualApp, onConfirm: (String?) -> Un
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        icon = { Icon(imageVector = Icons.Rounded.ContentCopy, contentDescription = null) },
+        icon = { Icon(imageVector = ModLabIcons.ContentCopy, contentDescription = null) },
         title = { Text(text = "创建应用分身") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(ModLabSpacing.Small)) {
@@ -70,7 +68,7 @@ internal fun RestoreBackupConfirmDialog(app: VirtualApp, onConfirm: () -> Unit, 
     }
     AlertDialog(
         onDismissRequest = onDismiss,
-        icon = { Icon(imageVector = Icons.Rounded.Restore, contentDescription = null) },
+        icon = { Icon(imageVector = ModLabIcons.Restore, contentDescription = null) },
         title = { Text(text = "恢复沙盒数据") },
         text = {
             Text(

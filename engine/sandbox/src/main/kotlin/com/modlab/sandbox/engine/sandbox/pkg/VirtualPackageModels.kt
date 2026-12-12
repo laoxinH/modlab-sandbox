@@ -75,6 +75,7 @@ data class VirtualPackageRecord(
     val labelRes: Int = 0,
     val metaData: List<VirtualMetaEntry> = emptyList(),
     val components: List<VirtualComponentRecord> = emptyList(),
+    val iconPath: String? = null,
 ) {
     fun allApkPaths(): List<String> = buildList {
         add(baseApkPath)
@@ -88,6 +89,7 @@ data class VirtualPackageRecord(
         versionCode = versionCode,
         userId = userId,
         isRunning = isRunning,
+        iconPath = iconPath,
     )
 
     companion object {

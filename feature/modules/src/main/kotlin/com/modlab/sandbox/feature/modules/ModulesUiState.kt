@@ -2,6 +2,7 @@ package com.modlab.sandbox.feature.modules
 
 import androidx.compose.runtime.Immutable
 import com.modlab.sandbox.core.error.ModLabError
+import com.modlab.sandbox.core.model.IconBadgePolicy
 import com.modlab.sandbox.core.model.ModuleSource
 import com.modlab.sandbox.core.model.VirtualApp
 import com.modlab.sandbox.core.model.XposedModule
@@ -33,9 +34,23 @@ data class ScopeTargetKey(val targetPackageName: String, val userId: Int = Virtu
 data class ScopeEditorState(
     val module: XposedModule,
     val selectedTargets: Set<ScopeTargetKey> = emptySet(),
+    val searchQuery: String = "",
     val isLoadingScopes: Boolean = false,
     val isSaving: Boolean = false,
-)
+) {
+    val isSearchActive: Boolean
+        get() = searchQuery.isNotBlank()
+
+    fun filterApps(installedApps: List<VirtualApp>): List<VirtualApp> {
+        val needle = searchQuery.trim()
+        if (needle.isEmpty()) return installedApps
+        return installedApps.filter { app ->
+            app.label.contains(needle, ignoreCase = true) ||
+                app.packageName.contains(needle, ignoreCase = true) ||
+                app.displayAlias.orEmpty().contains(needle, ignoreCase = true)
+        }
+    }
+}
 
 @Immutable
 data class ModulesUiState(
@@ -45,12 +60,17 @@ data class ModulesUiState(
     val modules: List<XposedModule> = emptyList(),
     val installedApps: List<VirtualApp> = emptyList(),
     val sourceFilter: ModuleSourceFilter = ModuleSourceFilter.ALL,
+    val searchQuery: String = "",
+    val iconBadgePolicy: IconBadgePolicy = IconBadgePolicy(),
     val busyModules: Set<String> = emptySet(),
     val scopeCounts: Map<String, Int> = emptyMap(),
     val scopeEditor: ScopeEditorState? = null,
     val bannerError: ModLabError? = null,
     val snackbar: ModulesSnackbar? = null,
 ) {
+    val isSearchActive: Boolean
+        get() = searchQuery.isNotBlank()
+
     val hostModules: List<XposedModule>
         get() = modules.filter { it.source == ModuleSource.HOST_INSTALLED }
 
@@ -61,7 +81,7 @@ data class ModulesUiState(
         get() = when (sourceFilter) {
             ModuleSourceFilter.ALL,
             ModuleSourceFilter.HOST_INSTALLED,
-            -> hostModules
+            -> hostModules.filterMatchesQuery(searchQuery)
 
             ModuleSourceFilter.LOCAL_IMPORTED -> emptyList()
         }
@@ -70,7 +90,7 @@ data class ModulesUiState(
         get() = when (sourceFilter) {
             ModuleSourceFilter.ALL,
             ModuleSourceFilter.LOCAL_IMPORTED,
-            -> localModules
+            -> localModules.filterMatchesQuery(searchQuery)
 
             ModuleSourceFilter.HOST_INSTALLED -> emptyList()
         }
@@ -80,6 +100,15 @@ data class ModulesUiState(
 
     val enabledCount: Int
         get() = modules.count { it.isEnabled }
+}
+
+private fun List<XposedModule>.filterMatchesQuery(query: String): List<XposedModule> {
+    val needle = query.trim()
+    if (needle.isEmpty()) return this
+    return filter { module ->
+        module.name.contains(needle, ignoreCase = true) ||
+            module.packageName.contains(needle, ignoreCase = true)
+    }
 }
 
 sealed interface ModulesUiEvent {
@@ -95,7 +124,11 @@ sealed interface ModulesUiEvent {
 
     data class SelectSourceFilter(val filter: ModuleSourceFilter) : ModulesUiEvent
 
+    data class UpdateSearchQuery(val query: String) : ModulesUiEvent
+
     data class OpenScopeEditor(val module: XposedModule) : ScopeEvent
+
+    data class UpdateScopeSearchQuery(val query: String) : ScopeEvent
 
     data class ToggleScopeTarget(val target: ScopeTargetKey) : ScopeEvent
 

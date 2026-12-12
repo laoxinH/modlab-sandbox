@@ -1,9 +1,23 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.modlab.android.application)
     alias(libs.plugins.modlab.android.compose)
     alias(libs.plugins.modlab.android.hilt)
     alias(libs.plugins.kotlin.serialization)
 }
+
+val localProperties =
+    Properties().apply {
+        val file = rootProject.file("local.properties")
+        if (file.isFile) {
+            file.inputStream().use(::load)
+        }
+    }
+
+fun resolveSigningProperty(key: String): String? =
+    localProperties.getProperty(key)?.takeIf { it.isNotBlank() }
+        ?: System.getenv(key)?.takeIf { it.isNotBlank() }
 
 android {
     namespace = "com.modlab.sandbox"
@@ -14,14 +28,44 @@ android {
         versionName = "0.1.0-alpha01"
     }
 
+    val keystorePath = resolveSigningProperty("MODLAB_KEYSTORE_PATH")
+    val keystorePassword = resolveSigningProperty("MODLAB_KEYSTORE_PASSWORD")
+    val keyAliasName = resolveSigningProperty("MODLAB_KEY_ALIAS")
+    val keyPasswordValue = resolveSigningProperty("MODLAB_KEY_PASSWORD")
+    val hasReleaseSigning =
+        keystorePath != null &&
+            keystorePassword != null &&
+            keyAliasName != null &&
+            keyPasswordValue != null &&
+            file(keystorePath).isFile
+
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = file(keystorePath)
+                storePassword = keystorePassword
+                keyAlias = keyAliasName
+                keyPassword = keyPasswordValue
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
+        }
+        create("releaseVerify") {
+            initWith(getByName("release"))
+            signingConfig = signingConfigs.getByName("debug")
+            matchingFallbacks += listOf("release")
         }
     }
 }
@@ -44,7 +88,6 @@ dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.core.splashscreen)
     implementation(libs.androidx.activity.compose)
-    implementation(libs.androidx.compose.material.icons)
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.androidx.navigation.compose)

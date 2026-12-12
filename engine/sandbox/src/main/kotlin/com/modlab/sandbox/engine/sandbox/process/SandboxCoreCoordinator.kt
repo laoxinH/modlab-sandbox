@@ -4,12 +4,17 @@ import android.app.ActivityManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
+import android.os.DeadObjectException
+import android.os.RemoteException
 import com.modlab.sandbox.core.common.logging.ModLabLogger
 import com.modlab.sandbox.core.common.logging.NoOpModLabLogger
 import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.core.error.EngineError
 import com.modlab.sandbox.core.error.runCatchingResult
 import com.modlab.sandbox.core.model.VirtualApp
+import com.modlab.sandbox.engine.api.LaunchStage
 import com.modlab.sandbox.engine.sandbox.pkg.VirtualComponentKind
 import com.modlab.sandbox.engine.sandbox.pkg.VirtualComponentRecord
 import com.modlab.sandbox.engine.sandbox.pkg.VirtualComponentResolver
@@ -33,6 +38,11 @@ interface GuestProcessLauncher {
     fun startStubActivity(stubIntent: Intent, slotIndex: Int): AppResult<Unit>
 
     fun terminateSlotProcess(slotIndex: Int, pid: Int?): AppResult<Unit>
+
+    fun prewarmSlotProcess(slotIndex: Int, packageName: String, userId: Int): PrewarmOutcome =
+        PrewarmOutcome(status = PrewarmOutcomeStatus.PREWARMED, elapsedMs = 0L)
+
+    fun isSlotProcessAlive(slotIndex: Int, pid: Int?): Boolean = pid != null && pid > 0
 }
 
 class AndroidGuestProcessLauncher(private val context: Context) : GuestProcessLauncher {
@@ -54,6 +64,7 @@ class AndroidGuestProcessLauncher(private val context: Context) : GuestProcessLa
             )
         },
     ) {
+        stubIntent.removeFlags(Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
         stubIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         context.startActivity(stubIntent)
     }
@@ -69,15 +80,108 @@ class AndroidGuestProcessLauncher(private val context: Context) : GuestProcessLa
             )
         },
     ) {
+        val killedPids = mutableSetOf<Int>()
         if (pid != null && pid > 0) {
             android.os.Process.killProcess(pid)
-            return@runCatchingResult
+            killedPids.add(pid)
         }
         val am = context.getSystemService(ActivityManager::class.java) ?: return@runCatchingResult
         val expectedProcess = StubComponentNames.fullProcessName(context.packageName, slotIndex)
         am.runningAppProcesses
-            ?.filter { it.processName == expectedProcess }
+            ?.filter { it.processName == expectedProcess && it.pid > 0 && it.pid !in killedPids }
             ?.forEach { proc -> android.os.Process.killProcess(proc.pid) }
+        finishSlotAppTasks(am, slotIndex)
+    }
+
+    @Suppress("TooGenericExceptionCaught")
+    override fun prewarmSlotProcess(slotIndex: Int, packageName: String, userId: Int): PrewarmOutcome {
+        val authority = StubComponentNames.stubProviderAuthority(context.packageName, slotIndex)
+        val uri = Uri.parse("content://$authority")
+        val extras = Bundle().apply {
+            putString(GuestPrewarmContract.KEY_PACKAGE_NAME, packageName)
+            putInt(GuestPrewarmContract.KEY_USER_ID, userId)
+        }
+        return try {
+            val response = context.contentResolver.call(uri, GuestPrewarmContract.METHOD_PREWARM_GUEST, null, extras)
+            decodePrewarmResponse(slotIndex, packageName, response)
+        } catch (ex: DeadObjectException) {
+            deadSlotOutcome(slotIndex, packageName, ex)
+        } catch (ex: RemoteException) {
+            deadSlotOutcome(slotIndex, packageName, ex)
+        } catch (ex: SecurityException) {
+            deadSlotOutcome(slotIndex, packageName, ex)
+        } catch (ex: Exception) {
+            val isDead = ex.cause is DeadObjectException || ex.cause is RemoteException
+            if (isDead) {
+                deadSlotOutcome(slotIndex, packageName, ex)
+            } else {
+                PrewarmOutcome(
+                    status = PrewarmOutcomeStatus.FAILED,
+                    error = EngineError.Process(
+                        slotIndex = slotIndex,
+                        packageName = packageName,
+                        code = GuestPrewarmContract.CODE_PREWARM_FAILED,
+                        message = "预热槽位 :p$slotIndex 失败: ${ex.message}",
+                        cause = ex,
+                    ),
+                )
+            }
+        }
+    }
+
+    override fun isSlotProcessAlive(slotIndex: Int, pid: Int?): Boolean {
+        val am = context.getSystemService(ActivityManager::class.java) ?: return pid != null && pid > 0
+        val expectedProcess = StubComponentNames.fullProcessName(context.packageName, slotIndex)
+        return am.runningAppProcesses.orEmpty().any { proc ->
+            proc.processName == expectedProcess && (pid == null || pid <= 0 || proc.pid == pid)
+        }
+    }
+
+    private fun decodePrewarmResponse(slotIndex: Int, packageName: String, response: Bundle?): PrewarmOutcome {
+        if (response == null) return deadSlotOutcome(slotIndex, packageName, null)
+        val ok = response.getBoolean(GuestPrewarmContract.KEY_OK, false)
+        val elapsedMs = response.getLong(GuestPrewarmContract.KEY_ELAPSED_MS, 0L)
+        if (ok) {
+            val status = if (response.getBoolean(GuestPrewarmContract.KEY_ALREADY_READY, false)) {
+                PrewarmOutcomeStatus.ALREADY_READY
+            } else {
+                PrewarmOutcomeStatus.PREWARMED
+            }
+            return PrewarmOutcome(status = status, elapsedMs = elapsedMs)
+        }
+        val code = response.getString(GuestPrewarmContract.KEY_ERROR_CODE) ?: GuestPrewarmContract.CODE_PREWARM_FAILED
+        val message = response.getString(GuestPrewarmContract.KEY_ERROR_MESSAGE) ?: "预热槽位 :p$slotIndex 失败"
+        return PrewarmOutcome(
+            status = PrewarmOutcomeStatus.FAILED,
+            elapsedMs = elapsedMs,
+            error = EngineError.Process(
+                slotIndex = slotIndex,
+                packageName = packageName,
+                code = code,
+                message = message,
+            ),
+        )
+    }
+
+    private fun deadSlotOutcome(slotIndex: Int, packageName: String, cause: Throwable?): PrewarmOutcome =
+        PrewarmOutcome(
+            status = PrewarmOutcomeStatus.DEAD_SLOT,
+            error = EngineError.Process(
+                slotIndex = slotIndex,
+                packageName = packageName,
+                code = GuestPrewarmContract.CODE_PREWARM_DEAD_SLOT,
+                message = "目标槽位 :p$slotIndex 已退出，正在切换至新槽位重试",
+                cause = cause,
+            ),
+        )
+
+    private fun finishSlotAppTasks(am: ActivityManager, slotIndex: Int) {
+        am.appTasks?.forEach { appTask ->
+            val rootClassName = runCatching { appTask.taskInfo?.baseIntent?.component?.className }.getOrNull()
+            if (StubComponentNames.parseActivitySlotIndexFromClassName(rootClassName) == slotIndex) {
+                runCatching { appTask.finishAndRemoveTask() }
+            }
+        }
     }
 
     companion object {
@@ -97,101 +201,99 @@ class SandboxCoreCoordinator(
     private val intentRewriter: StubIntentRewriter,
     private val processLauncher: GuestProcessLauncher,
     private val logger: ModLabLogger = NoOpModLabLogger,
+    private val onSlotManuallyStopped: (Int) -> Unit = {},
 ) {
+    private val launchOrchestrator = GuestLaunchOrchestrator(
+        slotPool = slotPool,
+        intentRewriter = intentRewriter,
+        processLauncher = processLauncher,
+        logger = logger,
+    )
     fun observeSlots(): StateFlow<List<ProcessSlotSnapshot>> = slotPool.observeSlots()
 
     fun activeSlotCount(): Int = slotPool.activeSlotCount()
 
     fun isPackageRunning(packageName: String, userId: Int = VirtualApp.DEFAULT_USER_ID): Boolean =
-        slotPool.findSlot(packageName, userId) != null
+        slotPool.findSlotsByPackage(packageName, userId).isNotEmpty()
+
+    fun getSlotProcessName(slotIndex: Int): String? = slotPool.getSlot(slotIndex)?.effectiveProcessName
+
+    fun getSlotSnapshot(slotIndex: Int): ProcessSlotSnapshot? = slotPool.getSlot(slotIndex)
+
+    suspend fun acquireComponentSlot(
+        packageName: String,
+        processName: String,
+        userId: Int = VirtualApp.DEFAULT_USER_ID,
+    ): AppResult<SlotAllocation> = slotPool.acquireSlot(
+        packageName = packageName,
+        userId = userId,
+        processName = processName,
+    )
 
     suspend fun prepareAndLaunchActivity(
         packageName: String,
         userId: Int = VirtualApp.DEFAULT_USER_ID,
         activityClassName: String? = null,
         beforeStartStub: (suspend (Int) -> Unit)? = null,
+        onStageChanged: (LaunchStage) -> Unit = {},
+        enablePrewarm: Boolean = true,
     ): AppResult<StubLaunchPlan> = when (val pkgResult = packageStore.requirePackage(packageName, userId)) {
         is AppResult.Failure -> pkgResult
-        is AppResult.Success -> launchResolvedPackage(pkgResult.data, activityClassName, userId, beforeStartStub)
-    }
 
-    private suspend fun launchResolvedPackage(
-        pkgRecord: VirtualPackageRecord,
-        activityClassName: String?,
-        userId: Int,
-        beforeStartStub: (suspend (Int) -> Unit)?,
-    ): AppResult<StubLaunchPlan> =
-        when (val targetResult = resolveTargetActivity(pkgRecord, activityClassName, userId)) {
+        is AppResult.Success -> when (
+            val targetResult = resolveTargetActivity(pkgResult.data, activityClassName, userId)
+        ) {
             is AppResult.Failure -> targetResult
 
-            is AppResult.Success -> when (val slotResult = slotPool.acquireSlot(pkgRecord.packageName, userId)) {
-                is AppResult.Failure -> slotResult
-                is AppResult.Success -> finalizeLaunch(pkgRecord, targetResult.data, slotResult.data, beforeStartStub)
+            is AppResult.Success -> launchOrchestrator.launch(
+                pkgRecord = pkgResult.data,
+                targetComponent = targetResult.data,
+                beforeStartStub = beforeStartStub,
+                onStageChanged = onStageChanged,
+                enablePrewarm = enablePrewarm,
+            )
+        }
+    }
+
+    suspend fun stopPackage(
+        packageName: String,
+        userId: Int = VirtualApp.DEFAULT_USER_ID,
+        resetCrashLoop: Boolean = true,
+    ): AppResult<Unit> {
+        val releasedResult = slotPool.releaseAllByPackage(packageName, userId)
+        if (releasedResult is AppResult.Failure) return releasedResult
+        val releasedSlots = (releasedResult as AppResult.Success).data
+        if (releasedSlots.isEmpty()) return AppResult.Success(Unit)
+
+        var firstFailure: AppResult.Failure? = null
+        for (previous in releasedSlots) {
+            intentRewriter.clearAuthoritiesForSlot(previous.slotIndex)
+            if (resetCrashLoop) {
+                onSlotManuallyStopped(previous.slotIndex)
+            }
+            logger.i(
+                TAG,
+                "Stopping guest package process slot",
+                mapOf(
+                    "packageName" to packageName,
+                    "processName" to previous.effectiveProcessName.orEmpty(),
+                    "slot" to previous.slotIndex.toString(),
+                ),
+            )
+            val terminateRes = processLauncher.terminateSlotProcess(previous.slotIndex, previous.pid)
+            if (terminateRes is AppResult.Failure && firstFailure == null) {
+                firstFailure = terminateRes
             }
         }
-
-    suspend fun stopPackage(packageName: String, userId: Int = VirtualApp.DEFAULT_USER_ID): AppResult<Unit> {
-        val releasedResult = slotPool.releaseByPackage(packageName, userId)
-        if (releasedResult is AppResult.Failure) return releasedResult
-        val previous = (releasedResult as AppResult.Success).data ?: return AppResult.Success(Unit)
-
-        intentRewriter.clearAuthoritiesForSlot(previous.slotIndex)
-        logger.i(
-            TAG,
-            "Stopping guest package process slot",
-            mapOf("packageName" to packageName, "slot" to previous.slotIndex.toString()),
-        )
-        return processLauncher.terminateSlotProcess(previous.slotIndex, previous.pid)
+        return firstFailure ?: AppResult.Success(Unit)
     }
 
     suspend fun markSlotProcessRunning(slotIndex: Int, pid: Int): AppResult<ProcessSlotSnapshot> =
         slotPool.markRunning(slotIndex, pid)
 
-    private suspend fun finalizeLaunch(
-        pkgRecord: VirtualPackageRecord,
-        targetComponent: VirtualComponentRecord,
-        allocation: SlotAllocation,
-        beforeStartStub: (suspend (Int) -> Unit)? = null,
-    ): AppResult<StubLaunchPlan> {
-        registerPackageProviders(pkgRecord, allocation.slotIndex)
-        beforeStartStub?.invoke(allocation.slotIndex)
-        val rawIntent = processLauncher.createTargetActivityIntent(pkgRecord.packageName, targetComponent.className)
-        val rewriteResult = intentRewriter.rewriteActivityIntent(
-            targetIntent = rawIntent,
-            slotIndex = allocation.slotIndex,
-            targetPackageName = pkgRecord.packageName,
-            targetClassName = targetComponent.className,
-            userId = pkgRecord.userId,
-            isTranslucent = targetComponent.isTranslucent,
-        )
-        if (rewriteResult is AppResult.Failure) {
-            rollbackAllocation(allocation)
-            return rewriteResult
-        }
-        val stubIntent = (rewriteResult as AppResult.Success).data
-        val startResult = processLauncher.startStubActivity(stubIntent, allocation.slotIndex)
-        if (startResult is AppResult.Failure) {
-            rollbackAllocation(allocation)
-            return startResult
-        }
-        logger.i(
-            TAG,
-            "Launched guest activity in stub slot",
-            mapOf(
-                "packageName" to pkgRecord.packageName,
-                "activity" to targetComponent.className,
-                "slot" to allocation.slotIndex.toString(),
-                "reused" to allocation.reused.toString(),
-            ),
-        )
-        return AppResult.Success(
-            StubLaunchPlan(
-                packageRecord = pkgRecord,
-                targetComponent = targetComponent,
-                allocation = allocation,
-                stubIntent = stubIntent,
-            ),
-        )
+    suspend fun releaseSlot(slotIndex: Int): AppResult<Unit> {
+        intentRewriter.clearAuthoritiesForSlot(slotIndex)
+        return slotPool.releaseSlot(slotIndex)
     }
 
     private fun resolveTargetActivity(
@@ -218,22 +320,6 @@ class SandboxCoreCoordinator(
                     message = "Activity '$activityClassName' not found in virtual package '${pkgRecord.packageName}'",
                 ),
             )
-        }
-    }
-
-    private fun registerPackageProviders(pkgRecord: VirtualPackageRecord, slotIndex: Int) {
-        pkgRecord.components
-            .filter { it.kind == VirtualComponentKind.PROVIDER }
-            .flatMap { it.authorities }
-            .forEach { authority ->
-                intentRewriter.registerProviderAuthority(authority, slotIndex)
-            }
-    }
-
-    private suspend fun rollbackAllocation(allocation: SlotAllocation) {
-        if (!allocation.reused) {
-            intentRewriter.clearAuthoritiesForSlot(allocation.slotIndex)
-            slotPool.releaseSlot(allocation.slotIndex)
         }
     }
 

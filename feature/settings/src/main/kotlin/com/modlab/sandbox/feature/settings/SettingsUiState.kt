@@ -3,6 +3,8 @@ package com.modlab.sandbox.feature.settings
 import com.modlab.sandbox.core.data.preferences.ThemeMode
 import com.modlab.sandbox.core.data.preferences.UserPreferences
 import com.modlab.sandbox.core.error.ModLabError
+import com.modlab.sandbox.core.model.IconBadgePolicy
+import com.modlab.sandbox.core.model.IconBadgePosition
 import com.modlab.sandbox.core.model.SharedPublicDirectory
 import com.modlab.sandbox.core.model.StealthPolicy
 import com.modlab.sandbox.engine.api.EngineHealthSnapshot
@@ -22,6 +24,7 @@ data class RuntimeEnvironmentSpec(val id: RuntimeSpecId, val title: String, val 
 
 data class SettingsUiState(
     val preferences: UserPreferences = UserPreferences(),
+    val iconBadgePolicy: IconBadgePolicy = preferences.iconBadgePolicy,
     val isLoading: Boolean = true,
     val isUpdating: Boolean = false,
     val hasAllFilesAccess: Boolean = false,
@@ -79,6 +82,10 @@ sealed interface SettingsUiEvent {
     data class SelectThemeMode(val mode: ThemeMode) : SettingsUiEvent
 
     data class SetDynamicColorEnabled(val enabled: Boolean) : SettingsUiEvent
+
+    data class SetShowSandboxIconBadge(val enabled: Boolean) : SettingsUiEvent
+
+    data class SetSandboxIconBadgePosition(val position: IconBadgePosition) : SettingsUiEvent
 
     data class SetXposedEnabled(val enabled: Boolean) : SettingsUiEvent
 

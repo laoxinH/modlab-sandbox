@@ -4,9 +4,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalToggleButton
 import androidx.compose.material3.Icon
@@ -15,6 +12,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import com.modlab.sandbox.core.designsystem.icon.ModLabIcons
 import com.modlab.sandbox.core.designsystem.theme.ModLabSpacing
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -43,7 +41,7 @@ internal fun ExpressiveToggleControl(
         modifier = modifier,
     ) {
         Icon(
-            imageVector = if (checked) Icons.Rounded.Check else Icons.Rounded.Close,
+            imageVector = if (checked) ModLabIcons.Check else ModLabIcons.Close,
             contentDescription = null,
             modifier = Modifier.size(ToggleButtonDefaults.IconSize),
         )

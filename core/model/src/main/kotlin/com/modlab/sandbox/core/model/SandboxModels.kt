@@ -13,6 +13,7 @@ data class VirtualApp(
     val userId: Int = DEFAULT_USER_ID,
     val isRunning: Boolean = false,
     val displayAlias: String? = null,
+    val iconPath: String? = null,
 ) {
     val isClone: Boolean
         get() = userId > DEFAULT_USER_ID

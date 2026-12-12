@@ -9,13 +9,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Bolt
-import androidx.compose.material.icons.rounded.Memory
-import androidx.compose.material.icons.rounded.PrivacyTip
-import androidx.compose.material.icons.rounded.Shield
-import androidx.compose.material.icons.rounded.VerifiedUser
-import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItemDefaults
@@ -25,6 +18,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.modlab.sandbox.core.designsystem.components.ModLabSegmentedListItem
+import com.modlab.sandbox.core.designsystem.icon.ModLabIcons
 import com.modlab.sandbox.core.designsystem.theme.ModLabSpacing
 import com.modlab.sandbox.core.model.StealthPolicy
 import com.modlab.sandbox.feature.settings.SettingsUiEvent
@@ -132,6 +126,7 @@ private data class StealthToggleRowModel(
     val onToggle: (Boolean) -> Unit,
 )
 
+@Composable
 private fun buildPrimaryStealthRows(
     policy: StealthPolicy,
     onPolicyChange: (StealthPolicy) -> Unit,
@@ -139,19 +134,20 @@ private fun buildPrimaryStealthRows(
     StealthToggleRowModel(
         title = "隐蔽与反检测（实验性）",
         supportingText = "默认关闭；开启后重启对应沙盒应用生效，关闭时对主容器零侵入",
-        icon = Icons.Rounded.Shield,
+        icon = ModLabIcons.Shield,
         checked = policy.enabled,
         onToggle = { onPolicyChange(policy.copy(enabled = it)) },
     ),
     StealthToggleRowModel(
         title = "无模块时按需跳过 Xposed 引擎",
         supportingText = "未命中任何模块时不加载 libmodlab_xposed.so / libshadowhook.so，零内存痕迹",
-        icon = Icons.Rounded.Bolt,
+        icon = ModLabIcons.Bolt,
         checked = policy.lazyLoadXposedRuntime,
         onToggle = { onPolicyChange(policy.copy(lazyLoadXposedRuntime = it)) },
     ),
 )
 
+@Composable
 private fun buildMitigationRows(
     policy: StealthPolicy,
     onPolicyChange: (StealthPolicy) -> Unit,
@@ -159,28 +155,28 @@ private fun buildMitigationRows(
     StealthToggleRowModel(
         title = "隐藏 /proc/self/maps 与挂载点",
         supportingText = "虚拟化 /proc 内存映射并反向脱敏 fd 路径",
-        icon = Icons.Rounded.VisibilityOff,
+        icon = ModLabIcons.VisibilityOff,
         checked = policy.hideProcMapsAndMountInfo,
         onToggle = { onPolicyChange(policy.copy(hideProcMapsAndMountInfo = it)) },
     ),
     StealthToggleRowModel(
         title = "还原原包 APK 签名证书",
         supportingText = "兼容 Android 15+ SigningInfo 与 hasSigningCertificate",
-        icon = Icons.Rounded.VerifiedUser,
+        icon = ModLabIcons.VerifiedUser,
         checked = policy.spoofOriginalSignature,
         onToggle = { onPolicyChange(policy.copy(spoofOriginalSignature = it)) },
     ),
     StealthToggleRowModel(
         title = "隐藏宿主与 Xposed 模块包名",
         supportingText = "过滤 PackageManager 列表并伪装安装来源",
-        icon = Icons.Rounded.PrivacyTip,
+        icon = ModLabIcons.PrivacyTip,
         checked = policy.hideHostAndXposedPackages,
         onToggle = { onPolicyChange(policy.copy(hideHostAndXposedPackages = it)) },
     ),
     StealthToggleRowModel(
         title = "伪装进程名与 APK 代码路径（谨慎）",
         supportingText = "通过 prctl 与虚拟 /data/app 映射，若个别应用异常可单独关闭",
-        icon = Icons.Rounded.Memory,
+        icon = ModLabIcons.Memory,
         checked = policy.spoofProcessAndCodePath,
         onToggle = { onPolicyChange(policy.copy(spoofProcessAndCodePath = it)) },
     ),

@@ -1,30 +1,41 @@
 package com.modlab.sandbox.engine.sandbox.ipc
 
+import android.os.IBinder
 import com.modlab.sandbox.core.common.logging.ModLabLogger
 import com.modlab.sandbox.core.common.logging.NoOpModLabLogger
 import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.core.error.EngineError
+import com.modlab.sandbox.core.model.IconBadgePolicy
 import com.modlab.sandbox.core.model.ModuleScope
 import com.modlab.sandbox.core.model.PackageSignatureSnapshot
 import com.modlab.sandbox.core.model.SharedPublicDirectory
 import com.modlab.sandbox.core.model.SharedPublicDirectory.Companion.toAllExemptPrefixes
 import com.modlab.sandbox.core.model.StealthPolicy
+import com.modlab.sandbox.core.model.VirtualApp
 import com.modlab.sandbox.core.model.XposedModule
 import com.modlab.sandbox.engine.binder.BinderHealthSnapshot
 import com.modlab.sandbox.engine.binder.BinderInstallReport
 import com.modlab.sandbox.engine.nativeio.NativeIoStatus
 import com.modlab.sandbox.engine.sandbox.bootstrap.BootstrapTelemetrySink
 import com.modlab.sandbox.engine.sandbox.controller.SandboxPackageInstaller
+import com.modlab.sandbox.engine.sandbox.diagnostics.XposedLogRingBuffer
 import com.modlab.sandbox.engine.sandbox.path.SandboxPathLayout
+import com.modlab.sandbox.engine.sandbox.path.appIconFile
+import com.modlab.sandbox.engine.sandbox.persistence.IconBadgePolicyProvider
 import com.modlab.sandbox.engine.sandbox.persistence.SandboxPersistenceAdapter
 import com.modlab.sandbox.engine.sandbox.persistence.StealthPolicyProvider
 import com.modlab.sandbox.engine.sandbox.pkg.VirtualPackageRecord
 import com.modlab.sandbox.engine.sandbox.pkg.VirtualPackageStore
+import com.modlab.sandbox.engine.sandbox.process.ProcessSlotPool
 import com.modlab.sandbox.engine.sandbox.process.SandboxCoreCoordinator
 import com.modlab.sandbox.engine.stealth.signature.OriginalSignatureExtractor
 import com.modlab.sandbox.engine.stealth.signature.PackageSignatureCache
 import com.modlab.sandbox.engine.xposed.ModuleLoadReport
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
@@ -58,16 +69,37 @@ class SandboxHostIpcBridge(
     private val crashLoopBreaker: CrashLoopCircuitBreaker = CrashLoopCircuitBreaker(pathLayout),
     private val sharedPublicDirsProvider: suspend () -> Set<SharedPublicDirectory> = { emptySet() },
     private val stealthPolicyProvider: StealthPolicyProvider = StealthPolicyProvider { StealthPolicy() },
+    private val iconBadgePolicyProvider: IconBadgePolicyProvider = IconBadgePolicyProvider { IconBadgePolicy() },
     private val signatureExtractor: ApkSignatureExtractor = ApkSignatureExtractor { apkPath, packageName, versionCode ->
         OriginalSignatureExtractor.extractFromApkJar(File(apkPath), packageName, versionCode)
     },
     private val signatureCache: PackageSignatureCache = PackageSignatureCache,
     private val onCrashLoopDetected: (EngineError.Process) -> Unit = {},
+    private val xposedLogRingBuffer: XposedLogRingBuffer = XposedLogRingBuffer(),
+    private val slotDeathMonitor: SlotDeathMonitor = SlotDeathMonitor(),
+    private val deathCleanupScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+    private val onSyncTaskWatcher: (Int) -> Unit = {},
     private val logger: ModLabLogger = NoOpModLabLogger,
     private val json: Json = Json { ignoreUnknownKeys = true },
 ) : SandboxLaunchSnapshotPublisher {
+    internal val activeSlotCount: Int
+        get() = coreCoordinator.activeSlotCount()
+
+    private val extension = SandboxHostIpcExtension(
+        hostPackageName = hostPackageName,
+        coreCoordinator = coreCoordinator,
+        xposedLogRingBuffer = xposedLogRingBuffer,
+        publishLaunchForSlot = { pkg, uid, slot, proc ->
+            prepareAndFetchLaunchBundle(pkg, uid, slot, targetProcessName = proc)
+        },
+        logger = logger,
+        json = json,
+    )
+
     override suspend fun publishLaunchSnapshot(packageName: String, userId: Int, slotIndex: Int) {
         crashLoopBreaker.reset(slotIndex)
+        extension.clearRecentExit(slotIndex)
+        onSyncTaskWatcher(coreCoordinator.activeSlotCount())
         prepareAndFetchLaunchBundle(packageName, userId, slotIndex)
     }
 
@@ -76,27 +108,54 @@ class SandboxHostIpcBridge(
         userId: Int,
         slotIndex: Int,
         debugLogging: Boolean = false,
+        targetProcessName: String = "",
     ): AppResult<GuestLaunchBundle> {
-        val pkgResult = resolveOrHydratePackage(targetPackageName, userId)
+        val slotSnap = coreCoordinator.getSlotSnapshot(slotIndex)
+        val effectivePkg = targetPackageName.ifBlank { slotSnap?.packageName.orEmpty() }
+        val effectiveUserId = if (targetPackageName.isBlank() && slotSnap?.userId != null) slotSnap.userId else userId
+        if (effectivePkg.isBlank()) {
+            return AppResult.Failure(
+                EngineError.Process(
+                    slotIndex = slotIndex,
+                    packageName = "",
+                    code = CODE_IPC_PAYLOAD_INVALID,
+                    message = "Slot P$slotIndex has no assigned package for launch config fetch",
+                ),
+            )
+        }
+        val pkgResult = resolveOrHydratePackage(effectivePkg, effectiveUserId)
         if (pkgResult is AppResult.Failure) return pkgResult
         val pkgRecord = (pkgResult as AppResult.Success).data
+        val resolvedProcess = ProcessSlotPool.normalizeProcessName(
+            effectivePkg,
+            targetProcessName.ifBlank { slotSnap?.effectiveProcessName },
+        )
+        val bundle = buildLaunchBundle(pkgRecord, effectiveUserId, slotIndex, debugLogging, resolvedProcess)
+        snapshotStore.write(bundle)
+        return AppResult.Success(bundle)
+    }
 
+    private suspend fun buildLaunchBundle(
+        pkgRecord: VirtualPackageRecord,
+        userId: Int,
+        slotIndex: Int,
+        debugLogging: Boolean,
+        resolvedProcess: String,
+    ): GuestLaunchBundle {
         val allModules = loadAllKnownModules()
-        val modules = filterEnabledModulesForTarget(allModules, targetPackageName, userId)
-        val scopes = loadScopesForTarget(targetPackageName, userId)
+        val modules = filterEnabledModulesForTarget(allModules, pkgRecord.packageName, userId)
+        val scopes = loadScopesForTarget(pkgRecord.packageName, userId)
         val exemptPrefixes = loadSharedPublicDirectories().toAllExemptPrefixes(userId).sorted()
         val stealthPolicy = loadStealthPolicy()
+        val badgePolicy = loadIconBadgePolicy()
+        val persistedApp = loadPersistedApp(pkgRecord.packageName, userId)
         val hiddenPackages = if (stealthPolicy.isPackageHidingActive) {
             allModules.map { it.packageName }.distinct().sorted()
         } else {
             emptyList()
         }
-        val packageSignature = if (stealthPolicy.isSignatureSpoofingActive) {
-            loadOrExtractPackageSignature(pkgRecord, userId)
-        } else {
-            null
-        }
-        val bundle = GuestLaunchBundle(
+        val packageSignature = resolveSignatureIfEnabled(stealthPolicy, pkgRecord, userId)
+        return GuestLaunchBundle(
             slotIndex = slotIndex,
             sandboxRoot = pathLayout.sandboxRoot,
             hostPackageName = hostPackageName,
@@ -109,9 +168,13 @@ class SandboxHostIpcBridge(
             stealthPolicy = stealthPolicy.toDto(),
             packageSignature = packageSignature?.toDto(),
             hiddenPackageNames = hiddenPackages,
+            targetProcessName = resolvedProcess,
+            appLabel = persistedApp?.label?.takeIf { it.isNotBlank() } ?: pkgRecord.label,
+            displayAlias = persistedApp?.displayAlias,
+            iconPath = resolveIconPath(persistedApp, pkgRecord, userId),
+            iconBadgeEnabled = badgePolicy.enabled,
+            iconBadgePosition = badgePolicy.position.name,
         )
-        snapshotStore.write(bundle)
-        return AppResult.Success(bundle)
     }
 
     suspend fun handleFetchLaunchConfigJson(
@@ -123,7 +186,7 @@ class SandboxHostIpcBridge(
         is AppResult.Success -> AppResult.Success(json.encodeToString(res.data))
     }
 
-    suspend fun handleSlotHeartbeat(payload: SlotHeartbeatPayload): AppResult<Unit> {
+    suspend fun handleSlotHeartbeat(payload: SlotHeartbeatPayload, processToken: IBinder? = null): AppResult<Unit> {
         logger.i(
             TAG,
             "Received guest slot heartbeat",
@@ -135,7 +198,40 @@ class SandboxHostIpcBridge(
         )
         return when (val result = coreCoordinator.markSlotProcessRunning(payload.slotIndex, payload.pid)) {
             is AppResult.Failure -> result
-            is AppResult.Success -> AppResult.Success(Unit)
+
+            is AppResult.Success -> {
+                if (processToken != null) {
+                    watchSlotDeath(payload.slotIndex, payload.pid, processToken)
+                }
+                onSyncTaskWatcher(coreCoordinator.activeSlotCount())
+                AppResult.Success(Unit)
+            }
+        }
+    }
+
+    suspend fun handleSlotExited(slotIndex: Int): AppResult<Unit> {
+        extension.recordSlotExit(slotIndex)
+        slotDeathMonitor.unwatchSlot(slotIndex)
+        logger.i(TAG, "Guest slot reported clean exit; releasing slot", mapOf("slot" to slotIndex.toString()))
+        val result = coreCoordinator.releaseSlot(slotIndex)
+        onSyncTaskWatcher(coreCoordinator.activeSlotCount())
+        return result
+    }
+
+    suspend fun handleRecentsTaskRemoved(slotIndex: Int): AppResult<Unit> {
+        val result = extension.handleRecentsTaskRemoved(slotIndex, slotDeathMonitor::unwatchSlot)
+        onSyncTaskWatcher(coreCoordinator.activeSlotCount())
+        return result
+    }
+
+    private fun watchSlotDeath(slotIndex: Int, reportedPid: Int, processToken: IBinder) {
+        slotDeathMonitor.watchSlotProcess(slotIndex, processToken) { deadSlot ->
+            deathCleanupScope.launch {
+                val snapshot = coreCoordinator.getSlotSnapshot(deadSlot)
+                if (snapshot == null || snapshot.pid == null || snapshot.pid == reportedPid) {
+                    coreCoordinator.releaseSlot(deadSlot)
+                }
+            }
         }
     }
 
@@ -200,47 +296,37 @@ class SandboxHostIpcBridge(
             StealthPolicy()
         }
 
-    private fun loadOrExtractPackageSignature(
-        pkgRecord: VirtualPackageRecord,
-        userId: Int,
-    ): PackageSignatureSnapshot? {
-        val cacheFile = File(
-            pathLayout.appDir(userId, pkgRecord.packageName),
-            PackageSignatureCache.DEFAULT_CACHE_FILE_NAME,
-        )
-        val cached = (signatureCache.read(cacheFile) as? AppResult.Success)?.data
-        if (cached != null && isMatchingSignature(cached, pkgRecord)) {
-            return cached
+    private suspend fun loadIconBadgePolicy(): IconBadgePolicy =
+        runCatching { iconBadgePolicyProvider.getIconBadgePolicy() }.getOrElse { cause ->
+            logger.w(TAG, "Failed to read icon badge policy preference", emptyMap(), cause)
+            IconBadgePolicy()
         }
-        val extracted = signatureExtractor.extract(pkgRecord.baseApkPath, pkgRecord.packageName, pkgRecord.versionCode)
-        return when (extracted) {
-            is AppResult.Success -> {
-                val writeResult = signatureCache.write(cacheFile, extracted.data)
-                if (writeResult is AppResult.Failure) {
-                    logger.w(
-                        TAG,
-                        "Failed to cache extracted APK signature",
-                        mapOf("packageName" to pkgRecord.packageName, "code" to writeResult.error.code),
-                    )
-                }
-                extracted.data
-            }
 
-            is AppResult.Failure -> {
-                logger.w(
-                    TAG,
-                    "Failed to extract original APK signature for stealth spoofing",
-                    mapOf("packageName" to pkgRecord.packageName, "code" to extracted.error.code),
-                )
-                null
-            }
-        }
+    private suspend fun loadPersistedApp(packageName: String, userId: Int): VirtualApp? =
+        (persistence.getApp(packageName, userId) as? AppResult.Success)?.data
+
+    private fun resolveIconPath(persistedApp: VirtualApp?, pkgRecord: VirtualPackageRecord, userId: Int): String? {
+        val persistedPath = persistedApp?.iconPath?.takeIf { it.isNotBlank() }
+        val recordPath = pkgRecord.iconPath?.takeIf { it.isNotBlank() }
+        val diskFallback = pathLayout.appIconFile(userId, pkgRecord.packageName).takeIf { it.isFile }?.absolutePath
+        return persistedPath ?: recordPath ?: diskFallback
     }
 
-    private fun isMatchingSignature(snapshot: PackageSignatureSnapshot, record: VirtualPackageRecord): Boolean =
-        snapshot.packageName == record.packageName &&
-            snapshot.versionCode == record.versionCode &&
-            snapshot.signerCertsBase64.isNotEmpty()
+    private fun resolveSignatureIfEnabled(
+        stealthPolicy: StealthPolicy,
+        pkgRecord: VirtualPackageRecord,
+        userId: Int,
+    ): PackageSignatureSnapshot? = if (stealthPolicy.isSignatureSpoofingActive) {
+        extension.loadOrExtractPackageSignature(
+            pathLayout = pathLayout,
+            signatureExtractor = signatureExtractor,
+            signatureCache = signatureCache,
+            pkgRecord = pkgRecord,
+            userId = userId,
+        )
+    } else {
+        null
+    }
 
     private suspend fun loadAllKnownModules(): List<XposedModule> =
         when (val result = persistence.observeModules().first()) {
@@ -298,10 +384,32 @@ class SandboxHostIpcBridge(
                 "code" to error.code,
             ),
         )
-        val stopResult = coreCoordinator.stopPackage(payload.packageName, payload.userId)
+        slotDeathMonitor.unwatchSlot(payload.slotIndex)
+        val stopResult = coreCoordinator.stopPackage(payload.packageName, payload.userId, resetCrashLoop = false)
         onCrashLoopDetected(error)
         return stopResult
     }
+
+    fun handleXposedLogs(payload: XposedLogBatchPayload): AppResult<Unit> = extension.handleXposedLogBatch(payload)
+
+    suspend fun handleResolveComponentSlot(
+        packageName: String,
+        processName: String,
+        userId: Int,
+    ): AppResult<ComponentSlotResolutionPayload> = extension.handleResolveComponentSlot(
+        packageName = packageName,
+        processName = processName,
+        userId = userId,
+    )
+
+    suspend fun handleResolveComponentSlotJson(
+        packageName: String,
+        processName: String,
+        userId: Int,
+    ): AppResult<String> = extension.handleResolveComponentSlotJson(packageName, processName, userId)
+
+    fun decodeXposedLogs(payloadJson: String): AppResult<XposedLogBatchPayload> =
+        extension.decodeXposedLogBatch(payloadJson)
 
     fun decodeHeartbeat(payloadJson: String): AppResult<SlotHeartbeatPayload> =
         decodeJson(payloadJson, SandboxIpcContract.METHOD_REPORT_SLOT_HEARTBEAT)

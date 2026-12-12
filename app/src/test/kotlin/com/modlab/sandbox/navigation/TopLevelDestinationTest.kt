@@ -50,6 +50,12 @@ class TopLevelDestinationTest {
             TopLevelDestination.fromRouteName(DiagnosticsDestination::class.qualifiedName),
         )
         assertEquals(
+            TopLevelDestination.DIAGNOSTICS,
+            TopLevelDestination.fromRouteName(
+                "${DiagnosticsDestination::class.qualifiedName}?moduleFilter=com.example.mod",
+            ),
+        )
+        assertEquals(
             TopLevelDestination.SETTINGS,
             TopLevelDestination.fromRouteName(SettingsDestination::class.qualifiedName),
         )
@@ -101,8 +107,13 @@ class TopLevelDestinationTest {
             Json.decodeFromString<ModulesDestination>(Json.encodeToString(ModulesDestination)),
         )
         assertEquals(
-            DiagnosticsDestination,
-            Json.decodeFromString<DiagnosticsDestination>(Json.encodeToString(DiagnosticsDestination)),
+            DiagnosticsDestination(),
+            Json.decodeFromString<DiagnosticsDestination>(Json.encodeToString(DiagnosticsDestination())),
+        )
+        val filteredDiagnostics = DiagnosticsDestination(moduleFilter = "com.modlab.demo.xposed")
+        assertEquals(
+            filteredDiagnostics,
+            Json.decodeFromString<DiagnosticsDestination>(Json.encodeToString(filteredDiagnostics)),
         )
         assertEquals(
             SettingsDestination,

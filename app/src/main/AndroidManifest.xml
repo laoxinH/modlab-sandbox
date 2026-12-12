@@ -30,6 +30,29 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".shortcut.SandboxShortcutLaunchActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            tools:ignore="ExportedActivity" />
+
+        <activity
+            android:name=".launch.GuestLaunchSplashActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.ModLab" />
+
+        <service
+            android:name="com.modlab.sandbox.engine.sandbox.runtime.SandboxTaskWatcherService"
+            android:exported="false"
+            android:stopWithTask="false" />
+
         <provider
             android:name="com.modlab.sandbox.engine.sandbox.ipc.SandboxIpcProvider"
             android:authorities="${applicationId}.sandbox.ipc"

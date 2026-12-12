@@ -11,6 +11,7 @@ import com.modlab.sandbox.core.model.HostInstalledApp
 import com.modlab.sandbox.core.model.SandboxBackupSummary
 import com.modlab.sandbox.core.model.SandboxRestoreSummary
 import com.modlab.sandbox.core.model.VirtualApp
+import com.modlab.sandbox.engine.api.LaunchStage
 import com.modlab.sandbox.engine.api.SandboxAppController
 import com.modlab.sandbox.engine.sandbox.backup.SandboxDataBackupManager
 import com.modlab.sandbox.engine.sandbox.ipc.SandboxLaunchSnapshotPublisher
@@ -22,6 +23,7 @@ import com.modlab.sandbox.engine.sandbox.pkg.VirtualPackageStore
 import com.modlab.sandbox.engine.sandbox.process.SandboxCoreCoordinator
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -43,18 +45,24 @@ class ModLabSandboxAppController @Inject constructor(
     private val snapshotPublisher: SandboxLaunchSnapshotPublisher = SandboxLaunchSnapshotPublisher { _, _, _ -> },
     private val hostAppScanner: HostInstalledAppScanner = HostInstalledAppScanner("", EmptyHostPackageSource),
     private val backupManager: SandboxDataBackupManager = SandboxDataBackupManager(packageInstaller.pathLayout),
+    private val iconHydrator: VirtualAppIconHydrator = VirtualAppIconHydrator.noOp(
+        pathLayout = packageInstaller.pathLayout,
+        dispatchers = dispatchers,
+        logger = logger,
+    ),
 ) : SandboxAppController {
     override fun observeInstalledApps(userId: Int): Flow<List<VirtualApp>> = combine(
         persistence.observeApps(userId),
         coreCoordinator.observeSlots(),
-    ) { persistedResult, slots ->
+        iconHydrator.revisionFlow,
+    ) { persistedResult, slots, _ ->
         val runningPackages = slots
             .filter { it.isActive && it.userId == userId }
             .mapNotNull { it.packageName }
             .toSet()
         when (persistedResult) {
             is AppResult.Success -> persistedResult.data.map { app ->
-                app.copy(isRunning = app.packageName in runningPackages)
+                iconHydrator.hydrateIcon(app.copy(isRunning = app.packageName in runningPackages))
             }
 
             is AppResult.Failure -> {
@@ -67,19 +75,20 @@ class ModLabSandboxAppController @Inject constructor(
                 emptyList()
             }
         }
-    }
+    }.distinctUntilChanged()
 
     override fun observeAllInstalledApps(): Flow<List<VirtualApp>> = combine(
         persistence.observeAllApps(),
         coreCoordinator.observeSlots(),
-    ) { persistedResult, slots ->
+        iconHydrator.revisionFlow,
+    ) { persistedResult, slots, _ ->
         val runningInstances = slots
             .filter { it.isActive && it.packageName != null }
             .map { "${it.packageName}:${it.userId}" }
             .toSet()
         when (persistedResult) {
             is AppResult.Success -> persistedResult.data.map { app ->
-                app.copy(isRunning = app.instanceKey in runningInstances)
+                iconHydrator.hydrateIcon(app.copy(isRunning = app.instanceKey in runningInstances))
             }
 
             is AppResult.Failure -> {
@@ -92,7 +101,7 @@ class ModLabSandboxAppController @Inject constructor(
                 emptyList()
             }
         }
-    }
+    }.distinctUntilChanged()
 
     override suspend fun installFromApkPath(apkPath: String, userId: Int): AppResult<VirtualApp> =
         withContext(dispatchers.io) {
@@ -204,6 +213,7 @@ class ModLabSandboxAppController @Inject constructor(
             userId = record.userId,
             isRunning = false,
             displayAlias = displayAlias?.trim()?.ifBlank { null },
+            iconPath = record.iconPath ?: sourceApp.iconPath,
         )
         return when (val persistResult = persistence.upsertApp(virtualApp)) {
             is AppResult.Failure -> {
@@ -276,17 +286,28 @@ class ModLabSandboxAppController @Inject constructor(
                             persistResult
                         }
 
-                        is AppResult.Success -> AppResult.Success(virtualApp)
+                        is AppResult.Success -> {
+                            iconHydrator.resetAttempt(record.packageName, userId)
+                            AppResult.Success(virtualApp)
+                        }
                     }
                 }
             }
         }
 
-    override suspend fun launchApp(packageName: String, userId: Int): AppResult<Unit> = withContext(dispatchers.io) {
+    override suspend fun launchApp(packageName: String, userId: Int): AppResult<Unit> =
+        launchAppWithProgress(packageName = packageName, userId = userId)
+
+    override suspend fun launchAppWithProgress(
+        packageName: String,
+        userId: Int,
+        onStageChanged: (LaunchStage) -> Unit,
+    ): AppResult<Unit> = withContext(dispatchers.io) {
         val validationError = SandboxPathLayout.validatePackageName(packageName)
             ?: SandboxPathLayout.validateUserId(userId)
         if (validationError != null) return@withContext AppResult.Failure(validationError)
 
+        onStageChanged(LaunchStage.PREPARING_ENVIRONMENT)
         val hydrated = ensurePackageLoaded(packageName, userId)
         if (hydrated is AppResult.Failure) return@withContext hydrated
 
@@ -296,6 +317,8 @@ class ModLabSandboxAppController @Inject constructor(
             beforeStartStub = { slotIndex ->
                 snapshotPublisher.publishLaunchSnapshot(packageName, userId, slotIndex)
             },
+            onStageChanged = onStageChanged,
+            enablePrewarm = true,
         )
         when (launchResult) {
             is AppResult.Failure -> launchResult
@@ -317,6 +340,7 @@ class ModLabSandboxAppController @Inject constructor(
 
         coreCoordinator.stopPackage(packageName, userId)
         packageStore.remove(packageName, userId)
+        iconHydrator.resetAttempt(packageName, userId)
         val cleanupResult = packageInstaller.cleanupPackageFiles(packageName, userId)
         if (cleanupResult is AppResult.Failure) return@withContext cleanupResult
 

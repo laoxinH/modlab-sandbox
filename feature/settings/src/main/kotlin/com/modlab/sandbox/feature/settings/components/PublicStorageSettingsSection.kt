@@ -5,12 +5,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Description
-import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.FolderShared
-import androidx.compose.material.icons.rounded.Image
-import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -25,6 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.modlab.sandbox.core.data.preferences.UserPreferences
 import com.modlab.sandbox.core.designsystem.components.ModLabSegmentedListItem
+import com.modlab.sandbox.core.designsystem.icon.ModLabIcons
 import com.modlab.sandbox.core.designsystem.theme.ModLabSpacing
 import com.modlab.sandbox.core.model.SharedPublicDirectory
 import com.modlab.sandbox.feature.settings.SettingsUiEvent
@@ -92,7 +87,7 @@ private fun StoragePermissionNoticeCard(anyDirectoryEnabled: Boolean, onRequestP
             horizontalArrangement = Arrangement.spacedBy(ModLabSpacing.Medium),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(imageVector = Icons.Rounded.FolderShared, contentDescription = null)
+            Icon(imageVector = ModLabIcons.FolderShared, contentDescription = null)
             Column(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(ModLabSpacing.ExtraSmall),
@@ -156,9 +151,10 @@ private fun PublicDirectoryRow(
     }
 }
 
+@Composable
 private fun SharedPublicDirectory.toIcon(): ImageVector = when (this) {
-    SharedPublicDirectory.DOWNLOAD -> Icons.Rounded.Download
-    SharedPublicDirectory.DCIM -> Icons.Rounded.PhotoLibrary
-    SharedPublicDirectory.PICTURES -> Icons.Rounded.Image
-    SharedPublicDirectory.DOCUMENTS -> Icons.Rounded.Description
+    SharedPublicDirectory.DOWNLOAD -> ModLabIcons.Download
+    SharedPublicDirectory.DCIM -> ModLabIcons.PhotoLibrary
+    SharedPublicDirectory.PICTURES -> ModLabIcons.Image
+    SharedPublicDirectory.DOCUMENTS -> ModLabIcons.Description
 }

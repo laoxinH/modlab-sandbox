@@ -9,10 +9,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Extension
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -29,6 +25,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
+import com.modlab.sandbox.core.designsystem.icon.ModLabIcons
 import com.modlab.sandbox.core.designsystem.theme.ModLabSpacing
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -58,6 +55,7 @@ fun ModulesEmptyState(
     onImportLocalApk: () -> Unit,
     onResetFilter: () -> Unit,
     modifier: Modifier = Modifier,
+    isSearchActive: Boolean = false,
 ) {
     Card(
         modifier = modifier
@@ -79,29 +77,33 @@ fun ModulesEmptyState(
                 contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Extension,
+                    imageVector = ModLabIcons.Extension,
                     contentDescription = null,
                     modifier = Modifier.padding(ModLabSpacing.Medium),
                 )
             }
             Text(
-                text = if (isFiltered) "当前来源筛选下暂无模块" else "尚未发现 Xposed 模块",
+                text = when {
+                    isSearchActive -> "未找到匹配的模块"
+                    isFiltered -> "当前来源筛选下暂无模块"
+                    else -> "尚未发现 Xposed 模块"
+                },
                 style = MaterialTheme.typography.titleLargeEmphasized,
                 textAlign = TextAlign.Center,
             )
             Text(
-                text = if (isFiltered) {
-                    "切换到「全部」以查看宿主机已装与本地导入的所有 libxposed API 102 模块。"
-                } else {
-                    "支持扫描宿主机已安装的 libxposed API 102 模块，或通过文件选择器直接导入本地模块 APK。"
+                text = when {
+                    isSearchActive -> "请尝试更换关键词，或清除搜索条件查看全部模块。"
+                    isFiltered -> "切换到「全部」以查看宿主机已装与本地导入的所有 libxposed API 102 模块。"
+                    else -> "支持扫描宿主机已安装的 libxposed API 102 模块，或通过文件选择器直接导入本地模块 APK。"
                 },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
             )
-            if (isFiltered) {
+            if (isFiltered || isSearchActive) {
                 TextButton(onClick = onResetFilter) {
-                    Text(text = "显示全部模块")
+                    Text(text = if (isSearchActive) "清除搜索" else "显示全部模块")
                 }
             } else {
                 Row(horizontalArrangement = Arrangement.spacedBy(ModLabSpacing.Small)) {
@@ -110,7 +112,7 @@ fun ModulesEmptyState(
                         enabled = !isRefreshingHost,
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Refresh,
+                            imageVector = ModLabIcons.Refresh,
                             contentDescription = null,
                             modifier = Modifier.size(ButtonDefaults.IconSize),
                         )
@@ -122,7 +124,7 @@ fun ModulesEmptyState(
                         enabled = !isImporting,
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Add,
+                            imageVector = ModLabIcons.Add,
                             contentDescription = null,
                             modifier = Modifier.size(ButtonDefaults.IconSize),
                         )

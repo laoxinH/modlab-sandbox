@@ -8,11 +8,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.BrightnessAuto
-import androidx.compose.material.icons.rounded.DarkMode
-import androidx.compose.material.icons.rounded.LightMode
-import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalToggleButton
@@ -27,6 +22,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import com.modlab.sandbox.core.data.preferences.ThemeMode
 import com.modlab.sandbox.core.data.preferences.UserPreferences
 import com.modlab.sandbox.core.designsystem.components.ModLabSegmentedListItem
+import com.modlab.sandbox.core.designsystem.icon.ModLabIcons
 import com.modlab.sandbox.core.designsystem.theme.ModLabSpacing
 import com.modlab.sandbox.feature.settings.SettingsUiEvent
 
@@ -69,7 +65,7 @@ internal fun AppearanceSettingsSection(
                 enabled = !isUpdating,
                 leadingContent = {
                     Icon(
-                        imageVector = Icons.Rounded.Palette,
+                        imageVector = ModLabIcons.Palette,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary,
                     )
@@ -143,10 +139,11 @@ private fun ThemeMode.toLabel(): String = when (this) {
     ThemeMode.DARK -> "深色"
 }
 
+@Composable
 private fun ThemeMode.toIcon(): ImageVector = when (this) {
-    ThemeMode.SYSTEM -> Icons.Rounded.BrightnessAuto
-    ThemeMode.LIGHT -> Icons.Rounded.LightMode
-    ThemeMode.DARK -> Icons.Rounded.DarkMode
+    ThemeMode.SYSTEM -> ModLabIcons.BrightnessAuto
+    ThemeMode.LIGHT -> ModLabIcons.LightMode
+    ThemeMode.DARK -> ModLabIcons.DarkMode
 }
 
 private const val APPEARANCE_ITEM_COUNT = 2

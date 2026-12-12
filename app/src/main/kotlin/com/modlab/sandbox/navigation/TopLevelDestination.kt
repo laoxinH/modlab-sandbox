@@ -1,21 +1,13 @@
 package com.modlab.sandbox.navigation
 
 import androidx.annotation.StringRes
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Apps
-import androidx.compose.material.icons.filled.Extension
-import androidx.compose.material.icons.filled.MonitorHeart
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.outlined.Apps
-import androidx.compose.material.icons.outlined.Extension
-import androidx.compose.material.icons.outlined.MonitorHeart
-import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.navigation.NavDestination
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavDestination.Companion.hierarchy
 import com.modlab.sandbox.R
 import com.modlab.sandbox.core.designsystem.components.ModLabNavDestination
+import com.modlab.sandbox.core.designsystem.icon.ModLabIcons
 import kotlinx.serialization.Serializable
 import kotlin.reflect.KClass
 
@@ -26,7 +18,7 @@ data object AppsDestination
 data object ModulesDestination
 
 @Serializable
-data object DiagnosticsDestination
+data class DiagnosticsDestination(val moduleFilter: String? = null)
 
 @Serializable
 data object SettingsDestination
@@ -44,32 +36,32 @@ enum class TopLevelDestination(
         route = AppsDestination,
         routeClass = AppsDestination::class,
         labelRes = R.string.nav_apps,
-        selectedIcon = Icons.Filled.Apps,
-        unselectedIcon = Icons.Outlined.Apps,
+        selectedIcon = ModLabIcons.NavAppsFilled,
+        unselectedIcon = ModLabIcons.NavAppsOutlined,
     ),
     MODULES(
         id = "modules",
         route = ModulesDestination,
         routeClass = ModulesDestination::class,
         labelRes = R.string.nav_modules,
-        selectedIcon = Icons.Filled.Extension,
-        unselectedIcon = Icons.Outlined.Extension,
+        selectedIcon = ModLabIcons.NavExtensionFilled,
+        unselectedIcon = ModLabIcons.NavExtensionOutlined,
     ),
     DIAGNOSTICS(
         id = "diagnostics",
-        route = DiagnosticsDestination,
+        route = DiagnosticsDestination(),
         routeClass = DiagnosticsDestination::class,
         labelRes = R.string.nav_diagnostics,
-        selectedIcon = Icons.Filled.MonitorHeart,
-        unselectedIcon = Icons.Outlined.MonitorHeart,
+        selectedIcon = ModLabIcons.NavMonitorHeartFilled,
+        unselectedIcon = ModLabIcons.NavMonitorHeartOutlined,
     ),
     SETTINGS(
         id = "settings",
         route = SettingsDestination,
         routeClass = SettingsDestination::class,
         labelRes = R.string.nav_settings,
-        selectedIcon = Icons.Filled.Settings,
-        unselectedIcon = Icons.Outlined.Settings,
+        selectedIcon = ModLabIcons.NavSettingsFilled,
+        unselectedIcon = ModLabIcons.NavSettingsOutlined,
     ),
     ;
 
@@ -96,7 +88,11 @@ enum class TopLevelDestination(
             if (routeName.isNullOrBlank()) return START_DESTINATION
             return entries.firstOrNull { candidate ->
                 val qualified = candidate.routeClass.qualifiedName
-                qualified != null && (routeName == qualified || routeName.startsWith("$qualified/"))
+                qualified != null && (
+                    routeName == qualified ||
+                        routeName.startsWith("$qualified/") ||
+                        routeName.startsWith("$qualified?")
+                    )
             } ?: START_DESTINATION
         }
     }

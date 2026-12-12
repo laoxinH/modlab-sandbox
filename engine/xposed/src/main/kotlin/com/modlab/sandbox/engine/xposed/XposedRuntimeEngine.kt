@@ -12,6 +12,7 @@ import io.github.libxposed.api.XposedModuleInterface
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 fun interface ModuleClassLoaderFactory {
     fun create(apkPath: String, parent: ClassLoader): ClassLoader
@@ -55,16 +56,38 @@ data class ModuleLoadReport(
 class XposedRuntimeEngine(
     private val backend: ArtHookBackend = XposedNativeBridge,
     private val faultListener: XposedFaultListener = XposedFaultListener { },
-    private val logSink: XposedLogSink = XposedLogSink { _, _, _, _ -> },
+    private val logSink: XposedLogSink = NO_OP_LEGACY_LOG_SINK,
     private val classLoaderFactory: ModuleClassLoaderFactory = DefaultModuleClassLoaderFactory,
     private val moduleLoader: DualSourceModuleLoader = DualSourceModuleLoader(
         hostPackageProvider = HostPackageProvider { AppResult.Success(emptyList()) },
     ),
+    moduleLogSink: ModuleAwareXposedLogSink? = null,
 ) {
-    val dispatcher: XposedChainDispatcher = XposedChainDispatcher(backend, faultListener)
+    private val extraFaultListenerRef = AtomicReference<XposedFaultListener?>(null)
+    private val delegatingFaultListener = XposedFaultListener { error ->
+        faultListener.onFault(error)
+        extraFaultListenerRef.get()?.onFault(error)
+    }
+
+    val dispatcher: XposedChainDispatcher = XposedChainDispatcher(backend, delegatingFaultListener)
 
     private val initialized = AtomicBoolean(false)
     private val loadedModules = ConcurrentHashMap<String, LoadedModuleSession>()
+    private val moduleLogSinkRef = AtomicReference(moduleLogSink)
+    private val delegatingLogSink = ModuleAwareXposedLogSink { modulePackage, priority, tag, message, throwable ->
+        moduleLogSinkRef.get()?.log(modulePackage, priority, tag, message, throwable)
+        if (logSink !== NO_OP_LEGACY_LOG_SINK) {
+            logSink.log(priority, tag, message, throwable)
+        }
+    }
+
+    fun setModuleLogSink(sink: ModuleAwareXposedLogSink?) {
+        moduleLogSinkRef.set(sink)
+    }
+
+    fun setFaultListener(listener: XposedFaultListener?) {
+        extraFaultListenerRef.set(listener)
+    }
 
     fun isInitialized(): Boolean = initialized.get()
 
@@ -131,7 +154,7 @@ class XposedRuntimeEngine(
                 is AppResult.Failure -> {
                     val xposedError = asXposedError(candidate.module.packageName, singleResult.error)
                     failures.add(xposedError)
-                    faultListener.onFault(xposedError)
+                    delegatingFaultListener.onFault(xposedError)
                 }
             }
         }
@@ -160,7 +183,7 @@ class XposedRuntimeEngine(
             moduleAppInfo = request.moduleAppInfoFactory(candidate),
             dispatcher = dispatcher,
             backend = backend,
-            logSink = logSink,
+            moduleLogSink = delegatingLogSink,
         )
         return try {
             val parentLoader = XposedModuleInterface::class.java.classLoader ?: request.targetClassLoader
@@ -242,5 +265,9 @@ class XposedRuntimeEngine(
                 runCatching { wrapper.detach() }
             }
         }
+    }
+
+    companion object {
+        private val NO_OP_LEGACY_LOG_SINK: XposedLogSink = XposedLogSink { _, _, _, _ -> }
     }
 }

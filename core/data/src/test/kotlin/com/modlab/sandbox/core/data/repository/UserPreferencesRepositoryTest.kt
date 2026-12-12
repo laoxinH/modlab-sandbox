@@ -9,6 +9,8 @@ import com.modlab.sandbox.core.data.preferences.ThemeMode
 import com.modlab.sandbox.core.data.preferences.UserPreferences
 import com.modlab.sandbox.core.error.AppError
 import com.modlab.sandbox.core.error.AppResult
+import com.modlab.sandbox.core.model.IconBadgePolicy
+import com.modlab.sandbox.core.model.IconBadgePosition
 import com.modlab.sandbox.core.model.SharedPublicDirectory
 import com.modlab.sandbox.core.model.StealthPolicy
 import io.mockk.coEvery
@@ -164,6 +166,54 @@ class UserPreferencesRepositoryTest {
 
             assertEquals(AppResult.Success(Unit), repo.setStealthPolicy(customPolicy))
             assertEquals(AppResult.Success(UserPreferences(stealthPolicy = customPolicy)), awaitItem())
+
+            assertEquals(AppResult.Success(Unit), repo.resetToDefaults())
+            assertEquals(AppResult.Success(UserPreferences()), awaitItem())
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `real DataStore persists icon badge toggles, position switches, policy updates, and reset`(
+        @TempDir tempDir: File,
+    ) = runTest {
+        val dispatcher = UnconfinedTestDispatcher(testScheduler)
+        val repo = createTempRepository(tempDir, "badge_prefs.preferences_pb", backgroundScope, dispatcher)
+        repo.observePreferences().test {
+            val initial = (awaitItem() as AppResult.Success).data
+            assertEquals(
+                IconBadgePolicy(enabled = true, position = IconBadgePosition.BOTTOM_END),
+                initial.iconBadgePolicy,
+            )
+            assertEquals(true, initial.showSandboxIconBadge)
+            assertEquals(IconBadgePosition.BOTTOM_END, initial.sandboxIconBadgePosition)
+
+            assertEquals(AppResult.Success(Unit), repo.setShowSandboxIconBadge(false))
+            val disabled = (awaitItem() as AppResult.Success).data
+            assertEquals(
+                IconBadgePolicy(enabled = false, position = IconBadgePosition.BOTTOM_END),
+                disabled.iconBadgePolicy,
+            )
+            assertEquals(false, disabled.showSandboxIconBadge)
+
+            assertEquals(AppResult.Success(Unit), repo.setSandboxIconBadgePosition(IconBadgePosition.BOTTOM_START))
+            val movedToStart = (awaitItem() as AppResult.Success).data
+            assertEquals(
+                IconBadgePolicy(enabled = false, position = IconBadgePosition.BOTTOM_START),
+                movedToStart.iconBadgePolicy,
+            )
+            assertEquals(IconBadgePosition.BOTTOM_START, movedToStart.sandboxIconBadgePosition)
+
+            assertEquals(AppResult.Success(Unit), repo.setShowSandboxIconBadge(true))
+            val reEnabled = (awaitItem() as AppResult.Success).data
+            assertEquals(
+                IconBadgePolicy(enabled = true, position = IconBadgePosition.BOTTOM_START),
+                reEnabled.iconBadgePolicy,
+            )
+
+            val atomicPolicy = IconBadgePolicy(enabled = false, position = IconBadgePosition.BOTTOM_END)
+            assertEquals(AppResult.Success(Unit), repo.setIconBadgePolicy(atomicPolicy))
+            assertEquals(AppResult.Success(UserPreferences(iconBadgePolicy = atomicPolicy)), awaitItem())
 
             assertEquals(AppResult.Success(Unit), repo.resetToDefaults())
             assertEquals(AppResult.Success(UserPreferences()), awaitItem())

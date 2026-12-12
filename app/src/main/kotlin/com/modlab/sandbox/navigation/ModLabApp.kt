@@ -1,9 +1,14 @@
 package com.modlab.sandbox.navigation
 
+import android.widget.Toast
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavHostController
@@ -11,11 +16,17 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.toRoute
 import com.modlab.sandbox.core.designsystem.components.ModLabAdaptiveNavigationScaffold
+import com.modlab.sandbox.core.error.AppResult
+import com.modlab.sandbox.core.model.IconBadgePolicy
+import com.modlab.sandbox.core.model.VirtualApp
 import com.modlab.sandbox.feature.apps.AppsRoute
 import com.modlab.sandbox.feature.diagnostics.DiagnosticsRoute
 import com.modlab.sandbox.feature.modules.ModulesRoute
 import com.modlab.sandbox.feature.settings.SettingsRoute
+import com.modlab.sandbox.launch.GuestLaunchSplashActivity
+import com.modlab.sandbox.shortcut.SandboxShortcutPinHelper
 
 @Composable
 fun ModLabApp(modifier: Modifier = Modifier, navController: NavHostController = rememberNavController()) {
@@ -25,11 +36,40 @@ fun ModLabApp(modifier: Modifier = Modifier, navController: NavHostController = 
         destination.toNavDestination(label = stringResource(destination.labelRes))
     }
 
+    val context = LocalContext.current
     val navigateToTopLevel: (TopLevelDestination) -> Unit = { target ->
         navController.navigateToTopLevelDestination(target)
     }
     val navigateToDiagnostics: () -> Unit = {
         navigateToTopLevel(TopLevelDestination.DIAGNOSTICS)
+    }
+    val navigateToModuleLogs: (String) -> Unit = { modulePackage ->
+        navController.navigateToDiagnosticsLogs(modulePackage)
+    }
+    val requestLaunchApp: (VirtualApp) -> Unit = { app ->
+        context.startActivity(
+            GuestLaunchSplashActivity.createIntent(
+                context = context,
+                packageName = app.packageName,
+                userId = app.userId,
+                appLabel = app.label,
+                displayAlias = app.displayAlias,
+                iconPath = app.iconPath,
+            ),
+        )
+    }
+    val requestPinShortcut: (VirtualApp, IconBadgePolicy) -> Unit = { app, badgePolicy ->
+        val label = SandboxShortcutPinHelper.formatShortcutLabel(
+            label = app.label,
+            displayAlias = app.displayAlias,
+            userId = app.userId,
+            fallbackPackage = app.packageName,
+        )
+        val feedback = when (val result = SandboxShortcutPinHelper.requestPinShortcut(context, app, badgePolicy)) {
+            is AppResult.Success -> "已请求添加「$label」到桌面"
+            is AppResult.Failure -> result.error.message
+        }
+        Toast.makeText(context, feedback, Toast.LENGTH_SHORT).show()
     }
 
     ModLabAdaptiveNavigationScaffold(
@@ -43,6 +83,9 @@ fun ModLabApp(modifier: Modifier = Modifier, navController: NavHostController = 
         ModLabNavHost(
             navController = navController,
             onNavigateToDiagnostics = navigateToDiagnostics,
+            onOpenModuleLogs = navigateToModuleLogs,
+            onRequestLaunchApp = requestLaunchApp,
+            onRequestPinShortcut = requestPinShortcut,
             modifier = Modifier.fillMaxSize(),
         )
     }
@@ -52,6 +95,9 @@ fun ModLabApp(modifier: Modifier = Modifier, navController: NavHostController = 
 private fun ModLabNavHost(
     navController: NavHostController,
     onNavigateToDiagnostics: () -> Unit,
+    onOpenModuleLogs: (String) -> Unit,
+    onRequestLaunchApp: (VirtualApp) -> Unit,
+    onRequestPinShortcut: (VirtualApp, IconBadgePolicy) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     NavHost(
@@ -60,13 +106,27 @@ private fun ModLabNavHost(
         modifier = modifier,
     ) {
         composable<AppsDestination> {
-            AppsRoute(onNavigateToDiagnostics = onNavigateToDiagnostics)
+            AppsRoute(
+                onNavigateToDiagnostics = onNavigateToDiagnostics,
+                onRequestLaunchApp = onRequestLaunchApp,
+                onRequestPinShortcut = onRequestPinShortcut,
+            )
         }
         composable<ModulesDestination> {
-            ModulesRoute(onNavigateToDiagnostics = onNavigateToDiagnostics)
+            ModulesRoute(
+                onNavigateToDiagnostics = onNavigateToDiagnostics,
+                onOpenModuleLogs = onOpenModuleLogs,
+            )
         }
-        composable<DiagnosticsDestination> {
-            DiagnosticsRoute()
+        composable<DiagnosticsDestination> { backStackEntry ->
+            val route = backStackEntry.toRoute<DiagnosticsDestination>()
+            var filterConsumed by rememberSaveable(backStackEntry.id, route.moduleFilter) {
+                mutableStateOf(false)
+            }
+            DiagnosticsRoute(
+                initialModuleFilter = route.moduleFilter?.takeUnless { filterConsumed },
+                onInitialModuleFilterConsumed = { filterConsumed = true },
+            )
         }
         composable<SettingsDestination> {
             SettingsRoute(onNavigateToDiagnostics = onNavigateToDiagnostics)
@@ -81,5 +141,15 @@ internal fun NavHostController.navigateToTopLevelDestination(destination: TopLev
         }
         launchSingleTop = true
         restoreState = true
+    }
+}
+
+internal fun NavHostController.navigateToDiagnosticsLogs(modulePackage: String) {
+    navigate(DiagnosticsDestination(moduleFilter = modulePackage)) {
+        popUpTo(graph.findStartDestination().id) {
+            saveState = true
+        }
+        launchSingleTop = true
+        restoreState = false
     }
 }

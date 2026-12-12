@@ -1,5 +1,6 @@
 package com.modlab.sample.xposedmodule
 
+import android.util.Log
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModuleInterface
 import io.mockk.every
@@ -16,6 +17,11 @@ class DemoHookModuleTest {
         assertEquals("com.modlab.sample.guest.GuestProbe", DemoHookModule.TARGET_CLASS)
         assertEquals("getStatusBanner", DemoHookModule.TARGET_METHOD)
         assertEquals("HOOKED_BY_MODLAB_LSPLANT_102", DemoHookModule.HOOKED_BANNER)
+        assertEquals(
+            "Hooked GuestProbe.getStatusBanner -> HOOKED_BY_MODLAB_LSPLANT_102",
+            DemoHookModule.HOOKED_LOG_MESSAGE,
+        )
+        assertEquals("ModLabXposedDemo", DemoHookModule.TAG)
     }
 
     @Test
@@ -30,5 +36,6 @@ class DemoHookModuleTest {
 
         val hookSlot = slot<java.lang.reflect.Executable>()
         verify(exactly = 0) { xposed.hook(capture(hookSlot)) }
+        verify(exactly = 0) { xposed.log(Log.INFO, any(), any()) }
     }
 }

@@ -1,0 +1,96 @@
+package com.modlab.sandbox.engine.sandbox.diagnostics
+
+import com.modlab.sandbox.core.model.XposedLogEntry
+import kotlinx.serialization.Serializable
+
+@Serializable
+data class NativeIoDiagnosticDto(
+    val libraryLoaded: Boolean,
+    val initialized: Boolean,
+    val interceptionEnabled: Boolean,
+    val backendName: String,
+    val activeHookCount: Int,
+    val ruleCount: Int,
+)
+
+@Serializable
+data class XposedDiagnosticDto(
+    val isReady: Boolean,
+    val loadedModules: List<String>,
+    val failureCount: Int,
+    val lazySkipped: Boolean = false,
+)
+
+@Serializable
+data class XposedLogDiagnosticDto(
+    val id: Long,
+    val timestampMs: Long,
+    val level: String,
+    val modulePackage: String,
+    val targetPackage: String,
+    val userId: Int,
+    val slotIndex: Int,
+    val tag: String,
+    val message: String,
+    val stackTrace: String? = null,
+)
+
+@Serializable
+data class BinderDiagnosticDto(
+    val totalCount: Int,
+    val installedCount: Int,
+    val degradedCount: Int,
+    val failedCount: Int,
+    val totalInvocations: Long,
+    val totalErrors: Long,
+)
+
+@Serializable
+data class SlotDiagnosticDto(
+    val slotIndex: Int,
+    val processSuffix: String,
+    val state: String,
+    val packageName: String? = null,
+    val processName: String? = null,
+    val userId: Int? = null,
+    val pid: Int? = null,
+)
+
+@Serializable
+data class PageAlignmentDiagnosticDto(
+    val systemPageSizeBytes: Long,
+    val is16KbAligned: Boolean,
+    val checkedLibraryCount: Int,
+    val unalignedLibraries: List<String>,
+)
+
+@Serializable
+data class SandboxDiagnosticReportDto(
+    val schemaVersion: Int,
+    val generatedAtMs: Long,
+    val isHiddenApiExempted: Boolean,
+    val nativeIoBackend: String = ModLabEngineDiagnosticsProvider.DEFAULT_NATIVE_IO_BACKEND,
+    val xposedLazySkipped: Boolean = false,
+    val pageAlignment: PageAlignmentDiagnosticDto,
+    val nativeIo: NativeIoDiagnosticDto,
+    val xposed: XposedDiagnosticDto,
+    val binder: BinderDiagnosticDto,
+    val slotCapacity: Int,
+    val activeSlotCount: Int,
+    val activeSlots: List<SlotDiagnosticDto>,
+    val xposedLogCount: Int = 0,
+    val recentXposedLogs: List<XposedLogDiagnosticDto> = emptyList(),
+)
+
+internal fun XposedLogEntry.toDiagnosticDto(): XposedLogDiagnosticDto = XposedLogDiagnosticDto(
+    id = id,
+    timestampMs = timestampMs,
+    level = level.name,
+    modulePackage = modulePackage,
+    targetPackage = targetPackage,
+    userId = userId,
+    slotIndex = slotIndex,
+    tag = tag,
+    message = message,
+    stackTrace = stackTrace,
+)

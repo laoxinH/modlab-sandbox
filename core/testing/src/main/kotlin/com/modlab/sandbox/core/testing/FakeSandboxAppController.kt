@@ -8,6 +8,7 @@ import com.modlab.sandbox.core.model.HostInstalledApp
 import com.modlab.sandbox.core.model.SandboxBackupSummary
 import com.modlab.sandbox.core.model.SandboxRestoreSummary
 import com.modlab.sandbox.core.model.VirtualApp
+import com.modlab.sandbox.engine.api.LaunchStage
 import com.modlab.sandbox.engine.api.SandboxAppController
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -222,6 +223,17 @@ class FakeSandboxAppController(
         calls += RecordedAppCall(SandboxAppOperation.LAUNCH, packageName, userId)
         errorInjector.consumeError(SandboxAppOperation.LAUNCH)?.let { return AppResult.Failure(it) }
         return updateRunningState(packageName, userId, running = true)
+    }
+
+    override suspend fun launchAppWithProgress(
+        packageName: String,
+        userId: Int,
+        onStageChanged: (LaunchStage) -> Unit,
+    ): AppResult<Unit> {
+        onStageChanged(LaunchStage.PREPARING_ENVIRONMENT)
+        onStageChanged(LaunchStage.PREWARMING_PROCESS)
+        onStageChanged(LaunchStage.STARTING_ACTIVITY)
+        return launchApp(packageName, userId)
     }
 
     override suspend fun forceStopApp(packageName: String, userId: Int): AppResult<Unit> {

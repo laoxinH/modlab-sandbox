@@ -1,5 +1,6 @@
 package com.modlab.sandbox.feature.diagnostics
 
+import com.modlab.sandbox.core.model.XposedLogLevel
 import com.modlab.sandbox.engine.api.EngineHealthSnapshot
 
 internal fun EngineHealthSnapshot.toDiagnosticsUiState(previous: DiagnosticsUiState? = null): DiagnosticsUiState {
@@ -12,6 +13,14 @@ internal fun EngineHealthSnapshot.toDiagnosticsUiState(previous: DiagnosticsUiSt
         readySubsystemCount = readySubsystems,
         totalSubsystemCount = DiagnosticsUiState.CORE_SUBSYSTEM_COUNT,
         metrics = toDiagnosticMetrics(guestIdle),
+        selectedTab = previous?.selectedTab ?: DiagnosticsTab.HEALTH,
+        xposedLogs = previous?.xposedLogs.orEmpty(),
+        filteredXposedLogs = previous?.filteredXposedLogs.orEmpty(),
+        availableLogModules = previous?.availableLogModules.orEmpty(),
+        selectedModuleFilter = previous?.selectedModuleFilter,
+        minLogLevel = previous?.minLogLevel ?: XposedLogLevel.VERBOSE,
+        logSearchQuery = previous?.logSearchQuery.orEmpty(),
+        expandedLogIds = previous?.expandedLogIds.orEmpty(),
         exportedJson = previous?.exportedJson,
         isExporting = previous?.isExporting ?: false,
         isJsonPreviewExpanded = previous?.isJsonPreviewExpanded ?: true,

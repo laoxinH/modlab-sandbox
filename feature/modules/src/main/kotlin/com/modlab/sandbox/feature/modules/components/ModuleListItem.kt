@@ -1,20 +1,14 @@
 package com.modlab.sandbox.feature.modules.components
 
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateIntAsState
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.FolderZip
-import androidx.compose.material.icons.rounded.PhoneAndroid
-import androidx.compose.material.icons.rounded.PowerSettingsNew
-import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -25,18 +19,15 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import com.modlab.sandbox.core.designsystem.components.ModLabSegmentedListItem
+import com.modlab.sandbox.core.designsystem.icon.ModLabIcons
 import com.modlab.sandbox.core.designsystem.theme.ModLabSpacing
 import com.modlab.sandbox.core.model.ModuleSource
 import com.modlab.sandbox.core.model.XposedModule
-
-private const val ENABLED_BADGE_CORNER_PERCENT = 50
-private const val DISABLED_BADGE_CORNER_PERCENT = 26
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -49,6 +40,7 @@ fun ModuleListItem(
     onToggleEnabled: (Boolean) -> Unit,
     onOpenScopes: () -> Unit,
     modifier: Modifier = Modifier,
+    onOpenLogs: () -> Unit = {},
 ) {
     ModLabSegmentedListItem(
         index = index,
@@ -57,7 +49,7 @@ fun ModuleListItem(
         enabled = !isBusy,
         modifier = modifier,
         leadingContent = {
-            ModuleLeadingBadge(source = module.source, isEnabled = module.isEnabled)
+            ModuleAppIcon(module = module)
         },
         overlineContent = {
             ModuleMetadataTags(
@@ -67,12 +59,11 @@ fun ModuleListItem(
             )
         },
         supportingContent = {
-            Text(
-                text = "${module.packageName} · v${module.versionName}",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+            ModuleSupportingContent(
+                packageName = module.packageName,
+                versionName = module.versionName,
+                isBusy = isBusy,
+                onOpenLogs = onOpenLogs,
             )
         },
         trailingContent = {
@@ -89,48 +80,6 @@ fun ModuleListItem(
             style = MaterialTheme.typography.titleMediumEmphasized,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-        )
-    }
-}
-
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-private fun ModuleLeadingBadge(source: ModuleSource, isEnabled: Boolean) {
-    val cornerPercent by animateIntAsState(
-        targetValue = if (isEnabled) ENABLED_BADGE_CORNER_PERCENT else DISABLED_BADGE_CORNER_PERCENT,
-        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
-        label = "module_badge_shape",
-    )
-    val containerColor by animateColorAsState(
-        targetValue = if (isEnabled) {
-            MaterialTheme.colorScheme.primaryContainer
-        } else {
-            MaterialTheme.colorScheme.surfaceContainerHighest
-        },
-        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
-        label = "module_badge_bg",
-    )
-    val contentColor by animateColorAsState(
-        targetValue = if (isEnabled) {
-            MaterialTheme.colorScheme.onPrimaryContainer
-        } else {
-            MaterialTheme.colorScheme.onSurfaceVariant
-        },
-        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
-        label = "module_badge_fg",
-    )
-    Surface(
-        shape = RoundedCornerShape(percent = cornerPercent),
-        color = containerColor,
-        contentColor = contentColor,
-    ) {
-        Icon(
-            imageVector = when (source) {
-                ModuleSource.HOST_INSTALLED -> Icons.Rounded.PhoneAndroid
-                ModuleSource.LOCAL_IMPORTED -> Icons.Rounded.FolderZip
-            },
-            contentDescription = null,
-            modifier = Modifier.padding(ModLabSpacing.Small),
         )
     }
 }
@@ -205,7 +154,7 @@ private fun ModuleItemActions(
             enabled = !isBusy,
         ) {
             Icon(
-                imageVector = Icons.Rounded.Tune,
+                imageVector = ModLabIcons.Tune,
                 contentDescription = "配置目标应用作用域",
             )
         }
@@ -218,7 +167,7 @@ private fun ModuleItemActions(
                 CircularProgressIndicator(modifier = Modifier.size(ButtonDefaults.IconSize))
             } else {
                 Icon(
-                    imageVector = if (isEnabled) Icons.Rounded.Check else Icons.Rounded.PowerSettingsNew,
+                    imageVector = if (isEnabled) ModLabIcons.Check else ModLabIcons.PowerSettingsNew,
                     contentDescription = null,
                     modifier = Modifier.size(ButtonDefaults.IconSize),
                 )
@@ -229,5 +178,40 @@ private fun ModuleItemActions(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun ModuleSupportingContent(
+    packageName: String,
+    versionName: String,
+    isBusy: Boolean,
+    onOpenLogs: () -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(ModLabSpacing.ExtraSmall)) {
+        Text(
+            text = "$packageName · v$versionName",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        AssistChip(
+            onClick = onOpenLogs,
+            enabled = !isBusy,
+            label = {
+                Text(
+                    text = "查看日志",
+                    style = MaterialTheme.typography.labelMedium,
+                )
+            },
+            leadingIcon = {
+                Icon(
+                    imageVector = ModLabIcons.Terminal,
+                    contentDescription = null,
+                    modifier = Modifier.size(AssistChipDefaults.IconSize),
+                )
+            },
+        )
     }
 }

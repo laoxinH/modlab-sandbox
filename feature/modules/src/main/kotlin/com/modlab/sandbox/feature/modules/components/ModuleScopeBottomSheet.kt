@@ -13,9 +13,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Android
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -36,8 +33,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
+import com.modlab.sandbox.core.designsystem.components.ModLabSearchBar
 import com.modlab.sandbox.core.designsystem.components.ModLabSegmentedListItem
+import com.modlab.sandbox.core.designsystem.icon.ModLabIcons
 import com.modlab.sandbox.core.designsystem.theme.ModLabSpacing
+import com.modlab.sandbox.core.model.IconBadgePolicy
 import com.modlab.sandbox.core.model.VirtualApp
 import com.modlab.sandbox.feature.modules.ScopeEditorState
 import com.modlab.sandbox.feature.modules.ScopeTargetKey
@@ -50,6 +50,8 @@ private const val UNSELECTED_INDICATOR_CORNER_PERCENT = 24
 fun ModuleScopeBottomSheet(
     editorState: ScopeEditorState,
     installedApps: List<VirtualApp>,
+    iconBadgePolicy: IconBadgePolicy,
+    onSearchQueryChange: (String) -> Unit,
     onToggleTarget: (ScopeTargetKey) -> Unit,
     onSelectAll: () -> Unit,
     onClearAll: () -> Unit,
@@ -57,6 +59,7 @@ fun ModuleScopeBottomSheet(
     onDismiss: () -> Unit,
 ) {
     val sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden)
+    val visibleApps = editorState.filterApps(installedApps)
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -76,9 +79,19 @@ fun ModuleScopeBottomSheet(
                 onSelectAll = onSelectAll,
                 onClearAll = onClearAll,
             )
+            if (installedApps.isNotEmpty() && !editorState.isLoadingScopes) {
+                ModLabSearchBar(
+                    query = editorState.searchQuery,
+                    onQueryChange = onSearchQueryChange,
+                    placeholder = "搜索目标应用、别名或包名",
+                )
+            }
             ScopeSheetBody(
                 editorState = editorState,
                 installedApps = installedApps,
+                visibleApps = visibleApps,
+                iconBadgePolicy = iconBadgePolicy,
+                onClearSearch = { onSearchQueryChange("") },
                 onToggleTarget = onToggleTarget,
                 modifier = Modifier.weight(1f, fill = false),
             )
@@ -133,6 +146,9 @@ private fun ScopeSheetHeader(
 private fun ScopeSheetBody(
     editorState: ScopeEditorState,
     installedApps: List<VirtualApp>,
+    visibleApps: List<VirtualApp>,
+    iconBadgePolicy: IconBadgePolicy,
+    onClearSearch: () -> Unit,
     onToggleTarget: (ScopeTargetKey) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -169,20 +185,42 @@ private fun ScopeSheetBody(
             }
         }
 
+        visibleApps.isEmpty() -> {
+            Surface(
+                modifier = modifier.fillMaxWidth(),
+                shape = MaterialTheme.shapes.medium,
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(ModLabSpacing.Medium),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = "未找到匹配的目标应用",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    TextButton(onClick = onClearSearch) { Text(text = "清除搜索") }
+                }
+            }
+        }
+
         else -> {
             LazyColumn(
                 modifier = modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
             ) {
                 itemsIndexed(
-                    items = installedApps,
+                    items = visibleApps,
                     key = { _, app -> app.instanceKey },
                 ) { index, app ->
                     val targetKey = ScopeTargetKey(app.packageName, app.userId)
                     ScopeAppTargetRow(
                         app = app,
+                        badgePolicy = iconBadgePolicy,
                         index = index,
-                        count = installedApps.size,
+                        count = visibleApps.size,
                         selected = targetKey in editorState.selectedTargets,
                         onToggle = { onToggleTarget(targetKey) },
                     )
@@ -194,7 +232,14 @@ private fun ScopeSheetBody(
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun ScopeAppTargetRow(app: VirtualApp, index: Int, count: Int, selected: Boolean, onToggle: () -> Unit) {
+private fun ScopeAppTargetRow(
+    app: VirtualApp,
+    badgePolicy: IconBadgePolicy,
+    index: Int,
+    count: Int,
+    selected: Boolean,
+    onToggle: () -> Unit,
+) {
     val indicatorCorner by animateIntAsState(
         targetValue = if (selected) SELECTED_INDICATOR_CORNER_PERCENT else UNSELECTED_INDICATOR_CORNER_PERCENT,
         animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
@@ -224,11 +269,7 @@ private fun ScopeAppTargetRow(app: VirtualApp, index: Int, count: Int, selected:
         count = count,
         onClick = onToggle,
         leadingContent = {
-            Icon(
-                imageVector = Icons.Rounded.Android,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-            )
+            ScopeTargetAppIcon(app = app, badgePolicy = badgePolicy)
         },
         supportingContent = {
             val instanceTag = if (app.isClone) {
@@ -251,7 +292,7 @@ private fun ScopeAppTargetRow(app: VirtualApp, index: Int, count: Int, selected:
                 contentColor = indicatorFg,
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Check,
+                    imageVector = ModLabIcons.Check,
                     contentDescription = if (selected) "已选中" else "未选中",
                     modifier = Modifier.padding(ModLabSpacing.ExtraSmall),
                 )

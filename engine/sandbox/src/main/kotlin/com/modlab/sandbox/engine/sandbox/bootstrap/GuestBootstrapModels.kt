@@ -5,6 +5,8 @@ import android.app.Application
 import android.content.Context
 import android.content.pm.ApplicationInfo
 import com.modlab.sandbox.core.error.AppResult
+import com.modlab.sandbox.core.model.IconBadgePolicy
+import com.modlab.sandbox.core.model.IconBadgePosition
 import com.modlab.sandbox.core.model.ModuleScope
 import com.modlab.sandbox.core.model.PackageSignatureSnapshot
 import com.modlab.sandbox.core.model.StealthPolicy
@@ -41,7 +43,24 @@ data class GuestBootstrapRequest(
     val stealthPolicy: StealthPolicy = StealthPolicy(),
     val packageSignature: PackageSignatureSnapshot? = null,
     val hiddenPackageNames: Set<String> = emptySet(),
-)
+    val targetProcessName: String = "",
+    val appLabel: String = "",
+    val displayAlias: String? = null,
+    val iconPath: String? = null,
+    val iconBadgeEnabled: Boolean = true,
+    val iconBadgePosition: String = IconBadgePosition.BOTTOM_END.name,
+) {
+    val resolvedProcessName: String
+        get() = com.modlab.sandbox.engine.sandbox.process.ProcessSlotPool.normalizeProcessName(
+            packageRecord.packageName,
+            targetProcessName,
+        )
+
+    fun resolvedIconBadgePolicy(): IconBadgePolicy = IconBadgePolicy(
+        enabled = iconBadgeEnabled,
+        position = IconBadgePosition.fromStoredName(iconBadgePosition),
+    )
+}
 
 data class GuestEnvironment(
     val packageRecord: VirtualPackageRecord,

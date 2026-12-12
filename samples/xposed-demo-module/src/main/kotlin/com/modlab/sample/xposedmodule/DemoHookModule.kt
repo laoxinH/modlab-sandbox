@@ -22,16 +22,17 @@ class DemoHookModule : XposedModule() {
                 constantValue = HOOKED_BANNER,
                 id = HOOK_ID,
             )
-            Log.i(TAG, "Hooked $TARGET_CLASS#$TARGET_METHOD -> $HOOKED_BANNER")
+            log(Log.INFO, TAG, HOOKED_LOG_MESSAGE)
         }
     }
 
     companion object {
-        private const val TAG = "ModLabXposedDemo"
+        const val TAG = "ModLabXposedDemo"
         const val HOOK_ID = "modlab-demo-status-banner"
         const val TARGET_PACKAGE = "com.modlab.sample.guest"
         const val TARGET_CLASS = "com.modlab.sample.guest.GuestProbe"
         const val TARGET_METHOD = "getStatusBanner"
         const val HOOKED_BANNER = "HOOKED_BY_MODLAB_LSPLANT_102"
+        const val HOOKED_LOG_MESSAGE = "Hooked GuestProbe.getStatusBanner -> $HOOKED_BANNER"
     }
 }

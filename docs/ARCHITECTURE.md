@@ -19,7 +19,7 @@ ModLab Sandbox 是面向 **Android 15–17+ (`arm64-v8a`)** 的无 Root 应用�
 | :--- | :--- | :--- |
 | `com.modlab.sandbox`（主进程） | Host UI Process | 运行 Compose Material 3 Expressive 界面、SplashScreen、Room/DataStore、宿主已安装应用扫描克隆、SAF APK 导入、IPC 控制桥 (`SandboxIpcProvider`) 与诊断聚合 |
 | `com.modlab.sandbox:core` | Sandbox Core Server | 承载虚拟 `SandboxPackageService`、`SandboxActivityService`、`ProcessSlotPool`（管理 16 个槽位生命周期） |
-| `com.modlab.sandbox:p0` .. `:p15` | Guest Slot Processes | 16 个由 `StubManifestGeneratorPlugin` 自动声明的占坑进程槽，每个槽位包含 `StubActivity$PN`、`StubTranslucentActivity$PN`（`@android:style/Theme.Translucent.NoTitleBar`）、`StubService$PN`、`StubContentProvider$PN` |
+| `com.modlab.sandbox:p0` .. `:p15` | Guest Slot Processes | 16 个由 `StubManifestGeneratorPlugin` 自动声明的占坑进程槽，支持按 `(packageName, processName, userId)` 动态分配（单应用上限 4 槽）；每槽包含独立 `taskAffinity` 与日夜自适应主题 `Theme.ModLab.StubLaunch` 的 `StubActivity$PN`、`StubTranslucentActivity$PN`、`StubService$PN`、`StubContentProvider$PN` |
 
 ---
 
@@ -85,6 +85,13 @@ POSIX IO 回调（33 符号含 close）& 不可变路径快照 & /proc 虚拟化
 - **签名与包列表一致性**：`OriginalSignatureExtractor` 与 `PackageSignatureCache` 缓存原 APK 证书摘要，由 `SigningInfoBuilder` 与 `PackageManagerProxy`（含 `hasSigningCertificate`、`getInstallSourceInfo`、`getPackagesForUid`、`ParceledListSliceFilter`）在客体侧提供原包签名与隐藏可疑包视图；`SandboxVirtualPackageDelegate` 严格遵循 AOSP `PackageManager.GET_META_DATA` 标志语义。
 - **按需懒加载 Xposed 与诊断适配**：当客体无命中模块时完全跳过 `libmodlab_xposed.so` 加载，实测 `:pN` 真实 `/proc/<pid>/maps` 零 Hook 库痕迹且 `libart.so`/`libc.so` 代码段 CRC 100% 原始一致；诊断页将其映射为 `DiagnosticStatus.HEALTHY`（`"按需跳过 (零痕迹)"`）。
 - **明确技术边界**：纯用户态 PLT Hook 对通过裸 ARM64 `svc #0` 内联系统调用读取 `/proc/self/maps` 的强加固壳（如易盾 `libnesec.so`、`Native Test++` `AntiDebug()`）存在理论边界；为保障主容器稳定性与长期可维护性，现阶段不引入 `seccomp-bpf + SIGSYS`。
+
+### 4.6 Phase 3 工程交付、多进程跨槽与无黑屏启动架构
+- **R8 混淆瘦身与 `releaseVerify` 闭环**：全仓移除 `material-icons-extended`，统一由 `core:designsystem` 的 `ModLabIcons`（`material-icons-core` + 56 份轻量向量 XML）提供；按模块自治补齐 `consumer-rules.pro` 与 `app/proguard-rules.pro`（明确保护 JNI 方法、`XposedChainDispatcher$HookSlot.onNativeCallback`、完整 `io.github.libxposed.api.**`、`Stub*`、`SandboxIpcProvider`、`SandboxTaskWatcherService`、`GuestLaunchSplashActivity`、`SandboxShortcutLaunchActivity` 与 `@Serializable` IPC DTO）；`app-releaseVerify.apk` 体积由 74.8 MB 压缩至 **5.20 MB（-93.0%，单 DEX）**。
+- **两段式无黑屏预热启动与死槽自愈**：`GuestLaunchSplashActivity`（`excludeFromRecents="true"`）调用 `launchAppWithProgress` 驱动 `GuestLaunchOrchestrator`：对冷启动先经 `StubContentProvider$PN` 触发 `METHOD_PREWARM_GUEST`，在 `:pN` 主线程后台完整执行 6 步初始化（过渡动画全程覆盖，告别长时间黑屏），就绪后立即 `startActivity(StubActivity$PN)` 秒切客体首帧；热运行存活槽位直通跳过预热；若预热遇 `DeadObjectException`/僵尸槽，自动释放旧槽并换干净槽重试一次；手动强停与划卡终止均重置 `CrashLoopCircuitBreaker`。
+- **多进程槽位与无损跨槽 `ContentProvider`**：`ProcessSlotPool` 以 `(packageName, processName, userId)` 为键控（单实例默认上限 4 槽）；`DefaultGuestApplicationLauncher` 按 `targetProcessName` 严格过滤安装 Provider；`StubProviderUriCodec` + `VirtualContentProviderDispatcher` + `ActivityManagerProxy`（含 `ContentProviderColdStartHelper` 25ms 退避重试）+ `StubRuntimeHooks.awaitProviderDispatcher()`（`CountDownLatch` 消除 1ms `handleBindApplication` 竞态）打通跨槽 `ContentProvider` 冷启动读写。
+- **Xposed 运行时日志实时回流**：`ModuleAwareXposedLogSink` + `GuestXposedLogForwarder`（有界队列 256，300ms/20 条/64KB 批量上报）→ `SandboxIpcProvider` → 宿主 `XposedLogRingBuffer`（500 条），在 `feature:diagnostics` 顶部双分段页实时展示并支持 `feature:modules` 一键直达过滤。
+- **离线真图标、角标、独立后台卡片与划卡终止**：`SandboxAppIconExtractor` 缓存 `icon.png` 并由 `core:common` 的 `SandboxIconBadgeRenderer` + `SandboxIconMemoryCache` 统一渲染于应用列表、作用域弹窗、`GuestTaskDescriptionPatcher`（后台异步解码避免主线程 `libhwui` 锁竞争）及 `ShortcutManagerCompat` 桌面快捷方式；`SandboxTaskWatcherService` + `SlotDeathMonitor`（`IBinder.DeathRecipient`）+ `StubService.onTaskRemoved` 槽位校验实现划卡 < 550ms 终止主槽及全部兄弟子槽且零误杀其他应用。
 
 ---
 

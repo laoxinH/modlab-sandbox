@@ -8,6 +8,8 @@ import com.modlab.sandbox.core.designsystem.components.ModLabErrorFormatter
 import com.modlab.sandbox.core.error.AppError
 import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.core.error.ModLabError
+import com.modlab.sandbox.core.model.IconBadgePolicy
+import com.modlab.sandbox.core.model.IconBadgePosition
 import com.modlab.sandbox.core.model.SharedPublicDirectory
 import com.modlab.sandbox.core.model.StealthPolicy
 import com.modlab.sandbox.core.testing.FakeEngineDiagnosticsProvider
@@ -280,6 +282,34 @@ class SettingsViewModelTest {
         }
         assertTrue(updatedBackendSpec.value.contains("BYTEHOOK"))
     }
+
+    @Test
+    fun `icon badge toggle and position events persist through ui state`() = runTest(testDispatcher) {
+        val viewModel = SettingsViewModel(fakePreferencesRepository, fakeDiagnosticsProvider, dispatchers)
+        advanceUntilIdle()
+
+        assertEquals(
+            IconBadgePolicy(enabled = true, position = IconBadgePosition.BOTTOM_END),
+            viewModel.uiState.value.iconBadgePolicy,
+        )
+
+        viewModel.onEvent(SettingsUiEvent.SetSandboxIconBadgePosition(IconBadgePosition.BOTTOM_START))
+        advanceUntilIdle()
+        assertEquals(IconBadgePosition.BOTTOM_START, viewModel.uiState.value.iconBadgePolicy.position)
+        assertEquals(IconBadgePosition.BOTTOM_START, viewModel.uiState.value.preferences.sandboxIconBadgePosition)
+
+        viewModel.onEvent(SettingsUiEvent.SetShowSandboxIconBadge(false))
+        advanceUntilIdle()
+        assertFalse(viewModel.uiState.value.iconBadgePolicy.enabled)
+        assertFalse(viewModel.uiState.value.preferences.showSandboxIconBadge)
+        assertEquals(IconBadgePosition.BOTTOM_START, viewModel.uiState.value.iconBadgePolicy.position)
+
+        viewModel.onEvent(SettingsUiEvent.SetShowSandboxIconBadge(true))
+        viewModel.onEvent(SettingsUiEvent.SetSandboxIconBadgePosition(IconBadgePosition.BOTTOM_END))
+        advanceUntilIdle()
+        assertTrue(viewModel.uiState.value.iconBadgePolicy.enabled)
+        assertEquals(IconBadgePosition.BOTTOM_END, viewModel.uiState.value.iconBadgePolicy.position)
+    }
 }
 
 private class InMemoryUserPreferencesRepository : UserPreferencesRepository {
@@ -319,6 +349,15 @@ private class InMemoryUserPreferencesRepository : UserPreferencesRepository {
 
     override suspend fun setStealthPolicy(policy: StealthPolicy): AppResult<Unit> =
         mutate { copy(stealthPolicy = policy) }
+
+    override suspend fun setIconBadgePolicy(policy: IconBadgePolicy): AppResult<Unit> =
+        mutate { copy(iconBadgePolicy = policy) }
+
+    override suspend fun setShowSandboxIconBadge(enabled: Boolean): AppResult<Unit> =
+        mutate { copy(iconBadgePolicy = iconBadgePolicy.copy(enabled = enabled)) }
+
+    override suspend fun setSandboxIconBadgePosition(position: IconBadgePosition): AppResult<Unit> =
+        mutate { copy(iconBadgePolicy = iconBadgePolicy.copy(position = position)) }
 
     override suspend fun resetToDefaults(): AppResult<Unit> = mutate { UserPreferences() }
 

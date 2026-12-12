@@ -5,10 +5,12 @@ import com.modlab.sandbox.core.error.EngineError
 import com.modlab.sandbox.core.error.runCatchingResult
 import com.modlab.sandbox.core.model.VirtualApp
 import com.modlab.sandbox.engine.sandbox.path.SandboxPathLayout
+import com.modlab.sandbox.engine.sandbox.path.appIconFile
 import com.modlab.sandbox.engine.sandbox.path.externalObbDir
 import com.modlab.sandbox.engine.sandbox.path.guestDirectoriesToProvision
 import com.modlab.sandbox.engine.sandbox.pkg.AndroidApkPackageParser
 import com.modlab.sandbox.engine.sandbox.pkg.ApkPackageParser
+import com.modlab.sandbox.engine.sandbox.pkg.AppIconExtractor
 import com.modlab.sandbox.engine.sandbox.pkg.NativeLibExtractor
 import com.modlab.sandbox.engine.sandbox.pkg.VirtualPackageRecord
 import java.io.File
@@ -23,6 +25,7 @@ class SandboxPackageInstaller(
     private val apkPackageParser: ApkPackageParser,
     private val nativeLibExtractor: NativeLibExtractor = NativeLibExtractor(),
     private val linkOrCopyFile: (source: File, dest: File) -> Unit = ::defaultHardLinkOrCopy,
+    private val iconExtractor: AppIconExtractor = AppIconExtractor { _, _, _ -> null },
 ) {
     fun stageAndInstall(
         sourceApkPath: String,
@@ -51,7 +54,11 @@ class SandboxPackageInstaller(
         nativeLibExtractor.purgeConflictingLibraries(File(pathLayout.nativeLibDir(userId, packageName)))
         val baseApk = pathLayout.baseApkPath(userId, packageName)
         val splits = AndroidApkPackageParser.discoverSplitApks(baseApk)
-        return apkPackageParser.parseArchive(baseApk, splits, userId)
+        val iconPath = pathLayout.appIconFile(userId, packageName).takeIf { it.isFile }?.absolutePath
+        return when (val parsed = apkPackageParser.parseArchive(baseApk, splits, userId)) {
+            is AppResult.Failure -> parsed
+            is AppResult.Success -> AppResult.Success(parsed.data.copy(iconPath = iconPath))
+        }
     }
 
     /**
@@ -136,6 +143,11 @@ class SandboxPackageInstaller(
         srcLibDir.listFiles()?.filter { it.isFile && it.extension == "so" }?.forEach { soFile ->
             linkOrCopyFile(soFile, File(dstLibDir, soFile.name))
         }
+        val sourceIcon = pathLayout.appIconFile(sourceUserId, packageName)
+        val targetIcon = pathLayout.appIconFile(targetUserId, packageName)
+        if (sourceIcon.isFile) {
+            linkOrCopyFile(sourceIcon, targetIcon)
+        }
         nativeLibExtractor.purgeConflictingLibraries(dstLibDir)
         Triple(targetBase.absolutePath, targetSplits, dstLibDir.absolutePath)
     }
@@ -152,13 +164,19 @@ class SandboxPackageInstaller(
                 parsed
             }
 
-            is AppResult.Success -> AppResult.Success(
-                parsed.data.copy(
-                    baseApkPath = targetBasePath,
-                    splitApkPaths = targetSplits,
-                    nativeLibDir = dstLibPath,
-                ),
-            )
+            is AppResult.Success -> {
+                val targetIconFile = pathLayout.appIconFile(targetUserId, packageName)
+                val iconPath = targetIconFile.takeIf { it.isFile }?.absolutePath
+                    ?: iconExtractor.extractAndCacheIcon(targetBasePath, targetIconFile, packageName)
+                AppResult.Success(
+                    parsed.data.copy(
+                        baseApkPath = targetBasePath,
+                        splitApkPaths = targetSplits,
+                        nativeLibDir = dstLibPath,
+                        iconPath = iconPath,
+                    ),
+                )
+            }
         }
     }
 
@@ -214,13 +232,21 @@ class SandboxPackageInstaller(
                         extractResult
                     }
 
-                    is AppResult.Success -> AppResult.Success(
-                        parsed.copy(
+                    is AppResult.Success -> {
+                        val iconPath = iconExtractor.extractAndCacheIcon(
                             baseApkPath = stagedBase.absolutePath,
-                            splitApkPaths = stagedSplits.map { it.absolutePath },
-                            nativeLibDir = libDir.absolutePath,
-                        ),
-                    )
+                            targetIconFile = pathLayout.appIconFile(userId, pkgName),
+                            packageName = pkgName,
+                        )
+                        AppResult.Success(
+                            parsed.copy(
+                                baseApkPath = stagedBase.absolutePath,
+                                splitApkPaths = stagedSplits.map { it.absolutePath },
+                                nativeLibDir = libDir.absolutePath,
+                                iconPath = iconPath,
+                            ),
+                        )
+                    }
                 }
             }
         }

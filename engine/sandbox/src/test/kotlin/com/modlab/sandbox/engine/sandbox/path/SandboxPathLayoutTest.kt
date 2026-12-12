@@ -117,4 +117,18 @@ class SandboxPathLayoutTest {
         assertTrue(dirs.contains(layout.externalCacheDir(0, "tv.danmaku.bili")))
         assertTrue(dirs.contains(layout.externalObbDir(0, "tv.danmaku.bili")))
     }
+
+    @Test
+    fun `appIconFile resolves per-user icon png path under appDir`() {
+        val primaryIcon = layout.appIconFile(0, "tv.danmaku.bili")
+        val cloneIcon = layout.appIconFile(2, "tv.danmaku.bili")
+        assertEquals(
+            "/data/user/0/com.modlab.sandbox/files/modlab_sandbox/users/0/app/tv.danmaku.bili/icon.png",
+            primaryIcon.path.replace('\\', '/'),
+        )
+        assertEquals(
+            "/data/user/0/com.modlab.sandbox/files/modlab_sandbox/users/2/app/tv.danmaku.bili/icon.png",
+            cloneIcon.path.replace('\\', '/'),
+        )
+    }
 }

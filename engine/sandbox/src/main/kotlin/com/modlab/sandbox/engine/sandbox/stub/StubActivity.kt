@@ -5,13 +5,20 @@ import android.app.Service
 import android.content.Intent
 import android.os.Bundle
 import android.os.IBinder
+import android.os.Looper
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /**
  * Runtime hook invoked when a pre-declared stub component (`P0`..`P15`) is created by Android AMS/PMS.
  */
 fun interface StubLifecycleHook {
     fun onStubComponentCreated(componentKind: String, slotIndex: Int, component: Any)
+
+    fun onStubTaskRemoved(slotIndex: Int) = Unit
+
+    fun onStubActivityFinished(slotIndex: Int) = Unit
 }
 
 /**
@@ -32,11 +39,58 @@ interface StubServiceDispatcher {
 }
 
 object StubRuntimeHooks {
+    private const val DEFAULT_PROVIDER_DISPATCHER_AWAIT_TIMEOUT_MS = 5_000L
+
     @Volatile
     var lifecycleHook: StubLifecycleHook? = null
 
     @Volatile
     var serviceDispatcher: StubServiceDispatcher? = null
+
+    private val providerDispatcherLock = Any()
+
+    @Volatile
+    private var providerDispatcherRef: StubContentProviderDispatcher? = null
+
+    @Volatile
+    private var providerDispatcherLatch: CountDownLatch = CountDownLatch(1)
+
+    var providerDispatcher: StubContentProviderDispatcher?
+        get() = providerDispatcherRef
+        set(value) {
+            synchronized(providerDispatcherLock) {
+                if (value != null) {
+                    providerDispatcherRef = value
+                    providerDispatcherLatch.countDown()
+                } else {
+                    providerDispatcherLatch = CountDownLatch(1)
+                    providerDispatcherRef = null
+                }
+            }
+        }
+
+    fun awaitProviderDispatcher(
+        timeoutMs: Long = DEFAULT_PROVIDER_DISPATCHER_AWAIT_TIMEOUT_MS,
+    ): StubContentProviderDispatcher? {
+        providerDispatcherRef?.let { return it }
+        if (timeoutMs <= 0L || isOnMainThread()) {
+            return providerDispatcherRef
+        }
+        val latch = providerDispatcherLatch
+        if (providerDispatcherRef == null) {
+            try {
+                latch.await(timeoutMs, TimeUnit.MILLISECONDS)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+            }
+        }
+        return providerDispatcherRef
+    }
+
+    private fun isOnMainThread(): Boolean = runCatching {
+        val mainLooper = Looper.getMainLooper()
+        mainLooper != null && Looper.myLooper() === mainLooper
+    }.getOrDefault(false)
 
     private val circuitBreakerCallbacks = ConcurrentHashMap<Int, () -> Unit>()
 
@@ -66,6 +120,13 @@ open class StubActivity : Activity() {
             return
         }
         StubRuntimeHooks.lifecycleHook?.onStubComponentCreated(KIND_ACTIVITY, slotIndex, this)
+    }
+
+    override fun onDestroy() {
+        if (isFinishing && slotIndex >= 0) {
+            StubRuntimeHooks.lifecycleHook?.onStubActivityFinished(slotIndex)
+        }
+        super.onDestroy()
     }
 
     class P0 : StubActivity() {

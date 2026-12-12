@@ -7,6 +7,7 @@ import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.core.error.EngineError
 import com.modlab.sandbox.core.model.ModuleScope
 import com.modlab.sandbox.core.model.ModuleSource
+import com.modlab.sandbox.core.model.XposedLogLevel
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -163,6 +164,35 @@ class FakeEngineControllersTest {
             provider.failNextExport(exportError)
             assertEquals(AppResult.Failure(exportError), provider.exportDiagnosticJson())
             assertEquals(3, provider.exportCallCount)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `FakeEngineDiagnosticsProvider manages xposedLogs stream and clear helpers`() = runTest {
+        val initial = TestFixtures.xposedLogEntry(id = 1L, message = "initial hook")
+        val appended = TestFixtures.xposedLogEntry(
+            id = 2L,
+            level = XposedLogLevel.ERROR,
+            slotIndex = 1,
+            message = "hook fault",
+            stackTrace = "java.lang.RuntimeException: sample",
+        )
+        val replaced = TestFixtures.xposedLogEntry(id = 3L, level = XposedLogLevel.WARN, message = "replaced")
+        val provider = FakeEngineDiagnosticsProvider(initialXposedLogs = listOf(initial))
+
+        provider.xposedLogs.test {
+            assertEquals(listOf(initial), awaitItem())
+
+            provider.appendXposedLog(appended)
+            assertEquals(listOf(initial, appended), awaitItem())
+
+            provider.setXposedLogs(listOf(replaced))
+            assertEquals(listOf(replaced), awaitItem())
+
+            provider.clearXposedLogs()
+            assertEquals(emptyList<Any>(), awaitItem())
+            assertEquals(1, provider.clearXposedLogsCallCount)
             cancelAndIgnoreRemainingEvents()
         }
     }

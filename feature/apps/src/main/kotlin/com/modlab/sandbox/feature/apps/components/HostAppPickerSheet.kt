@@ -12,10 +12,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ContainedLoadingIndicator
@@ -38,6 +34,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import com.modlab.sandbox.core.designsystem.components.ModLabErrorBanner
 import com.modlab.sandbox.core.designsystem.components.ModLabSegmentedListItem
+import com.modlab.sandbox.core.designsystem.icon.ModLabIcons
 import com.modlab.sandbox.core.designsystem.theme.ModLabSpacing
 import com.modlab.sandbox.core.model.HostInstalledApp
 import com.modlab.sandbox.feature.apps.HostImportPickerState
@@ -121,7 +118,7 @@ private fun HostPickerHeader(
             leadingIcon = if (includeSystemApps) {
                 {
                     Icon(
-                        imageVector = Icons.Rounded.Check,
+                        imageVector = ModLabIcons.Check,
                         contentDescription = null,
                         modifier = Modifier.size(ButtonDefaults.IconSize),
                     )
@@ -142,11 +139,11 @@ private fun HostPickerSearchField(query: String, onQueryChange: (String) -> Unit
         singleLine = true,
         shape = MaterialTheme.shapes.large,
         placeholder = { Text(text = "搜索应用名或包名") },
-        leadingIcon = { Icon(imageVector = Icons.Rounded.Search, contentDescription = null) },
+        leadingIcon = { Icon(imageVector = ModLabIcons.Search, contentDescription = null) },
         trailingIcon = if (query.isNotEmpty()) {
             {
                 IconButton(onClick = { onQueryChange("") }) {
-                    Icon(imageVector = Icons.Rounded.Close, contentDescription = "清除搜索")
+                    Icon(imageVector = ModLabIcons.Close, contentDescription = "清除搜索")
                 }
             }
         } else {

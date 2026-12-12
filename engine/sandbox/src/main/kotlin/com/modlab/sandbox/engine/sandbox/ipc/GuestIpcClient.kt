@@ -2,6 +2,7 @@ package com.modlab.sandbox.engine.sandbox.ipc
 
 import android.content.Context
 import android.net.Uri
+import android.os.Binder
 import android.os.Bundle
 import com.modlab.sandbox.core.common.logging.ModLabLogger
 import com.modlab.sandbox.core.common.logging.NoOpModLabLogger
@@ -19,9 +20,26 @@ interface GuestControlChannel {
 
     fun reportSlotHeartbeat(payload: SlotHeartbeatPayload): AppResult<Unit>
 
+    fun reportSlotExited(slotIndex: Int): AppResult<Unit> = AppResult.Success(Unit)
+
     fun reportTelemetry(payload: GuestTelemetryPayload): AppResult<Unit>
 
     fun reportCrashLoop(payload: CrashLoopPayload): AppResult<Unit> = AppResult.Success(Unit)
+
+    fun reportXposedLogs(payload: XposedLogBatchPayload): AppResult<Unit> = AppResult.Success(Unit)
+
+    fun resolveComponentSlot(
+        packageName: String,
+        processName: String,
+        userId: Int,
+    ): AppResult<ComponentSlotResolutionPayload> = AppResult.Failure(
+        EngineError.Binder(
+            serviceName = "SandboxIpcProvider",
+            methodName = SandboxIpcContract.METHOD_RESOLVE_COMPONENT_SLOT,
+            code = AndroidGuestIpcClient.CODE_IPC_CALL_FAILED,
+            message = "resolveComponentSlot not supported by this GuestControlChannel",
+        ),
+    )
 }
 
 /**
@@ -35,6 +53,7 @@ class AndroidGuestIpcClient(
     private val json: Json = Json { ignoreUnknownKeys = true },
 ) : GuestControlChannel {
     private val authorityUri: Uri = Uri.parse("content://${SandboxIpcContract.authority(context.packageName)}")
+    private val processLifeToken: Binder = Binder()
 
     override fun fetchLaunchBundle(
         targetPackageName: String,
@@ -54,14 +73,61 @@ class AndroidGuestIpcClient(
         return readFromSnapshotFallback(targetPackageName, slotIndex, ipcFailure)
     }
 
-    override fun reportSlotHeartbeat(payload: SlotHeartbeatPayload): AppResult<Unit> =
-        sendJsonCommand(SandboxIpcContract.METHOD_REPORT_SLOT_HEARTBEAT, json.encodeToString(payload))
+    override fun reportSlotHeartbeat(payload: SlotHeartbeatPayload): AppResult<Unit> = sendJsonCommand(
+        method = SandboxIpcContract.METHOD_REPORT_SLOT_HEARTBEAT,
+        payloadJson = json.encodeToString(payload),
+        configureExtras = { putBinder(SandboxIpcContract.KEY_PROCESS_TOKEN, processLifeToken) },
+    )
+
+    override fun reportSlotExited(slotIndex: Int): AppResult<Unit> = sendCommand(
+        method = SandboxIpcContract.METHOD_REPORT_SLOT_EXITED,
+        extras = Bundle().apply { putInt(SandboxIpcContract.KEY_SLOT_INDEX, slotIndex) },
+    )
 
     override fun reportTelemetry(payload: GuestTelemetryPayload): AppResult<Unit> =
         sendJsonCommand(SandboxIpcContract.METHOD_REPORT_TELEMETRY, json.encodeToString(payload))
 
     override fun reportCrashLoop(payload: CrashLoopPayload): AppResult<Unit> =
         sendJsonCommand(SandboxIpcContract.METHOD_REPORT_CRASH_LOOP, json.encodeToString(payload))
+
+    override fun reportXposedLogs(payload: XposedLogBatchPayload): AppResult<Unit> =
+        sendJsonCommand(SandboxIpcContract.METHOD_REPORT_XPOSED_LOGS, json.encodeToString(payload))
+
+    override fun resolveComponentSlot(
+        packageName: String,
+        processName: String,
+        userId: Int,
+    ): AppResult<ComponentSlotResolutionPayload> = runCatchingResult(
+        errorMapper = { cause ->
+            EngineError.Binder(
+                serviceName = "SandboxIpcProvider",
+                methodName = SandboxIpcContract.METHOD_RESOLVE_COMPONENT_SLOT,
+                code = CODE_IPC_CALL_FAILED,
+                message = "Failed to resolve component slot for $packageName ($processName): ${cause.message}",
+                cause = cause,
+            )
+        },
+    ) {
+        val extras = Bundle().apply {
+            putString(SandboxIpcContract.KEY_PACKAGE_NAME, packageName)
+            putString(SandboxIpcContract.KEY_PROCESS_NAME, processName)
+            putInt(SandboxIpcContract.KEY_USER_ID, userId)
+        }
+        val reply = context.contentResolver.call(
+            authorityUri,
+            SandboxIpcContract.METHOD_RESOLVE_COMPONENT_SLOT,
+            null,
+            extras,
+        ) ?: throw IllegalStateException("ContentResolver.call returned null reply")
+        if (!reply.getBoolean(SandboxIpcContract.KEY_OK, false)) {
+            val code = reply.getString(SandboxIpcContract.KEY_ERROR_CODE) ?: CODE_IPC_REMOTE_ERROR
+            val msg = reply.getString(SandboxIpcContract.KEY_ERROR_MESSAGE) ?: "Remote slot resolution error"
+            throw IllegalStateException("[$code] $msg")
+        }
+        val raw = reply.getString(SandboxIpcContract.KEY_PAYLOAD_JSON)
+            ?: throw IllegalStateException("Missing payload_json in resolve_component_slot reply")
+        json.decodeFromString<ComponentSlotResolutionPayload>(raw)
+    }
 
     private fun fetchViaContentProvider(
         targetPackageName: String,
@@ -115,7 +181,19 @@ class AndroidGuestIpcClient(
         }
     }
 
-    private fun sendJsonCommand(method: String, payloadJson: String): AppResult<Unit> = runCatchingResult(
+    private fun sendJsonCommand(
+        method: String,
+        payloadJson: String,
+        configureExtras: Bundle.() -> Unit = {},
+    ): AppResult<Unit> = sendCommand(
+        method = method,
+        extras = Bundle().apply {
+            putString(SandboxIpcContract.KEY_PAYLOAD_JSON, payloadJson)
+            configureExtras()
+        },
+    )
+
+    private fun sendCommand(method: String, extras: Bundle): AppResult<Unit> = runCatchingResult(
         errorMapper = { cause ->
             EngineError.Binder(
                 serviceName = "SandboxIpcProvider",
@@ -126,7 +204,6 @@ class AndroidGuestIpcClient(
             )
         },
     ) {
-        val extras = Bundle().apply { putString(SandboxIpcContract.KEY_PAYLOAD_JSON, payloadJson) }
         val reply = context.contentResolver.call(authorityUri, method, null, extras)
             ?: throw IllegalStateException("Null IPC reply for $method")
         if (!reply.getBoolean(SandboxIpcContract.KEY_OK, false)) {

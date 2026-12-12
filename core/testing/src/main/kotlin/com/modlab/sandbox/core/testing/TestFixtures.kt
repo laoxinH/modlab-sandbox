@@ -5,6 +5,8 @@ import com.modlab.sandbox.core.error.EngineError
 import com.modlab.sandbox.core.model.ModuleScope
 import com.modlab.sandbox.core.model.ModuleSource
 import com.modlab.sandbox.core.model.VirtualApp
+import com.modlab.sandbox.core.model.XposedLogEntry
+import com.modlab.sandbox.core.model.XposedLogLevel
 import com.modlab.sandbox.core.model.XposedModule
 import com.modlab.sandbox.engine.api.EngineHealthSnapshot
 
@@ -73,6 +75,30 @@ object TestFixtures {
         activeSlotCount = activeSlotCount,
         nativeIoBackend = nativeIoBackend,
         xposedLazySkipped = xposedLazySkipped,
+    )
+
+    fun xposedLogEntry(
+        id: Long = 1L,
+        timestampMs: Long = 1_700_000_000_000L,
+        level: XposedLogLevel = XposedLogLevel.INFO,
+        modulePackage: String = "com.example.xposed.demo",
+        targetPackage: String = "com.example.guest",
+        userId: Int = VirtualApp.DEFAULT_USER_ID,
+        slotIndex: Int = 0,
+        tag: String = "DemoHook",
+        message: String = "Hooked target method successfully",
+        stackTrace: String? = null,
+    ): XposedLogEntry = XposedLogEntry(
+        id = id,
+        timestampMs = timestampMs,
+        level = level,
+        modulePackage = modulePackage,
+        targetPackage = targetPackage,
+        userId = userId,
+        slotIndex = slotIndex,
+        tag = tag,
+        message = message,
+        stackTrace = stackTrace,
     )
 
     fun binderError(

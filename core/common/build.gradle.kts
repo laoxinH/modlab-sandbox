@@ -9,6 +9,7 @@ android {
 
 dependencies {
     api(projects.core.error)
+    api(projects.core.model)
     api(libs.kotlinx.coroutines.core)
     api(libs.kotlinx.coroutines.android)
     implementation(libs.lsposed.hiddenapibypass)

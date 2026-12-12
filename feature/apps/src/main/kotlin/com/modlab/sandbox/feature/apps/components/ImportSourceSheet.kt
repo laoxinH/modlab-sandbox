@@ -4,9 +4,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.FolderOpen
-import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
@@ -19,6 +16,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.modlab.sandbox.core.designsystem.components.ModLabSegmentedListItem
+import com.modlab.sandbox.core.designsystem.icon.ModLabIcons
 import com.modlab.sandbox.core.designsystem.theme.ModLabSpacing
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
@@ -48,7 +46,7 @@ fun ImportSourceSheet(
             ImportSourceOptionRow(
                 index = 0,
                 count = 2,
-                icon = Icons.Rounded.PhoneAndroid,
+                icon = ModLabIcons.PhoneAndroid,
                 overline = "推荐 · 支持 Split APK",
                 title = "从已安装应用导入",
                 subtitle = "直接克隆本机已安装应用及其全套 Split APK 到隔离沙盒",
@@ -58,7 +56,7 @@ fun ImportSourceSheet(
             ImportSourceOptionRow(
                 index = 1,
                 count = 2,
-                icon = Icons.Rounded.FolderOpen,
+                icon = ModLabIcons.FolderOpen,
                 overline = "系统文件选择器",
                 title = "从本地 APK 文件导入（SAF）",
                 subtitle = "通过文件选择器导入本地 arm64-v8a APK 安装包",

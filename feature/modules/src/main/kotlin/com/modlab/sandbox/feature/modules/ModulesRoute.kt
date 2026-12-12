@@ -24,6 +24,7 @@ private val MODULE_APK_MIME_TYPES = arrayOf(
 fun ModulesRoute(
     onNavigateToDiagnostics: () -> Unit,
     modifier: Modifier = Modifier,
+    onOpenModuleLogs: (String) -> Unit = {},
     viewModel: ModulesViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -52,5 +53,6 @@ fun ModulesRoute(
         onRequestImportLocalApk = { apkPickerLauncher.launch(MODULE_APK_MIME_TYPES) },
         onNavigateToDiagnostics = onNavigateToDiagnostics,
         modifier = modifier,
+        onOpenModuleLogs = onOpenModuleLogs,
     )
 }

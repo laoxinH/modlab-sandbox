@@ -2,6 +2,8 @@ package com.modlab.sandbox.engine.sandbox.diagnostics
 
 import app.cash.turbine.test
 import com.modlab.sandbox.core.error.AppResult
+import com.modlab.sandbox.core.model.XposedLogEntry
+import com.modlab.sandbox.core.model.XposedLogLevel
 import com.modlab.sandbox.engine.binder.BinderHealthSnapshot
 import com.modlab.sandbox.engine.binder.BinderInstallReport
 import com.modlab.sandbox.engine.nativeio.IoRuleSnapshot
@@ -175,6 +177,42 @@ class ModLabEngineDiagnosticsProviderTest {
         assertEquals("LSPLT", decoded.nativeIo.backendName)
         assertTrue(decoded.xposedLazySkipped)
         assertTrue(decoded.xposed.lazySkipped)
+    }
+
+    @Test
+    fun `exposes live xposedLogs stream, clears logs, and includes tail summary in diagnostic JSON`() = runTest {
+        val ringBuffer = XposedLogRingBuffer(capacity = 10)
+        val provider = ModLabEngineDiagnosticsProvider(
+            slotPool = ProcessSlotPool(),
+            xposedLogRingBuffer = ringBuffer,
+            clock = { 1_777_000_000_999L },
+        )
+
+        provider.recordXposedLogs(
+            listOf(
+                XposedLogEntry(
+                    id = 0L,
+                    timestampMs = 1_777_000_000_100L,
+                    level = XposedLogLevel.INFO,
+                    modulePackage = "com.modlab.sample.xposedmodule",
+                    targetPackage = "com.modlab.sample.guest",
+                    userId = 0,
+                    slotIndex = 0,
+                    tag = "ModLabXposedDemo",
+                    message = "Hooked GuestProbe.getStatusBanner -> HOOKED_BY_MODLAB_LSPLANT_102",
+                ),
+            ),
+        )
+        assertEquals(1, provider.xposedLogs.value.size)
+
+        val rawJson = assertInstanceOf(AppResult.Success::class.java, provider.exportDiagnosticJson()).data as String
+        val decoded = json.decodeFromString<SandboxDiagnosticReportDto>(rawJson)
+        assertEquals(1, decoded.xposedLogCount)
+        assertEquals(1, decoded.recentXposedLogs.size)
+        assertEquals("com.modlab.sample.xposedmodule", decoded.recentXposedLogs.single().modulePackage)
+
+        provider.clearXposedLogs()
+        assertTrue(provider.xposedLogs.value.isEmpty())
     }
 
     @Test

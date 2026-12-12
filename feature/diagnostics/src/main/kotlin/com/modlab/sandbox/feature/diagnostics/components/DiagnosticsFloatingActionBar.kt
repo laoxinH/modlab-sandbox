@@ -5,11 +5,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -26,6 +21,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import com.modlab.sandbox.core.designsystem.icon.ModLabIcons
 import com.modlab.sandbox.core.designsystem.theme.ModLabSpacing
 import com.modlab.sandbox.feature.diagnostics.DiagnosticsUiEvent
 
@@ -62,7 +58,7 @@ internal fun DiagnosticsFloatingActionBar(
             enabled = !isExporting,
         ) {
             Icon(
-                imageVector = Icons.Rounded.ContentCopy,
+                imageVector = ModLabIcons.ContentCopy,
                 contentDescription = "复制诊断 JSON",
             )
         }
@@ -71,7 +67,7 @@ internal fun DiagnosticsFloatingActionBar(
             enabled = !isExporting,
         ) {
             Icon(
-                imageVector = Icons.Rounded.Share,
+                imageVector = ModLabIcons.Share,
                 contentDescription = "系统分享诊断报告",
             )
         }
@@ -93,7 +89,7 @@ private fun DiagnosticsExportSplitButton(
                 enabled = !isExporting,
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Download,
+                    imageVector = ModLabIcons.Download,
                     contentDescription = null,
                     modifier = Modifier.size(SplitButtonDefaults.LeadingIconSize),
                 )
@@ -108,7 +104,7 @@ private fun DiagnosticsExportSplitButton(
                 enabled = !isExporting,
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.KeyboardArrowDown,
+                    imageVector = ModLabIcons.KeyboardArrowDown,
                     contentDescription = "更多导出操作",
                     modifier = Modifier.size(SplitButtonDefaults.TrailingIconSize),
                 )
@@ -125,7 +121,7 @@ private fun ExportOptionsMenu(expanded: Boolean, onDismiss: () -> Unit, onEvent:
     ) {
         DropdownMenuItem(
             text = { Text(text = "导出并复制 JSON") },
-            leadingIcon = { Icon(imageVector = Icons.Rounded.ContentCopy, contentDescription = null) },
+            leadingIcon = { Icon(imageVector = ModLabIcons.ContentCopy, contentDescription = null) },
             onClick = {
                 onDismiss()
                 onEvent(DiagnosticsUiEvent.CopyDiagnosticJson)
@@ -133,7 +129,7 @@ private fun ExportOptionsMenu(expanded: Boolean, onDismiss: () -> Unit, onEvent:
         )
         DropdownMenuItem(
             text = { Text(text = "导出并系统分享") },
-            leadingIcon = { Icon(imageVector = Icons.Rounded.Share, contentDescription = null) },
+            leadingIcon = { Icon(imageVector = ModLabIcons.Share, contentDescription = null) },
             onClick = {
                 onDismiss()
                 onEvent(DiagnosticsUiEvent.ShareDiagnosticJson)

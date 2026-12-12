@@ -7,6 +7,7 @@ import com.modlab.sandbox.engine.sandbox.bootstrap.BootstrapTelemetrySink
 import com.modlab.sandbox.engine.sandbox.controller.ModLabSandboxAppController
 import com.modlab.sandbox.engine.sandbox.controller.ModLabXposedModuleController
 import com.modlab.sandbox.engine.sandbox.diagnostics.ModLabEngineDiagnosticsProvider
+import com.modlab.sandbox.engine.sandbox.persistence.IconBadgePolicyProvider
 import com.modlab.sandbox.engine.sandbox.persistence.SandboxPersistenceAdapter
 import com.modlab.sandbox.engine.sandbox.persistence.SharedPublicDirectoriesProvider
 import com.modlab.sandbox.engine.sandbox.persistence.StealthPolicyProvider
@@ -36,6 +37,10 @@ abstract class AppEngineModule {
     @Binds
     @Singleton
     abstract fun bindStealthPolicyProvider(impl: CoreDataStealthPolicyProvider): StealthPolicyProvider
+
+    @Binds
+    @Singleton
+    abstract fun bindIconBadgePolicyProvider(impl: CoreDataIconBadgePolicyProvider): IconBadgePolicyProvider
 
     @Binds
     @Singleton
