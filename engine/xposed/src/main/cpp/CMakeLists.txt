@@ -7,7 +7,15 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 find_package(lsplant REQUIRED CONFIG)
 
 add_library(modlab_xposed SHARED
+    elf_symbol_resolver.cpp
+    inline_hook_engine.cpp
     xposed_bridge.cpp
+)
+
+target_compile_options(modlab_xposed PRIVATE
+    -fvisibility=hidden
+    -Wall
+    -Wextra
 )
 
 target_link_options(modlab_xposed PRIVATE
@@ -18,4 +26,5 @@ target_link_options(modlab_xposed PRIVATE
 target_link_libraries(modlab_xposed PRIVATE
     lsplant::lsplant
     log
+    dl
 )

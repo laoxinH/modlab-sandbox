@@ -1,0 +1,134 @@
+package com.modlab.sandbox.engine.xposed
+
+import com.modlab.sandbox.core.error.AppResult
+import com.modlab.sandbox.core.model.ModuleScope
+import com.modlab.sandbox.core.model.ModuleSource
+import io.mockk.every
+import io.mockk.mockk
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertInstanceOf
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Path
+
+class DualSourceModuleLoaderTest {
+    @Test
+    fun `discovers only valid API 102 host modules and skips regular or legacy apks`(@TempDir tempDir: Path) {
+        val validApk = XposedModuleMetadataParserTest.writeZip(
+            tempDir.resolve("host-valid.apk").toFile(),
+            mapOf(
+                XposedModuleMetadataParser.ENTRY_MODULE_PROP to "minApiVersion=102\nname=Host Mod",
+                XposedModuleMetadataParser.ENTRY_JAVA_INIT to "com.host.mod.Entry",
+                XposedModuleMetadataParser.ENTRY_SCOPE_LIST to "com.guest.app",
+            ),
+        )
+        val regularApk = XposedModuleMetadataParserTest.writeZip(
+            tempDir.resolve("regular.apk").toFile(),
+            mapOf("AndroidManifest.xml" to "stub"),
+        )
+        val legacyApk = XposedModuleMetadataParserTest.writeZip(
+            tempDir.resolve("legacy.apk").toFile(),
+            mapOf(
+                XposedModuleMetadataParser.ENTRY_MODULE_PROP to "minApiVersion=100",
+                XposedModuleMetadataParser.ENTRY_JAVA_INIT to "com.old.Entry",
+            ),
+        )
+
+        val hostProvider = mockk<HostPackageProvider>()
+        every { hostProvider.listInstalledPackages() } returns AppResult.Success(
+            listOf(
+                InstalledPackageRecord("com.host.mod", "Host Label", "1.2.0", validApk.absolutePath),
+                InstalledPackageRecord("com.regular.app", "Regular", "1.0.0", regularApk.absolutePath),
+                InstalledPackageRecord("com.old.mod", "Legacy", "0.9.0", legacyApk.absolutePath),
+            ),
+        )
+
+        val loader = DualSourceModuleLoader(hostProvider)
+        val result = loader.discoverHostModules()
+
+        val modules = assertInstanceOf(AppResult.Success::class.java, result).data as List<*>
+        assertEquals(1, modules.size)
+        val discovered = modules.single() as DiscoveredXposedModule
+        assertEquals("com.host.mod", discovered.module.packageName)
+        assertEquals("Host Mod", discovered.module.name)
+        assertEquals(ModuleSource.HOST_INSTALLED, discovered.module.source)
+        assertEquals(102, discovered.module.apiVersion)
+    }
+
+    @Test
+    fun `inspects locally imported apk as LOCAL_IMPORTED`(@TempDir tempDir: Path) {
+        val localApk = XposedModuleMetadataParserTest.writeZip(
+            tempDir.resolve("local-mod.apk").toFile(),
+            mapOf(
+                XposedModuleMetadataParser.ENTRY_MODULE_PROP to "minApiVersion=102\nversion=3.4.5",
+                XposedModuleMetadataParser.ENTRY_JAVA_INIT to "com.local.mod.Entry",
+            ),
+        )
+        val loader = DualSourceModuleLoader(HostPackageProvider { AppResult.Success(emptyList()) })
+
+        val result = loader.inspectLocalApk(
+            apkFile = localApk,
+            packageName = "com.local.mod",
+            displayName = "Imported Mod",
+            isEnabled = true,
+        )
+
+        val discovered = assertInstanceOf(AppResult.Success::class.java, result).data as DiscoveredXposedModule
+        assertEquals(ModuleSource.LOCAL_IMPORTED, discovered.module.source)
+        assertEquals("Imported Mod", discovered.module.name)
+        assertEquals("3.4.5", discovered.module.versionName)
+        assertEquals(true, discovered.module.isEnabled)
+    }
+
+    @Test
+    fun `filters modules by enabled flag explicit scopes userId and staticScope`(@TempDir tempDir: Path) {
+        val loader = DualSourceModuleLoader(HostPackageProvider { AppResult.Success(emptyList()) })
+        val dynamicApk = createScopedApk(tempDir, "dyn.apk", staticScope = false, scope = "com.default.only")
+        val staticApk = createScopedApk(tempDir, "static.apk", staticScope = true, scope = "com.static.target")
+
+        val dynamicEnabled = inspectModule(loader, dynamicApk, "com.dyn.enabled", enabled = true)
+        val dynamicDisabled = inspectModule(loader, dynamicApk, "com.dyn.disabled", enabled = false)
+        val staticEnabled = inspectModule(loader, staticApk, "com.stat.enabled", enabled = true)
+
+        val scopes = listOf(
+            ModuleScope("com.dyn.enabled", "com.target.app", userId = 0),
+            ModuleScope("com.dyn.disabled", "com.target.app", userId = 0),
+            ModuleScope("com.stat.enabled", "com.target.app", userId = 0),
+            ModuleScope("com.dyn.enabled", "com.other.user", userId = 1),
+        )
+
+        val forTarget = loader.filterForTargetPackage(
+            modules = listOf(dynamicEnabled, dynamicDisabled, staticEnabled),
+            explicitScopes = scopes,
+            targetPackageName = "com.target.app",
+            userId = 0,
+        )
+        assertEquals(listOf("com.dyn.enabled"), forTarget.map { it.module.packageName })
+
+        val forStaticTarget = loader.filterForTargetPackage(
+            modules = listOf(dynamicEnabled, staticEnabled),
+            explicitScopes = scopes,
+            targetPackageName = "com.static.target",
+            userId = 0,
+        )
+        assertEquals(listOf("com.stat.enabled"), forStaticTarget.map { it.module.packageName })
+    }
+
+    private fun inspectModule(
+        loader: DualSourceModuleLoader,
+        apk: java.io.File,
+        packageName: String,
+        enabled: Boolean,
+    ): DiscoveredXposedModule =
+        (loader.inspectLocalApk(apk, packageName, isEnabled = enabled) as AppResult.Success).data
+
+    private fun createScopedApk(tempDir: Path, fileName: String, staticScope: Boolean, scope: String) =
+        XposedModuleMetadataParserTest.writeZip(
+            tempDir.resolve(fileName).toFile(),
+            mapOf(
+                XposedModuleMetadataParser.ENTRY_MODULE_PROP to "minApiVersion=102\nstaticScope=$staticScope",
+                XposedModuleMetadataParser.ENTRY_JAVA_INIT to "com.mod.Entry",
+                XposedModuleMetadataParser.ENTRY_SCOPE_LIST to scope,
+            ),
+        )
+}
