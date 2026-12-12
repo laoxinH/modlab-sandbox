@@ -7,5 +7,7 @@ android {
 }
 
 dependencies {
+    implementation(projects.core.common)
     implementation(projects.core.data)
+    implementation(libs.androidx.activity.compose)
 }

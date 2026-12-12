@@ -1,0 +1,248 @@
+package com.modlab.sandbox.feature.apps
+
+import app.cash.turbine.test
+import com.modlab.sandbox.core.error.AppError
+import com.modlab.sandbox.core.error.EngineError
+import com.modlab.sandbox.core.model.VirtualApp
+import com.modlab.sandbox.core.testing.FakeSandboxAppController
+import com.modlab.sandbox.core.testing.SandboxAppOperation
+import com.modlab.sandbox.core.testing.TestDispatcherProvider
+import com.modlab.sandbox.core.testing.TestFixtures
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertInstanceOf
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
+
+class AppsViewModelTest {
+    private val testDispatcher = StandardTestDispatcher()
+    private val dispatchers = TestDispatcherProvider(testDispatcher)
+
+    @BeforeEach
+    fun setUp() {
+        Dispatchers.setMain(testDispatcher)
+    }
+
+    @AfterEach
+    fun tearDown() {
+        Dispatchers.resetMain()
+    }
+
+    @Test
+    fun `emits empty non-loading state when no sandbox apps are installed`() = runTest(testDispatcher) {
+        val controller = FakeSandboxAppController()
+        val viewModel = AppsViewModel(controller, dispatchers)
+
+        viewModel.uiState.test {
+            val initial = awaitItem()
+            assertTrue(initial.isLoading)
+
+            val loaded = awaitItem()
+            assertFalse(loaded.isLoading)
+            assertTrue(loaded.apps.isEmpty())
+            assertTrue(loaded.filteredApps.isEmpty())
+            assertNull(loaded.bannerError)
+            assertNull(loaded.snackbar)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `sorts running apps first and filters by running and stopped states`() = runTest(testDispatcher) {
+        val stoppedBeta = TestFixtures.virtualApp(packageName = "com.b", label = "Beta", isRunning = false)
+        val runningAlpha = TestFixtures.virtualApp(packageName = "com.a", label = "Alpha", isRunning = true)
+        val stoppedAlpha = TestFixtures.virtualApp(packageName = "com.c", label = "AA Stopped", isRunning = false)
+        val controller = FakeSandboxAppController(initialApps = listOf(stoppedBeta, runningAlpha, stoppedAlpha))
+        val viewModel = AppsViewModel(controller, dispatchers)
+
+        advanceUntilIdle()
+        assertEquals(listOf("com.a", "com.c", "com.b"), viewModel.uiState.value.apps.map { it.packageName })
+        assertEquals(1, viewModel.uiState.value.runningCount)
+        assertEquals(2, viewModel.uiState.value.stoppedCount)
+
+        viewModel.onEvent(AppsUiEvent.SelectFilter(AppFilter.RUNNING))
+        assertEquals(listOf("com.a"), viewModel.uiState.value.filteredApps.map { it.packageName })
+
+        viewModel.onEvent(AppsUiEvent.SelectFilter(AppFilter.STOPPED))
+        assertEquals(listOf("com.c", "com.b"), viewModel.uiState.value.filteredApps.map { it.packageName })
+
+        viewModel.onEvent(AppsUiEvent.SelectFilter(AppFilter.ALL))
+        assertEquals(3, viewModel.uiState.value.filteredApps.size)
+    }
+
+    @Test
+    fun `imports APK successfully and emits info snackbar`() = runTest(testDispatcher) {
+        val controller = FakeSandboxAppController()
+        val viewModel = AppsViewModel(controller, dispatchers)
+        advanceUntilIdle()
+
+        viewModel.uiState.test {
+            awaitItem()
+            viewModel.onEvent(AppsUiEvent.ImportApkPath("/cache/staged/DemoGuest.apk"))
+            advanceUntilIdle()
+
+            val latest = expectMostRecentItem()
+            assertFalse(latest.isImporting)
+            assertEquals(1, latest.apps.size)
+            assertEquals("com.example.demoguest", latest.apps.single().packageName)
+            val snackbar = assertInstanceOf(AppsSnackbar.Info::class.java, latest.snackbar)
+            assertTrue(snackbar.message.contains("DemoGuest"))
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `maps recoverable package and storage errors to snackbar without triggering banner`() =
+        runTest(testDispatcher) {
+            val controller = FakeSandboxAppController()
+            val viewModel = AppsViewModel(controller, dispatchers)
+            advanceUntilIdle()
+
+            viewModel.onEvent(AppsUiEvent.ImportApkPath(" "))
+            advanceUntilIdle()
+            val validationSnack = assertInstanceOf(
+                AppsSnackbar.RecoverableError::class.java,
+                viewModel.uiState.value.snackbar,
+            )
+            assertInstanceOf(AppError.Validation::class.java, validationSnack.error)
+            assertNull(viewModel.uiState.value.bannerError)
+
+            viewModel.onEvent(AppsUiEvent.DismissSnackbar)
+            assertNull(viewModel.uiState.value.snackbar)
+
+            val packageError = EngineError.Package(
+                packageName = "com.broken.apk",
+                code = "ENG_PKG_ABI_001",
+                message = "Unsupported 32-bit APK",
+            )
+            controller.failNextOperation(packageError)
+            viewModel.onEvent(AppsUiEvent.ImportApkPath("/cache/broken.apk"))
+            advanceUntilIdle()
+
+            val pkgSnack = assertInstanceOf(
+                AppsSnackbar.RecoverableError::class.java,
+                viewModel.uiState.value.snackbar,
+            )
+            assertEquals(packageError, pkgSnack.error)
+            assertNull(viewModel.uiState.value.bannerError)
+
+            val safError = TestFixtures.storageError(location = "content://apk/1", message = "SAF unreadable")
+            viewModel.onEvent(AppsUiEvent.ImportFailed(safError))
+            val safSnack = assertInstanceOf(
+                AppsSnackbar.RecoverableError::class.java,
+                viewModel.uiState.value.snackbar,
+            )
+            assertEquals(safError, safSnack.error)
+        }
+
+    @Test
+    fun `launches and force stops installed app updating running state`() = runTest(testDispatcher) {
+        val app = TestFixtures.virtualApp(packageName = "com.example.guest", isRunning = false)
+        val controller = FakeSandboxAppController(initialApps = listOf(app))
+        val viewModel = AppsViewModel(controller, dispatchers)
+        advanceUntilIdle()
+
+        viewModel.onEvent(AppsUiEvent.LaunchApp(app.packageName))
+        advanceUntilIdle()
+        assertTrue(viewModel.uiState.value.apps.single().isRunning)
+        assertTrue(viewModel.uiState.value.busyPackages.isEmpty())
+        assertInstanceOf(AppsSnackbar.Info::class.java, viewModel.uiState.value.snackbar)
+
+        viewModel.onEvent(AppsUiEvent.ForceStopApp(app.packageName))
+        advanceUntilIdle()
+        assertFalse(viewModel.uiState.value.apps.single().isRunning)
+        assertTrue(viewModel.uiState.value.busyPackages.isEmpty())
+    }
+
+    @Test
+    fun `handles uninstall confirmation and cancellation flows`() = runTest(testDispatcher) {
+        val app = TestFixtures.virtualApp(packageName = "com.example.guest", label = "Guest")
+        val controller = FakeSandboxAppController(initialApps = listOf(app))
+        val viewModel = AppsViewModel(controller, dispatchers)
+        advanceUntilIdle()
+
+        viewModel.onEvent(AppsUiEvent.RequestUninstall(app))
+        assertEquals(app, viewModel.uiState.value.pendingUninstallApp)
+
+        viewModel.onEvent(AppsUiEvent.CancelUninstall)
+        assertNull(viewModel.uiState.value.pendingUninstallApp)
+        assertEquals(1, viewModel.uiState.value.apps.size)
+
+        viewModel.onEvent(AppsUiEvent.RequestUninstall(app))
+        viewModel.onEvent(AppsUiEvent.ConfirmUninstall)
+        advanceUntilIdle()
+
+        assertNull(viewModel.uiState.value.pendingUninstallApp)
+        assertTrue(viewModel.uiState.value.apps.isEmpty())
+        val snackbar = assertInstanceOf(AppsSnackbar.Info::class.java, viewModel.uiState.value.snackbar)
+        assertTrue(snackbar.message.contains("Guest"))
+    }
+
+    @Test
+    fun `maps severe engine errors to persistent banner and supports dismissal`() = runTest(testDispatcher) {
+        val app = TestFixtures.virtualApp(packageName = "com.example.guest")
+        val controller = FakeSandboxAppController(initialApps = listOf(app))
+        val viewModel = AppsViewModel(controller, dispatchers)
+        advanceUntilIdle()
+
+        val binderError = TestFixtures.binderError(message = "AMS proxy detached")
+        controller.setOperationError(SandboxAppOperation.LAUNCH, binderError)
+        viewModel.onEvent(AppsUiEvent.LaunchApp(app.packageName))
+        advanceUntilIdle()
+
+        assertEquals(binderError, viewModel.uiState.value.bannerError)
+
+        viewModel.onEvent(AppsUiEvent.DismissErrorBanner)
+        assertNull(viewModel.uiState.value.bannerError)
+
+        val processError = EngineError.Process(
+            slotIndex = null,
+            packageName = app.packageName,
+            code = "ENG_PROC_SLOTS_FULL",
+            message = "All 16 slots are occupied",
+        )
+        controller.setOperationError(SandboxAppOperation.LAUNCH, processError)
+        viewModel.onEvent(AppsUiEvent.LaunchApp(app.packageName))
+        advanceUntilIdle()
+
+        assertEquals(processError, viewModel.uiState.value.bannerError)
+    }
+
+    @Test
+    fun `catches upstream flow exception into unexpected recoverable error`() = runTest(testDispatcher) {
+        val failingController = object : com.modlab.sandbox.engine.api.SandboxAppController {
+            override fun observeInstalledApps(userId: Int): Flow<List<VirtualApp>> = flow {
+                throw IllegalStateException("sandbox database offline")
+            }
+
+            override suspend fun installFromApkPath(apkPath: String, userId: Int) = error("unused")
+
+            override suspend fun launchApp(packageName: String, userId: Int) = error("unused")
+
+            override suspend fun forceStopApp(packageName: String, userId: Int) = error("unused")
+
+            override suspend fun uninstallApp(packageName: String, userId: Int) = error("unused")
+        }
+        val viewModel = AppsViewModel(failingController, dispatchers)
+        advanceUntilIdle()
+
+        assertFalse(viewModel.uiState.value.isLoading)
+        val errorSnack = assertInstanceOf(
+            AppsSnackbar.RecoverableError::class.java,
+            viewModel.uiState.value.snackbar,
+        )
+        assertInstanceOf(AppError.Unexpected::class.java, errorSnack.error)
+        assertEquals(AppsViewModel.CODE_OBSERVE_APPS_FAILED, errorSnack.error.code)
+    }
+}

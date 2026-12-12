@@ -1,0 +1,284 @@
+package com.modlab.sandbox.feature.modules.components
+
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateIntAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Android
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ContainedLoadingIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.Icon
+import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.SheetValue
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
+import com.modlab.sandbox.core.designsystem.components.ModLabSegmentedListItem
+import com.modlab.sandbox.core.designsystem.theme.ModLabSpacing
+import com.modlab.sandbox.core.model.VirtualApp
+import com.modlab.sandbox.feature.modules.ScopeEditorState
+
+private const val SELECTED_INDICATOR_CORNER_PERCENT = 50
+private const val UNSELECTED_INDICATOR_CORNER_PERCENT = 24
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+fun ModuleScopeBottomSheet(
+    editorState: ScopeEditorState,
+    installedApps: List<VirtualApp>,
+    onToggleTarget: (String) -> Unit,
+    onSelectAll: () -> Unit,
+    onClearAll: () -> Unit,
+    onSave: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden)
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = ModLabSpacing.Medium)
+                .padding(bottom = ModLabSpacing.Large),
+            verticalArrangement = Arrangement.spacedBy(ModLabSpacing.Medium),
+        ) {
+            ScopeSheetHeader(
+                moduleName = editorState.module.name,
+                selectedCount = editorState.selectedPackages.size,
+                totalApps = installedApps.size,
+                onSelectAll = onSelectAll,
+                onClearAll = onClearAll,
+            )
+            ScopeSheetBody(
+                editorState = editorState,
+                installedApps = installedApps,
+                onToggleTarget = onToggleTarget,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            ScopeSheetFooter(
+                isSaving = editorState.isSaving,
+                isLoadingScopes = editorState.isLoadingScopes,
+                onDismiss = onDismiss,
+                onSave = onSave,
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun ScopeSheetHeader(
+    moduleName: String,
+    selectedCount: Int,
+    totalApps: Int,
+    onSelectAll: () -> Unit,
+    onClearAll: () -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(ModLabSpacing.ExtraSmall)) {
+        Text(
+            text = "配置作用范围 · $moduleName",
+            style = MaterialTheme.typography.titleLargeEmphasized,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = "已勾选 $selectedCount / $totalApps 个沙盒应用",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (totalApps > 0) {
+                Row(horizontalArrangement = Arrangement.spacedBy(ModLabSpacing.ExtraSmall)) {
+                    TextButton(onClick = onSelectAll) { Text(text = "全选") }
+                    TextButton(onClick = onClearAll) { Text(text = "清空") }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun ScopeSheetBody(
+    editorState: ScopeEditorState,
+    installedApps: List<VirtualApp>,
+    onToggleTarget: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    when {
+        editorState.isLoadingScopes -> {
+            Column(
+                modifier = modifier
+                    .fillMaxWidth()
+                    .padding(vertical = ModLabSpacing.Large),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(ModLabSpacing.Small),
+            ) {
+                ContainedLoadingIndicator()
+                Text(
+                    text = "正在读取当前模块作用域...",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+
+        installedApps.isEmpty() -> {
+            Surface(
+                modifier = modifier.fillMaxWidth(),
+                shape = MaterialTheme.shapes.medium,
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+            ) {
+                Text(
+                    text = "当前沙盒内暂无已安装应用，请先在「应用」页面导入 APK 后再配置作用域。",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(ModLabSpacing.Medium),
+                )
+            }
+        }
+
+        else -> {
+            LazyColumn(
+                modifier = modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
+            ) {
+                itemsIndexed(
+                    items = installedApps,
+                    key = { _, app -> app.packageName },
+                ) { index, app ->
+                    ScopeAppTargetRow(
+                        app = app,
+                        index = index,
+                        count = installedApps.size,
+                        selected = app.packageName in editorState.selectedPackages,
+                        onToggle = { onToggleTarget(app.packageName) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun ScopeAppTargetRow(app: VirtualApp, index: Int, count: Int, selected: Boolean, onToggle: () -> Unit) {
+    val indicatorCorner by animateIntAsState(
+        targetValue = if (selected) SELECTED_INDICATOR_CORNER_PERCENT else UNSELECTED_INDICATOR_CORNER_PERCENT,
+        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+        label = "scope_indicator_shape",
+    )
+    val indicatorBg by animateColorAsState(
+        targetValue = if (selected) {
+            MaterialTheme.colorScheme.primary
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerHighest
+        },
+        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+        label = "scope_indicator_bg",
+    )
+    val indicatorFg by animateColorAsState(
+        targetValue = if (selected) {
+            MaterialTheme.colorScheme.onPrimary
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        },
+        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+        label = "scope_indicator_fg",
+    )
+
+    ModLabSegmentedListItem(
+        index = index,
+        count = count,
+        onClick = onToggle,
+        leadingContent = {
+            Icon(
+                imageVector = Icons.Rounded.Android,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+            )
+        },
+        supportingContent = {
+            Text(
+                text = app.packageName,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
+        trailingContent = {
+            Surface(
+                shape = RoundedCornerShape(percent = indicatorCorner),
+                color = indicatorBg,
+                contentColor = indicatorFg,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Check,
+                    contentDescription = if (selected) "已选中" else "未选中",
+                    modifier = Modifier.padding(ModLabSpacing.ExtraSmall),
+                )
+            }
+        },
+    ) {
+        Text(
+            text = app.label,
+            style = MaterialTheme.typography.titleMedium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun ScopeSheetFooter(isSaving: Boolean, isLoadingScopes: Boolean, onDismiss: () -> Unit, onSave: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(ModLabSpacing.Small, Alignment.End),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        TextButton(onClick = onDismiss, enabled = !isSaving) {
+            Text(text = "取消")
+        }
+        Button(
+            onClick = onSave,
+            enabled = !isSaving && !isLoadingScopes,
+        ) {
+            if (isSaving) {
+                CircularProgressIndicator(modifier = Modifier.size(ButtonDefaults.IconSize))
+                Spacer(modifier = Modifier.width(ButtonDefaults.IconSpacing))
+            }
+            Text(text = if (isSaving) "保存中..." else "保存作用域")
+        }
+    }
+}
