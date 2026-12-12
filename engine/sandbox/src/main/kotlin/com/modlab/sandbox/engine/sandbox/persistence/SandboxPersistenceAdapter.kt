@@ -12,8 +12,13 @@ import kotlinx.coroutines.flow.Flow
  * Wave 4 binds a Room-backed implementation in `:app` delegating to `core:data` repositories.
  * Pure JVM tests and standalone callers may use [InMemorySandboxPersistenceAdapter].
  */
+@Suppress("TooManyFunctions")
 interface SandboxPersistenceAdapter {
     fun observeApps(userId: Int = VirtualApp.DEFAULT_USER_ID): Flow<AppResult<List<VirtualApp>>>
+
+    fun observeAllApps(): Flow<AppResult<List<VirtualApp>>>
+
+    suspend fun allocateNextUserId(packageName: String): AppResult<Int>
 
     suspend fun getApp(packageName: String, userId: Int = VirtualApp.DEFAULT_USER_ID): AppResult<VirtualApp?>
 
@@ -38,11 +43,15 @@ interface SandboxPersistenceAdapter {
         userId: Int = VirtualApp.DEFAULT_USER_ID,
     ): Flow<AppResult<List<ModuleScope>>>
 
+    fun observeAllScopesForModule(modulePackageName: String): Flow<AppResult<List<ModuleScope>>>
+
     suspend fun replaceScopes(
         modulePackageName: String,
         scopes: List<ModuleScope>,
         userId: Int = VirtualApp.DEFAULT_USER_ID,
     ): AppResult<Unit>
+
+    suspend fun replaceAllScopesForModule(modulePackageName: String, scopes: List<ModuleScope>): AppResult<Unit>
 
     suspend fun getScopesForTarget(
         targetPackageName: String,

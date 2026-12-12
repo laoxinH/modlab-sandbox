@@ -5,6 +5,8 @@ import com.modlab.sandbox.core.common.logging.NoOpModLabLogger
 import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.core.error.EngineError
 import com.modlab.sandbox.core.model.ModuleScope
+import com.modlab.sandbox.core.model.SharedPublicDirectory
+import com.modlab.sandbox.core.model.SharedPublicDirectory.Companion.toAllExemptPrefixes
 import com.modlab.sandbox.core.model.XposedModule
 import com.modlab.sandbox.engine.binder.BinderHealthSnapshot
 import com.modlab.sandbox.engine.binder.BinderInstallReport
@@ -44,6 +46,7 @@ class SandboxHostIpcBridge(
     private val telemetrySink: BootstrapTelemetrySink,
     private val snapshotStore: SandboxLaunchSnapshotStore,
     private val crashLoopBreaker: CrashLoopCircuitBreaker = CrashLoopCircuitBreaker(pathLayout),
+    private val sharedPublicDirsProvider: suspend () -> Set<SharedPublicDirectory> = { emptySet() },
     private val onCrashLoopDetected: (EngineError.Process) -> Unit = {},
     private val logger: ModLabLogger = NoOpModLabLogger,
     private val json: Json = Json { ignoreUnknownKeys = true },
@@ -62,8 +65,9 @@ class SandboxHostIpcBridge(
         if (pkgResult is AppResult.Failure) return pkgResult
         val pkgRecord = (pkgResult as AppResult.Success).data
 
-        val modules = loadEnabledModules()
+        val modules = loadEnabledModulesForTarget(targetPackageName, userId)
         val scopes = loadScopesForTarget(targetPackageName, userId)
+        val exemptPrefixes = loadSharedPublicDirectories().toAllExemptPrefixes(userId).sorted()
         val bundle = GuestLaunchBundle(
             slotIndex = slotIndex,
             sandboxRoot = pathLayout.sandboxRoot,
@@ -72,6 +76,7 @@ class SandboxHostIpcBridge(
             packageRecord = pkgRecord.toDto(),
             moduleCandidates = modules.map { it.toDto() },
             explicitScopes = scopes.map { it.toDto() },
+            exemptIoPrefixes = exemptPrefixes,
             debugLogging = debugLogging,
         )
         snapshotStore.write(bundle)
@@ -151,15 +156,28 @@ class SandboxHostIpcBridge(
         }
     }
 
-    private suspend fun loadEnabledModules(): List<XposedModule> =
-        when (val result = persistence.observeModules().first()) {
+    private suspend fun loadSharedPublicDirectories(): Set<SharedPublicDirectory> =
+        runCatching { sharedPublicDirsProvider() }.getOrElse { cause ->
+            logger.w(TAG, "Failed to read shared public directories preference", emptyMap(), cause)
+            emptySet()
+        }
+
+    private suspend fun loadEnabledModulesForTarget(targetPackageName: String, userId: Int): List<XposedModule> {
+        val enabledModules = when (val result = persistence.observeModules().first()) {
             is AppResult.Success -> result.data.filter { it.isEnabled }
 
             is AppResult.Failure -> {
                 logger.w(TAG, "Failed to read enabled Xposed modules for guest IPC", mapOf("code" to result.error.code))
-                emptyList()
+                return emptyList()
             }
         }
+        return enabledModules.filter { module ->
+            val allScopes = (persistence.observeAllScopesForModule(module.packageName).first() as? AppResult.Success)
+                ?.data
+                .orEmpty()
+            allScopes.isEmpty() || allScopes.any { it.targetPackageName == targetPackageName && it.userId == userId }
+        }
+    }
 
     private suspend fun loadScopesForTarget(targetPackageName: String, userId: Int): List<ModuleScope> =
         when (val result = persistence.getScopesForTarget(targetPackageName, userId)) {

@@ -35,7 +35,7 @@ class ModulesViewModel @Inject constructor(
     private val mutableUiState = MutableStateFlow(ModulesUiState())
     val uiState: StateFlow<ModulesUiState> = mutableUiState.asStateFlow()
 
-    private val cachedScopes = mutableMapOf<String, Set<String>>()
+    private val cachedScopes = mutableMapOf<String, Set<ScopeTargetKey>>()
 
     init {
         observeModules()
@@ -58,7 +58,7 @@ class ModulesViewModel @Inject constructor(
     private fun handleScopeEvent(event: ModulesUiEvent.ScopeEvent) {
         when (event) {
             is ModulesUiEvent.OpenScopeEditor -> openScopeEditor(event.module)
-            is ModulesUiEvent.ToggleScopeTarget -> toggleScopeTarget(event.targetPackageName)
+            is ModulesUiEvent.ToggleScopeTarget -> toggleScopeTarget(event.target)
             ModulesUiEvent.SelectAllScopeTargets -> selectAllScopeTargets()
             ModulesUiEvent.ClearAllScopeTargets -> clearAllScopeTargets()
             ModulesUiEvent.SaveScopes -> saveScopes()
@@ -102,7 +102,7 @@ class ModulesViewModel @Inject constructor(
     private fun observeInstalledApps() {
         viewModelScope.launch(dispatchers.main) {
             appController
-                .observeInstalledApps()
+                .observeAllInstalledApps()
                 .flowOn(dispatchers.io)
                 .catch { cause ->
                     recordError(
@@ -115,7 +115,13 @@ class ModulesViewModel @Inject constructor(
                 }
                 .collect { apps ->
                     mutableUiState.update { state ->
-                        state.copy(installedApps = apps.sortedBy { it.label.lowercase() })
+                        state.copy(
+                            installedApps = apps.sortedWith(
+                                compareBy<VirtualApp> { it.label.lowercase() }
+                                    .thenBy { it.packageName }
+                                    .thenBy { it.userId },
+                            ),
+                        )
                     }
                 }
         }
@@ -168,14 +174,14 @@ class ModulesViewModel @Inject constructor(
             state.copy(
                 scopeEditor = ScopeEditorState(
                     module = module,
-                    selectedPackages = initialSelected,
+                    selectedTargets = initialSelected,
                     isLoadingScopes = true,
                 ),
             )
         }
         viewModelScope.launch(dispatchers.main) {
             val loaded = withContext(dispatchers.io) {
-                moduleRepository.observeScopesForModule(module.packageName).first()
+                moduleRepository.observeAllScopesForModule(module.packageName).first()
             }
             when (loaded) {
                 is AppResult.Success -> applyLoadedScopes(module.packageName, loaded.data)
@@ -196,7 +202,7 @@ class ModulesViewModel @Inject constructor(
     }
 
     private fun applyLoadedScopes(modulePackageName: String, scopes: List<ModuleScope>) {
-        val targetSet = scopes.map { it.targetPackageName }.toSet()
+        val targetSet = scopes.map { ScopeTargetKey(it.targetPackageName, it.userId) }.toSet()
         val effectiveSet = if (targetSet.isNotEmpty() || modulePackageName !in cachedScopes) {
             cachedScopes[modulePackageName] = targetSet
             targetSet
@@ -209,7 +215,7 @@ class ModulesViewModel @Inject constructor(
             if (editor?.module?.packageName == modulePackageName) {
                 state.copy(
                     scopeCounts = updatedCounts,
-                    scopeEditor = editor.copy(selectedPackages = effectiveSet, isLoadingScopes = false),
+                    scopeEditor = editor.copy(selectedTargets = effectiveSet, isLoadingScopes = false),
                 )
             } else {
                 state.copy(scopeCounts = updatedCounts)
@@ -217,30 +223,30 @@ class ModulesViewModel @Inject constructor(
         }
     }
 
-    private fun toggleScopeTarget(targetPackageName: String) {
+    private fun toggleScopeTarget(target: ScopeTargetKey) {
         mutableUiState.update { state ->
             val editor = state.scopeEditor ?: return@update state
-            val updated = if (targetPackageName in editor.selectedPackages) {
-                editor.selectedPackages - targetPackageName
+            val updated = if (target in editor.selectedTargets) {
+                editor.selectedTargets - target
             } else {
-                editor.selectedPackages + targetPackageName
+                editor.selectedTargets + target
             }
-            state.copy(scopeEditor = editor.copy(selectedPackages = updated))
+            state.copy(scopeEditor = editor.copy(selectedTargets = updated))
         }
     }
 
     private fun selectAllScopeTargets() {
         mutableUiState.update { state ->
             val editor = state.scopeEditor ?: return@update state
-            val allTargets = state.installedApps.map { it.packageName }.toSet()
-            state.copy(scopeEditor = editor.copy(selectedPackages = allTargets))
+            val allTargets = state.installedApps.map { ScopeTargetKey(it.packageName, it.userId) }.toSet()
+            state.copy(scopeEditor = editor.copy(selectedTargets = allTargets))
         }
     }
 
     private fun clearAllScopeTargets() {
         mutableUiState.update { state ->
             val editor = state.scopeEditor ?: return@update state
-            state.copy(scopeEditor = editor.copy(selectedPackages = emptySet()))
+            state.copy(scopeEditor = editor.copy(selectedTargets = emptySet()))
         }
     }
 
@@ -248,13 +254,15 @@ class ModulesViewModel @Inject constructor(
         val editor = mutableUiState.value.scopeEditor ?: return
         if (editor.isSaving) return
         val modulePkg = editor.module.packageName
-        val scopes = editor.selectedPackages.sorted().map { targetPkg ->
-            ModuleScope(
-                modulePackageName = modulePkg,
-                targetPackageName = targetPkg,
-                userId = VirtualApp.DEFAULT_USER_ID,
-            )
-        }
+        val scopes = editor.selectedTargets
+            .sortedWith(compareBy<ScopeTargetKey> { it.targetPackageName }.thenBy { it.userId })
+            .map { target ->
+                ModuleScope(
+                    modulePackageName = modulePkg,
+                    targetPackageName = target.targetPackageName,
+                    userId = target.userId,
+                )
+            }
         viewModelScope.launch(dispatchers.main) {
             mutableUiState.update { state ->
                 state.copy(scopeEditor = state.scopeEditor?.copy(isSaving = true))
@@ -264,12 +272,12 @@ class ModulesViewModel @Inject constructor(
             }
             when (result) {
                 is AppResult.Success -> {
-                    cachedScopes[modulePkg] = editor.selectedPackages
+                    cachedScopes[modulePkg] = editor.selectedTargets
                     mutableUiState.update { state ->
                         state.copy(
                             scopeCounts = state.scopeCounts + (modulePkg to scopes.size),
                             scopeEditor = null,
-                            snackbar = ModulesSnackbar.Info("已保存 ${editor.module.name} 作用域 (${scopes.size} 个应用)"),
+                            snackbar = ModulesSnackbar.Info("已保存 ${editor.module.name} 作用域 (${scopes.size} 个实例)"),
                         )
                     }
                 }

@@ -10,6 +10,7 @@ import com.modlab.sandbox.core.data.preferences.UserPreferenceKeys
 import com.modlab.sandbox.core.data.preferences.UserPreferences
 import com.modlab.sandbox.core.data.preferences.toUserPreferences
 import com.modlab.sandbox.core.error.AppResult
+import com.modlab.sandbox.core.model.SharedPublicDirectory
 import kotlinx.coroutines.flow.Flow
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -28,6 +29,8 @@ interface UserPreferencesRepository {
     suspend fun setNativeIoEnabled(enabled: Boolean): AppResult<Unit>
 
     suspend fun setNativeIoDebugLogEnabled(enabled: Boolean): AppResult<Unit>
+
+    suspend fun setSharedPublicDirectoryEnabled(directory: SharedPublicDirectory, enabled: Boolean): AppResult<Unit>
 
     suspend fun resetToDefaults(): AppResult<Unit>
 }
@@ -80,6 +83,20 @@ class DefaultUserPreferencesRepository @Inject constructor(
         keyName = UserPreferenceKeys.NATIVE_IO_DEBUG_LOG_ENABLED.name,
     ) { prefs ->
         prefs[UserPreferenceKeys.NATIVE_IO_DEBUG_LOG_ENABLED] = enabled
+    }
+
+    override suspend fun setSharedPublicDirectoryEnabled(
+        directory: SharedPublicDirectory,
+        enabled: Boolean,
+    ): AppResult<Unit> = editPreferences(
+        keyName = UserPreferenceKeys.SHARED_PUBLIC_DIRECTORIES.name,
+    ) { prefs ->
+        val current = prefs[UserPreferenceKeys.SHARED_PUBLIC_DIRECTORIES].orEmpty()
+        prefs[UserPreferenceKeys.SHARED_PUBLIC_DIRECTORIES] = if (enabled) {
+            current + directory.name
+        } else {
+            current - directory.name
+        }
     }
 
     override suspend fun resetToDefaults(): AppResult<Unit> = editPreferences(keyName = "reset") { prefs ->

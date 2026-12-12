@@ -40,6 +40,7 @@ import com.modlab.sandbox.core.designsystem.components.ModLabSegmentedListItem
 import com.modlab.sandbox.core.designsystem.theme.ModLabSpacing
 import com.modlab.sandbox.core.model.VirtualApp
 import com.modlab.sandbox.feature.modules.ScopeEditorState
+import com.modlab.sandbox.feature.modules.ScopeTargetKey
 
 private const val SELECTED_INDICATOR_CORNER_PERCENT = 50
 private const val UNSELECTED_INDICATOR_CORNER_PERCENT = 24
@@ -49,7 +50,7 @@ private const val UNSELECTED_INDICATOR_CORNER_PERCENT = 24
 fun ModuleScopeBottomSheet(
     editorState: ScopeEditorState,
     installedApps: List<VirtualApp>,
-    onToggleTarget: (String) -> Unit,
+    onToggleTarget: (ScopeTargetKey) -> Unit,
     onSelectAll: () -> Unit,
     onClearAll: () -> Unit,
     onSave: () -> Unit,
@@ -70,7 +71,7 @@ fun ModuleScopeBottomSheet(
         ) {
             ScopeSheetHeader(
                 moduleName = editorState.module.name,
-                selectedCount = editorState.selectedPackages.size,
+                selectedCount = editorState.selectedTargets.size,
                 totalApps = installedApps.size,
                 onSelectAll = onSelectAll,
                 onClearAll = onClearAll,
@@ -132,7 +133,7 @@ private fun ScopeSheetHeader(
 private fun ScopeSheetBody(
     editorState: ScopeEditorState,
     installedApps: List<VirtualApp>,
-    onToggleTarget: (String) -> Unit,
+    onToggleTarget: (ScopeTargetKey) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     when {
@@ -175,14 +176,15 @@ private fun ScopeSheetBody(
             ) {
                 itemsIndexed(
                     items = installedApps,
-                    key = { _, app -> app.packageName },
+                    key = { _, app -> app.instanceKey },
                 ) { index, app ->
+                    val targetKey = ScopeTargetKey(app.packageName, app.userId)
                     ScopeAppTargetRow(
                         app = app,
                         index = index,
                         count = installedApps.size,
-                        selected = app.packageName in editorState.selectedPackages,
-                        onToggle = { onToggleTarget(app.packageName) },
+                        selected = targetKey in editorState.selectedTargets,
+                        onToggle = { onToggleTarget(targetKey) },
                     )
                 }
             }
@@ -229,8 +231,13 @@ private fun ScopeAppTargetRow(app: VirtualApp, index: Int, count: Int, selected:
             )
         },
         supportingContent = {
+            val instanceTag = if (app.isClone) {
+                app.displayAlias ?: "分身 ${app.userId}"
+            } else {
+                "主应用"
+            }
             Text(
-                text = app.packageName,
+                text = "$instanceTag · ${app.packageName}",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,

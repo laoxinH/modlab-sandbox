@@ -8,6 +8,7 @@ import com.modlab.sandbox.core.designsystem.components.ModLabErrorFormatter
 import com.modlab.sandbox.core.error.AppError
 import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.core.error.ModLabError
+import com.modlab.sandbox.core.model.SharedPublicDirectory
 import com.modlab.sandbox.core.testing.FakeEngineDiagnosticsProvider
 import com.modlab.sandbox.core.testing.TestDispatcherProvider
 import com.modlab.sandbox.engine.api.EngineHealthSnapshot
@@ -203,6 +204,30 @@ class SettingsViewModelTest {
             assertEquals(writeError, viewModel.uiState.value.bannerError)
             assertEquals(ModLabErrorFormatter.toSnackbarMessage(writeError), viewModel.uiState.value.snackbarMessage)
         }
+
+    @Test
+    fun `public storage directory toggles and permission state update ui state`() = runTest(testDispatcher) {
+        val viewModel = SettingsViewModel(fakePreferencesRepository, fakeDiagnosticsProvider, dispatchers)
+        advanceUntilIdle()
+
+        viewModel.onEvent(SettingsUiEvent.RefreshStoragePermission(true))
+        viewModel.onEvent(SettingsUiEvent.SetSharedPublicDirectoryEnabled(SharedPublicDirectory.DOWNLOAD, true))
+        viewModel.onEvent(SettingsUiEvent.SetSharedPublicDirectoryEnabled(SharedPublicDirectory.DCIM, true))
+        advanceUntilIdle()
+
+        assertTrue(viewModel.uiState.value.hasAllFilesAccess)
+        assertEquals(
+            setOf(SharedPublicDirectory.DOWNLOAD, SharedPublicDirectory.DCIM),
+            viewModel.uiState.value.preferences.sharedPublicDirectories,
+        )
+
+        viewModel.onEvent(SettingsUiEvent.SetSharedPublicDirectoryEnabled(SharedPublicDirectory.DOWNLOAD, false))
+        advanceUntilIdle()
+        assertEquals(
+            setOf(SharedPublicDirectory.DCIM),
+            viewModel.uiState.value.preferences.sharedPublicDirectories,
+        )
+    }
 }
 
 private class InMemoryUserPreferencesRepository : UserPreferencesRepository {
@@ -231,6 +256,14 @@ private class InMemoryUserPreferencesRepository : UserPreferencesRepository {
 
     override suspend fun setNativeIoDebugLogEnabled(enabled: Boolean): AppResult<Unit> =
         mutate { copy(nativeIoDebugLogEnabled = enabled) }
+
+    override suspend fun setSharedPublicDirectoryEnabled(
+        directory: SharedPublicDirectory,
+        enabled: Boolean,
+    ): AppResult<Unit> = mutate {
+        val next = if (enabled) sharedPublicDirectories + directory else sharedPublicDirectories - directory
+        copy(sharedPublicDirectories = next)
+    }
 
     override suspend fun resetToDefaults(): AppResult<Unit> = mutate { UserPreferences() }
 

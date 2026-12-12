@@ -38,6 +38,7 @@ import com.modlab.sandbox.core.designsystem.theme.ModLabTheme
 import com.modlab.sandbox.engine.api.EngineHealthSnapshot
 import com.modlab.sandbox.feature.settings.components.AppearanceSettingsSection
 import com.modlab.sandbox.feature.settings.components.EngineSettingsSection
+import com.modlab.sandbox.feature.settings.components.PublicStorageSettingsSection
 import com.modlab.sandbox.feature.settings.components.RuntimeAboutSection
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
@@ -47,6 +48,7 @@ fun SettingsScreen(
     snackbarHostState: SnackbarHostState,
     onEvent: (SettingsUiEvent) -> Unit,
     onNavigateToDiagnostics: () -> Unit,
+    onRequestStoragePermission: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
@@ -79,6 +81,7 @@ fun SettingsScreen(
             uiState = uiState,
             onEvent = onEvent,
             onNavigateToDiagnostics = onNavigateToDiagnostics,
+            onRequestStoragePermission = onRequestStoragePermission,
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding),
@@ -92,6 +95,7 @@ private fun SettingsContentList(
     uiState: SettingsUiState,
     onEvent: (SettingsUiEvent) -> Unit,
     onNavigateToDiagnostics: () -> Unit,
+    onRequestStoragePermission: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     LazyColumn(
@@ -132,6 +136,15 @@ private fun SettingsContentList(
                 preferences = uiState.preferences,
                 isUpdating = uiState.isUpdating,
                 onEvent = onEvent,
+            )
+        }
+        item(key = "public_storage_section") {
+            PublicStorageSettingsSection(
+                preferences = uiState.preferences,
+                hasAllFilesAccess = uiState.hasAllFilesAccess,
+                isUpdating = uiState.isUpdating,
+                onEvent = onEvent,
+                onRequestStoragePermission = onRequestStoragePermission,
             )
         }
         item(key = "runtime_about_section") {

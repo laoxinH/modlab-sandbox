@@ -15,6 +15,7 @@ fun VirtualAppEntity.toDomain(isRunning: Boolean = false): VirtualApp = VirtualA
     versionCode = versionCode,
     userId = userId,
     isRunning = isRunning,
+    displayAlias = displayAlias,
 )
 
 fun VirtualApp.toEntity(installedAtMs: Long = 0L): VirtualAppEntity = VirtualAppEntity(
@@ -24,6 +25,7 @@ fun VirtualApp.toEntity(installedAtMs: Long = 0L): VirtualAppEntity = VirtualApp
     versionName = versionName,
     versionCode = versionCode,
     installedAtMs = installedAtMs,
+    displayAlias = displayAlias,
 )
 
 fun XposedModuleEntity.toDomain(): XposedModule = XposedModule(

@@ -157,13 +157,13 @@ class AppsViewModelTest {
         viewModel.onEvent(AppsUiEvent.LaunchApp(app.packageName))
         advanceUntilIdle()
         assertTrue(viewModel.uiState.value.apps.single().isRunning)
-        assertTrue(viewModel.uiState.value.busyPackages.isEmpty())
+        assertTrue(viewModel.uiState.value.busyInstances.isEmpty())
         assertInstanceOf(AppsSnackbar.Info::class.java, viewModel.uiState.value.snackbar)
 
         viewModel.onEvent(AppsUiEvent.ForceStopApp(app.packageName))
         advanceUntilIdle()
         assertFalse(viewModel.uiState.value.apps.single().isRunning)
-        assertTrue(viewModel.uiState.value.busyPackages.isEmpty())
+        assertTrue(viewModel.uiState.value.busyInstances.isEmpty())
     }
 
     @Test
@@ -227,11 +227,32 @@ class AppsViewModelTest {
                 throw IllegalStateException("sandbox database offline")
             }
 
+            override fun observeAllInstalledApps(): Flow<List<VirtualApp>> = flow {
+                throw IllegalStateException("sandbox database offline")
+            }
+
             override suspend fun installFromApkPath(apkPath: String, userId: Int) = error("unused")
 
             override suspend fun listHostInstalledApps(includeSystemApps: Boolean, userId: Int) = error("unused")
 
             override suspend fun installFromHostPackage(packageName: String, userId: Int) = error("unused")
+
+            override suspend fun createAppClone(packageName: String, sourceUserId: Int, displayAlias: String?) =
+                error("unused")
+
+            override suspend fun exportAppDataBackup(
+                packageName: String,
+                userId: Int,
+                outputZipPath: String,
+                onProgress: (Float) -> Unit,
+            ) = error("unused")
+
+            override suspend fun restoreAppDataBackup(
+                packageName: String,
+                userId: Int,
+                inputZipPath: String,
+                onProgress: (Float) -> Unit,
+            ) = error("unused")
 
             override suspend fun launchApp(packageName: String, userId: Int) = error("unused")
 
@@ -340,5 +361,42 @@ class AppsViewModelTest {
         val importErr = assertInstanceOf(EngineError.Package::class.java, viewModel.uiState.value.hostPicker.error)
         assertEquals("ENG_PKG_HOST_NOT_FOUND", importErr.code)
         assertFalse(viewModel.uiState.value.isImporting)
+    }
+
+    @Test
+    fun `creates multi-instance clone and runs export and restore backup flows`() = runTest(testDispatcher) {
+        val primary = TestFixtures.virtualApp(packageName = "com.guest.demo", label = "Demo", userId = 0)
+        val controller = FakeSandboxAppController(initialApps = listOf(primary))
+        val viewModel = AppsViewModel(controller, dispatchers)
+        advanceUntilIdle()
+
+        viewModel.onEvent(AppsUiEvent.RequestCreateClone(primary))
+        assertEquals(primary, viewModel.uiState.value.pendingCloneSourceApp)
+        viewModel.onEvent(AppsUiEvent.ConfirmCreateClone(displayAlias = "工作号"))
+        advanceUntilIdle()
+
+        assertNull(viewModel.uiState.value.pendingCloneSourceApp)
+        assertEquals(2, viewModel.uiState.value.apps.size)
+        val clone = viewModel.uiState.value.apps.first { it.userId == 1 }
+        assertEquals("工作号", clone.displayAlias)
+
+        viewModel.onEvent(AppsUiEvent.LaunchApp(clone.packageName, clone.userId))
+        advanceUntilIdle()
+        assertTrue(viewModel.uiState.value.apps.first { it.userId == 1 }.isRunning)
+        assertFalse(viewModel.uiState.value.apps.first { it.userId == 0 }.isRunning)
+
+        viewModel.onEvent(AppsUiEvent.ExportAppData(clone, "/tmp/demo_u1.zip"))
+        advanceUntilIdle()
+        assertNull(viewModel.uiState.value.backupProgress)
+        val exportSnack = assertInstanceOf(AppsSnackbar.Info::class.java, viewModel.uiState.value.snackbar)
+        assertTrue(exportSnack.message.contains("已备份"))
+
+        viewModel.onEvent(AppsUiEvent.RequestRestoreBackup(primary))
+        assertEquals(primary, viewModel.uiState.value.pendingRestoreConfirmApp)
+        viewModel.onEvent(AppsUiEvent.RestoreAppData(primary, "/tmp/demo_u1.zip"))
+        advanceUntilIdle()
+        assertNull(viewModel.uiState.value.pendingRestoreConfirmApp)
+        val restoreSnack = assertInstanceOf(AppsSnackbar.Info::class.java, viewModel.uiState.value.snackbar)
+        assertTrue(restoreSnack.message.contains("已恢复"))
     }
 }

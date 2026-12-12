@@ -9,6 +9,7 @@ import com.modlab.sandbox.core.data.preferences.ThemeMode
 import com.modlab.sandbox.core.data.preferences.UserPreferences
 import com.modlab.sandbox.core.error.AppError
 import com.modlab.sandbox.core.error.AppResult
+import com.modlab.sandbox.core.model.SharedPublicDirectory
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -95,6 +96,51 @@ class UserPreferencesRepositoryTest {
 
             assertEquals(AppResult.Success(Unit), repo.resetToDefaults())
             assertEquals(AppResult.Success(UserPreferences()), awaitItem())
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `real DataStore persists shared public directory toggles`(@TempDir tempDir: File) = runTest {
+        val dispatcher = UnconfinedTestDispatcher(testScheduler)
+        val repo = createTempRepository(tempDir, "shared_dirs.preferences_pb", backgroundScope, dispatcher)
+        repo.observePreferences().test {
+            assertEquals(AppResult.Success(UserPreferences()), awaitItem())
+
+            assertEquals(
+                AppResult.Success(Unit),
+                repo.setSharedPublicDirectoryEnabled(SharedPublicDirectory.DOWNLOAD, true),
+            )
+            assertEquals(
+                AppResult.Success(
+                    UserPreferences(sharedPublicDirectories = setOf(SharedPublicDirectory.DOWNLOAD)),
+                ),
+                awaitItem(),
+            )
+
+            assertEquals(
+                AppResult.Success(Unit),
+                repo.setSharedPublicDirectoryEnabled(SharedPublicDirectory.DCIM, true),
+            )
+            assertEquals(
+                AppResult.Success(
+                    UserPreferences(
+                        sharedPublicDirectories = setOf(SharedPublicDirectory.DOWNLOAD, SharedPublicDirectory.DCIM),
+                    ),
+                ),
+                awaitItem(),
+            )
+
+            assertEquals(
+                AppResult.Success(Unit),
+                repo.setSharedPublicDirectoryEnabled(SharedPublicDirectory.DOWNLOAD, false),
+            )
+            assertEquals(
+                AppResult.Success(
+                    UserPreferences(sharedPublicDirectories = setOf(SharedPublicDirectory.DCIM)),
+                ),
+                awaitItem(),
+            )
             cancelAndIgnoreRemainingEvents()
         }
     }

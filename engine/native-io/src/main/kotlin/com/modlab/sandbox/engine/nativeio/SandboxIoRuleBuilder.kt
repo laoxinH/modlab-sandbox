@@ -137,12 +137,15 @@ class SandboxIoRuleBuilder {
             val pkg = config.guestPackageName
             val userId = config.userId
             addRule("/data/data/$pkg", config.guestDataDir)
+            addRule("/data/user/0/$pkg", config.guestDataDir)
             addRule("/data/user/$userId/$pkg", config.guestDataDir)
             config.guestDeDataDir?.let { deDir ->
+                addRule("/data/user_de/0/$pkg", deDir)
                 addRule("/data/user_de/$userId/$pkg", deDir)
             }
             config.guestNativeLibDir?.let { libDir ->
                 addRule("/data/data/$pkg/lib", libDir)
+                addRule("/data/user/0/$pkg/lib", libDir)
                 addRule("/data/user/$userId/$pkg/lib", libDir)
             }
         }
@@ -153,11 +156,13 @@ class SandboxIoRuleBuilder {
                 val userId = config.userId
                 config.guestExternalStorageDir?.let { extRoot ->
                     addRule("/sdcard", extRoot)
+                    addRule("/storage/emulated/0", extRoot)
                     addRule("/storage/emulated/$userId", extRoot)
                     addRule("/storage/self/primary", extRoot)
                 }
                 config.guestExternalDataDir?.let { extData ->
                     addRule("/sdcard/Android/data/$pkg", extData)
+                    addRule("/storage/emulated/0/Android/data/$pkg", extData)
                     addRule("/storage/emulated/$userId/Android/data/$pkg", extData)
                     addRule("/storage/self/primary/Android/data/$pkg", extData)
                 }
@@ -168,6 +173,8 @@ class SandboxIoRuleBuilder {
             val userId = config.userId
             config.profilesDir?.let { profiles ->
                 val base = IoPathMatcher.normalizePath(profiles)
+                addRule("/data/misc/profiles/cur/0/$pkg", "$base/cur/$userId/$pkg")
+                addRule("/data/misc/profiles/ref/0/$pkg", "$base/ref/$userId/$pkg")
                 addRule("/data/misc/profiles/cur/$userId/$pkg", "$base/cur/$userId/$pkg")
                 addRule("/data/misc/profiles/ref/$userId/$pkg", "$base/ref/$userId/$pkg")
             }

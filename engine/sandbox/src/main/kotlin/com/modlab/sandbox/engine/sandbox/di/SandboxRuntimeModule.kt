@@ -7,6 +7,7 @@ import android.os.Process
 import android.widget.Toast
 import com.modlab.sandbox.core.common.logging.ModLabLogger
 import com.modlab.sandbox.core.common.reflection.HiddenApiReflector
+import com.modlab.sandbox.engine.sandbox.backup.SandboxDataBackupManager
 import com.modlab.sandbox.engine.sandbox.bootstrap.ActivityThreadStateBinder
 import com.modlab.sandbox.engine.sandbox.bootstrap.AndroidActivityThreadBindingAdapter
 import com.modlab.sandbox.engine.sandbox.bootstrap.BootstrapTelemetrySink
@@ -23,6 +24,7 @@ import com.modlab.sandbox.engine.sandbox.ipc.SandboxLaunchSnapshotPublisher
 import com.modlab.sandbox.engine.sandbox.ipc.SandboxLaunchSnapshotStore
 import com.modlab.sandbox.engine.sandbox.path.SandboxPathLayout
 import com.modlab.sandbox.engine.sandbox.persistence.SandboxPersistenceAdapter
+import com.modlab.sandbox.engine.sandbox.persistence.SharedPublicDirectoriesProvider
 import com.modlab.sandbox.engine.sandbox.pkg.VirtualComponentResolver
 import com.modlab.sandbox.engine.sandbox.pkg.VirtualPackageStore
 import com.modlab.sandbox.engine.sandbox.process.SandboxCoreCoordinator
@@ -49,6 +51,11 @@ object SandboxRuntimeModule {
     @Singleton
     fun provideSandboxLaunchSnapshotStore(pathLayout: SandboxPathLayout): SandboxLaunchSnapshotStore =
         SandboxLaunchSnapshotStore(pathLayout)
+
+    @Provides
+    @Singleton
+    fun provideSandboxDataBackupManager(pathLayout: SandboxPathLayout): SandboxDataBackupManager =
+        SandboxDataBackupManager(pathLayout)
 
     @Provides
     @Singleton
@@ -79,6 +86,7 @@ object SandboxRuntimeModule {
         telemetrySink: BootstrapTelemetrySink,
         snapshotStore: SandboxLaunchSnapshotStore,
         crashLoopBreaker: CrashLoopCircuitBreaker,
+        sharedDirsProvider: SharedPublicDirectoriesProvider,
         logger: ModLabLogger,
     ): SandboxHostIpcBridge = SandboxHostIpcBridge(
         hostPackageName = context.packageName,
@@ -91,6 +99,7 @@ object SandboxRuntimeModule {
         telemetrySink = telemetrySink,
         snapshotStore = snapshotStore,
         crashLoopBreaker = crashLoopBreaker,
+        sharedPublicDirsProvider = sharedDirsProvider::getSharedDirectories,
         onCrashLoopDetected = { error ->
             Handler(Looper.getMainLooper()).post {
                 Toast.makeText(context, error.message, Toast.LENGTH_LONG).show()

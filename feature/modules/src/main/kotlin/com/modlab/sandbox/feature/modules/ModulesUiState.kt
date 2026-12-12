@@ -27,9 +27,12 @@ sealed interface ModulesSnackbar {
 }
 
 @Immutable
+data class ScopeTargetKey(val targetPackageName: String, val userId: Int = VirtualApp.DEFAULT_USER_ID)
+
+@Immutable
 data class ScopeEditorState(
     val module: XposedModule,
-    val selectedPackages: Set<String> = emptySet(),
+    val selectedTargets: Set<ScopeTargetKey> = emptySet(),
     val isLoadingScopes: Boolean = false,
     val isSaving: Boolean = false,
 )
@@ -94,7 +97,7 @@ sealed interface ModulesUiEvent {
 
     data class OpenScopeEditor(val module: XposedModule) : ScopeEvent
 
-    data class ToggleScopeTarget(val targetPackageName: String) : ScopeEvent
+    data class ToggleScopeTarget(val target: ScopeTargetKey) : ScopeEvent
 
     data object SelectAllScopeTargets : ScopeEvent
 

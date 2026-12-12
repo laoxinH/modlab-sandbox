@@ -24,6 +24,8 @@ data class VirtualAppEntity(
     val versionCode: Long,
     @ColumnInfo(name = "installed_at_ms")
     val installedAtMs: Long = 0L,
+    @ColumnInfo(name = "display_alias")
+    val displayAlias: String? = null,
 )
 
 @Entity(tableName = "xposed_modules")

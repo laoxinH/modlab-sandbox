@@ -3,6 +3,8 @@ package com.modlab.sandbox.engine.api
 import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.core.model.HostInstalledApp
 import com.modlab.sandbox.core.model.ModuleScope
+import com.modlab.sandbox.core.model.SandboxBackupSummary
+import com.modlab.sandbox.core.model.SandboxRestoreSummary
 import com.modlab.sandbox.core.model.VirtualApp
 import com.modlab.sandbox.core.model.XposedModule
 import kotlinx.coroutines.flow.Flow
@@ -20,6 +22,8 @@ data class EngineHealthSnapshot(
 interface SandboxAppController {
     fun observeInstalledApps(userId: Int = VirtualApp.DEFAULT_USER_ID): Flow<List<VirtualApp>>
 
+    fun observeAllInstalledApps(): Flow<List<VirtualApp>>
+
     suspend fun installFromApkPath(apkPath: String, userId: Int = VirtualApp.DEFAULT_USER_ID): AppResult<VirtualApp>
 
     suspend fun listHostInstalledApps(
@@ -31,6 +35,26 @@ interface SandboxAppController {
         packageName: String,
         userId: Int = VirtualApp.DEFAULT_USER_ID,
     ): AppResult<VirtualApp>
+
+    suspend fun createAppClone(
+        packageName: String,
+        sourceUserId: Int = VirtualApp.DEFAULT_USER_ID,
+        displayAlias: String? = null,
+    ): AppResult<VirtualApp>
+
+    suspend fun exportAppDataBackup(
+        packageName: String,
+        userId: Int = VirtualApp.DEFAULT_USER_ID,
+        outputZipPath: String,
+        onProgress: (Float) -> Unit = {},
+    ): AppResult<SandboxBackupSummary>
+
+    suspend fun restoreAppDataBackup(
+        packageName: String,
+        userId: Int = VirtualApp.DEFAULT_USER_ID,
+        inputZipPath: String,
+        onProgress: (Float) -> Unit = {},
+    ): AppResult<SandboxRestoreSummary>
 
     suspend fun launchApp(packageName: String, userId: Int = VirtualApp.DEFAULT_USER_ID): AppResult<Unit>
 

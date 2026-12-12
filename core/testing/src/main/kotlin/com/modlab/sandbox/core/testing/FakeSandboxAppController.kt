@@ -5,6 +5,8 @@ import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.core.error.EngineError
 import com.modlab.sandbox.core.error.ModLabError
 import com.modlab.sandbox.core.model.HostInstalledApp
+import com.modlab.sandbox.core.model.SandboxBackupSummary
+import com.modlab.sandbox.core.model.SandboxRestoreSummary
 import com.modlab.sandbox.core.model.VirtualApp
 import com.modlab.sandbox.engine.api.SandboxAppController
 import kotlinx.coroutines.flow.Flow
@@ -17,6 +19,9 @@ enum class SandboxAppOperation {
     INSTALL,
     LIST_HOST_APPS,
     INSTALL_HOST_PACKAGE,
+    CREATE_CLONE,
+    EXPORT_BACKUP,
+    RESTORE_BACKUP,
     LAUNCH,
     FORCE_STOP,
     UNINSTALL,
@@ -24,6 +29,7 @@ enum class SandboxAppOperation {
 
 data class RecordedAppCall(val operation: SandboxAppOperation, val target: String, val userId: Int)
 
+@Suppress("TooManyFunctions")
 class FakeSandboxAppController(
     initialApps: List<VirtualApp> = emptyList(),
     initialHostApps: List<HostInstalledApp> = emptyList(),
@@ -39,6 +45,14 @@ class FakeSandboxAppController(
 
     override fun observeInstalledApps(userId: Int): Flow<List<VirtualApp>> =
         appsState.map { apps -> apps.filter { it.userId == userId } }
+
+    override fun observeAllInstalledApps(): Flow<List<VirtualApp>> = appsState.map { apps ->
+        apps.sortedWith(
+            compareBy<VirtualApp> {
+                it.label.lowercase()
+            }.thenBy { it.packageName }.thenBy { it.userId },
+        )
+    }
 
     override suspend fun installFromApkPath(apkPath: String, userId: Int): AppResult<VirtualApp> {
         calls += RecordedAppCall(SandboxAppOperation.INSTALL, apkPath, userId)
@@ -99,6 +113,109 @@ class FakeSandboxAppController(
             current.filterNot { it.packageName == installed.packageName && it.userId == userId } + installed
         }
         return AppResult.Success(installed)
+    }
+
+    override suspend fun createAppClone(
+        packageName: String,
+        sourceUserId: Int,
+        displayAlias: String?,
+    ): AppResult<VirtualApp> {
+        calls += RecordedAppCall(SandboxAppOperation.CREATE_CLONE, packageName, sourceUserId)
+        val injected = errorInjector.consumeError(SandboxAppOperation.CREATE_CLONE)
+        val source = appsState.value.firstOrNull { it.packageName == packageName && it.userId == sourceUserId }
+        val existingUsers = appsState.value.filter { it.packageName == packageName }.map { it.userId }.toSet()
+        val nextUserId = (1..VirtualApp.MAX_CLONES_PER_PACKAGE).firstOrNull { it !in existingUsers }
+        return when {
+            injected != null -> AppResult.Failure(injected)
+
+            source == null -> AppResult.Failure(
+                EngineError.Package(
+                    packageName = packageName,
+                    code = "ENG_PKG_NOT_FOUND",
+                    message = "Source app $packageName is not installed for user $sourceUserId",
+                ),
+            )
+
+            nextUserId == null -> AppResult.Failure(
+                AppError.Validation(
+                    field = "userId",
+                    code = "APP_VALID_CLONE_LIMIT",
+                    message = "Clone limit reached for $packageName",
+                ),
+            )
+
+            else -> {
+                val clone = source.copy(
+                    userId = nextUserId,
+                    isRunning = false,
+                    displayAlias = displayAlias?.trim()?.ifBlank { null },
+                )
+                appsState.update { current -> current + clone }
+                AppResult.Success(clone)
+            }
+        }
+    }
+
+    override suspend fun exportAppDataBackup(
+        packageName: String,
+        userId: Int,
+        outputZipPath: String,
+        onProgress: (Float) -> Unit,
+    ): AppResult<SandboxBackupSummary> {
+        calls += RecordedAppCall(SandboxAppOperation.EXPORT_BACKUP, "$packageName->$outputZipPath", userId)
+        errorInjector.consumeError(SandboxAppOperation.EXPORT_BACKUP)?.let { return AppResult.Failure(it) }
+        if (appsState.value.none { it.packageName == packageName && it.userId == userId }) {
+            return AppResult.Failure(
+                EngineError.Package(
+                    packageName = packageName,
+                    code = "ENG_PKG_NOT_FOUND",
+                    message = "App $packageName is not installed for user $userId",
+                ),
+            )
+        }
+        onProgress(0.5f)
+        updateRunningState(packageName, userId, running = false)
+        onProgress(1.0f)
+        return AppResult.Success(
+            SandboxBackupSummary(
+                packageName = packageName,
+                userId = userId,
+                fileCount = 3,
+                totalBytes = 4096L,
+                exportedAtMs = System.currentTimeMillis(),
+            ),
+        )
+    }
+
+    override suspend fun restoreAppDataBackup(
+        packageName: String,
+        userId: Int,
+        inputZipPath: String,
+        onProgress: (Float) -> Unit,
+    ): AppResult<SandboxRestoreSummary> {
+        calls += RecordedAppCall(SandboxAppOperation.RESTORE_BACKUP, "$packageName<-$inputZipPath", userId)
+        errorInjector.consumeError(SandboxAppOperation.RESTORE_BACKUP)?.let { return AppResult.Failure(it) }
+        if (appsState.value.none { it.packageName == packageName && it.userId == userId }) {
+            return AppResult.Failure(
+                EngineError.Package(
+                    packageName = packageName,
+                    code = "ENG_PKG_NOT_FOUND",
+                    message = "App $packageName is not installed for user $userId",
+                ),
+            )
+        }
+        onProgress(0.5f)
+        updateRunningState(packageName, userId, running = false)
+        onProgress(1.0f)
+        return AppResult.Success(
+            SandboxRestoreSummary(
+                packageName = packageName,
+                sourceUserId = VirtualApp.DEFAULT_USER_ID,
+                targetUserId = userId,
+                restoredFileCount = 3,
+                restoredBytes = 4096L,
+            ),
+        )
     }
 
     override suspend fun launchApp(packageName: String, userId: Int): AppResult<Unit> {

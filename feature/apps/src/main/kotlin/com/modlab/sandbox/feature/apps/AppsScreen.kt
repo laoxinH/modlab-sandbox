@@ -26,8 +26,11 @@ import com.modlab.sandbox.core.model.VirtualApp
 import com.modlab.sandbox.feature.apps.components.AppsFloatingToolbar
 import com.modlab.sandbox.feature.apps.components.AppsListContent
 import com.modlab.sandbox.feature.apps.components.AppsLoadingState
+import com.modlab.sandbox.feature.apps.components.BackupProgressDialog
+import com.modlab.sandbox.feature.apps.components.CreateCloneDialog
 import com.modlab.sandbox.feature.apps.components.HostAppPickerSheet
 import com.modlab.sandbox.feature.apps.components.ImportSourceSheet
+import com.modlab.sandbox.feature.apps.components.RestoreBackupConfirmDialog
 import com.modlab.sandbox.feature.apps.components.UninstallAppDialog
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
@@ -36,6 +39,8 @@ fun AppsScreen(
     uiState: AppsUiState,
     onEvent: (AppsUiEvent) -> Unit,
     onRequestImportApk: () -> Unit,
+    onRequestExportBackup: (VirtualApp) -> Unit = {},
+    onConfirmRestoreBackupPicker: (VirtualApp) -> Unit = {},
     onNavigateToDiagnostics: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -74,6 +79,7 @@ fun AppsScreen(
                     uiState = uiState,
                     onEvent = onEvent,
                     onRequestImportApk = { onEvent(AppsUiEvent.OpenImportSourceChooser) },
+                    onRequestExportBackup = onRequestExportBackup,
                     onNavigateToDiagnostics = onNavigateToDiagnostics,
                 )
             }
@@ -97,6 +103,7 @@ fun AppsScreen(
         uiState = uiState,
         onEvent = onEvent,
         onRequestImportApk = onRequestImportApk,
+        onConfirmRestoreBackupPicker = onConfirmRestoreBackupPicker,
         onNavigateToDiagnostics = onNavigateToDiagnostics,
     )
 }
@@ -106,6 +113,7 @@ private fun AppsModalOverlays(
     uiState: AppsUiState,
     onEvent: (AppsUiEvent) -> Unit,
     onRequestImportApk: () -> Unit,
+    onConfirmRestoreBackupPicker: (VirtualApp) -> Unit,
     onNavigateToDiagnostics: () -> Unit,
 ) {
     if (uiState.isImportSourceSheetOpen) {
@@ -139,6 +147,29 @@ private fun AppsModalOverlays(
             onConfirm = { onEvent(AppsUiEvent.ConfirmUninstall) },
             onDismiss = { onEvent(AppsUiEvent.CancelUninstall) },
         )
+    }
+
+    uiState.pendingCloneSourceApp?.let { sourceApp ->
+        CreateCloneDialog(
+            sourceApp = sourceApp,
+            onConfirm = { alias -> onEvent(AppsUiEvent.ConfirmCreateClone(alias)) },
+            onDismiss = { onEvent(AppsUiEvent.CancelCreateClone) },
+        )
+    }
+
+    uiState.pendingRestoreConfirmApp?.let { targetApp ->
+        RestoreBackupConfirmDialog(
+            app = targetApp,
+            onConfirm = {
+                onEvent(AppsUiEvent.CancelRestoreBackup)
+                onConfirmRestoreBackupPicker(targetApp)
+            },
+            onDismiss = { onEvent(AppsUiEvent.CancelRestoreBackup) },
+        )
+    }
+
+    uiState.backupProgress?.let { progressState ->
+        BackupProgressDialog(state = progressState)
     }
 }
 

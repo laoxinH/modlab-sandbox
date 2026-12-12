@@ -12,6 +12,7 @@ import com.modlab.sandbox.engine.sandbox.pkg.ApkPackageParser
 import com.modlab.sandbox.engine.sandbox.pkg.NativeLibExtractor
 import com.modlab.sandbox.engine.sandbox.pkg.VirtualPackageRecord
 import java.io.File
+import java.nio.file.Files
 
 /**
  * Handles APK staging, split APK copying, sandbox directory provisioning, `arm64-v8a` library
@@ -21,6 +22,7 @@ class SandboxPackageInstaller(
     val pathLayout: SandboxPathLayout,
     private val apkPackageParser: ApkPackageParser,
     private val nativeLibExtractor: NativeLibExtractor = NativeLibExtractor(),
+    private val linkOrCopyFile: (source: File, dest: File) -> Unit = ::defaultHardLinkOrCopy,
 ) {
     fun stageAndInstall(
         sourceApkPath: String,
@@ -50,6 +52,114 @@ class SandboxPackageInstaller(
         val baseApk = pathLayout.baseApkPath(userId, packageName)
         val splits = AndroidApkPackageParser.discoverSplitApks(baseApk)
         return apkPackageParser.parseArchive(baseApk, splits, userId)
+    }
+
+    /**
+     * Clones an already-installed package into [targetUserId] by hardlinking read-only APK/Split/SO
+     * files (0 extra disk bytes on the same filesystem, with copy fallback) while provisioning fresh
+     * isolated `data/`, `data_de/`, `cache/`, and `external/` directories.
+     */
+    fun cloneInstalledPackage(
+        packageName: String,
+        sourceUserId: Int,
+        targetUserId: Int,
+    ): AppResult<VirtualPackageRecord> {
+        val validationError = SandboxPathLayout.validatePackageName(packageName)
+            ?: SandboxPathLayout.validateUserId(sourceUserId)
+            ?: SandboxPathLayout.validateUserId(targetUserId)
+        val sourceBase = if (validationError == null) File(pathLayout.baseApkPath(sourceUserId, packageName)) else null
+        return when {
+            validationError != null -> AppResult.Failure(validationError)
+
+            sourceUserId == targetUserId -> AppResult.Failure(
+                EngineError.Package(
+                    packageName = packageName,
+                    code = CODE_CLONE_SAME_USER,
+                    message = "Clone target userId ($targetUserId) must differ from source userId",
+                ),
+            )
+
+            sourceBase == null || !sourceBase.isFile -> AppResult.Failure(
+                EngineError.Package(
+                    packageName = packageName,
+                    code = CODE_CLONE_SOURCE_MISSING,
+                    message = "Source APK missing for $packageName (user $sourceUserId)",
+                ),
+            )
+
+            else -> linkPackageAssetsAndParse(packageName, sourceUserId, targetUserId, sourceBase)
+        }
+    }
+
+    private fun linkPackageAssetsAndParse(
+        packageName: String,
+        sourceUserId: Int,
+        targetUserId: Int,
+        sourceBase: File,
+    ): AppResult<VirtualPackageRecord> = when (
+        val linkResult = linkCloneFiles(packageName, sourceUserId, targetUserId, sourceBase)
+    ) {
+        is AppResult.Failure -> {
+            cleanupPackageFiles(packageName, targetUserId)
+            linkResult
+        }
+
+        is AppResult.Success -> parseClonedPackage(packageName, targetUserId, linkResult.data)
+    }
+
+    private fun linkCloneFiles(
+        packageName: String,
+        sourceUserId: Int,
+        targetUserId: Int,
+        sourceBase: File,
+    ): AppResult<Triple<String, List<String>, String>> = runCatchingResult(
+        errorMapper = { cause ->
+            EngineError.Package(
+                packageName = packageName,
+                code = CODE_CLONE_IO_FAILED,
+                message = "Failed to clone package assets for $packageName: ${cause.message}",
+                cause = cause,
+            )
+        },
+    ) {
+        provisionGuestDirectories(packageName, targetUserId)
+        val targetBase = File(pathLayout.baseApkPath(targetUserId, packageName))
+        linkOrCopyFile(sourceBase, targetBase)
+        val targetSplits = AndroidApkPackageParser.discoverSplitApks(sourceBase.absolutePath).map { splitPath ->
+            val src = File(splitPath)
+            val dest = File(pathLayout.appDir(targetUserId, packageName), src.name)
+            linkOrCopyFile(src, dest)
+            dest.absolutePath
+        }
+        val srcLibDir = File(pathLayout.nativeLibDir(sourceUserId, packageName))
+        val dstLibDir = File(pathLayout.nativeLibDir(targetUserId, packageName))
+        srcLibDir.listFiles()?.filter { it.isFile && it.extension == "so" }?.forEach { soFile ->
+            linkOrCopyFile(soFile, File(dstLibDir, soFile.name))
+        }
+        nativeLibExtractor.purgeConflictingLibraries(dstLibDir)
+        Triple(targetBase.absolutePath, targetSplits, dstLibDir.absolutePath)
+    }
+
+    private fun parseClonedPackage(
+        packageName: String,
+        targetUserId: Int,
+        linkedPaths: Triple<String, List<String>, String>,
+    ): AppResult<VirtualPackageRecord> {
+        val (targetBasePath, targetSplits, dstLibPath) = linkedPaths
+        return when (val parsed = apkPackageParser.parseArchive(targetBasePath, targetSplits, targetUserId)) {
+            is AppResult.Failure -> {
+                cleanupPackageFiles(packageName, targetUserId)
+                parsed
+            }
+
+            is AppResult.Success -> AppResult.Success(
+                parsed.data.copy(
+                    baseApkPath = targetBasePath,
+                    splitApkPaths = targetSplits,
+                    nativeLibDir = dstLibPath,
+                ),
+            )
+        }
     }
 
     fun cleanupPackageFiles(packageName: String, userId: Int = VirtualApp.DEFAULT_USER_ID): AppResult<Unit> =
@@ -160,5 +270,25 @@ class SandboxPackageInstaller(
     companion object {
         const val CODE_STAGE_IO_FAILED = "ENG_PKG_STAGE_IO"
         const val CODE_CLEANUP_FAILED = "ENG_PKG_CLEANUP"
+        const val CODE_CLONE_SAME_USER = "ENG_PKG_CLONE_SAME_USER"
+        const val CODE_CLONE_SOURCE_MISSING = "ENG_PKG_CLONE_MISSING"
+        const val CODE_CLONE_IO_FAILED = "ENG_PKG_CLONE_IO"
+
+        internal fun defaultHardLinkOrCopy(source: File, dest: File) {
+            dest.parentFile?.mkdirs()
+            if (dest.exists()) {
+                dest.setWritable(true)
+                dest.delete()
+            }
+            val linked = runCatching {
+                Files.createLink(dest.toPath(), source.toPath())
+            }.isSuccess
+            if (!linked) {
+                source.copyTo(dest, overwrite = true)
+            }
+            if (dest.extension == "apk") {
+                dest.setReadOnly()
+            }
+        }
     }
 }

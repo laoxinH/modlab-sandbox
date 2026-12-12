@@ -8,6 +8,7 @@ import com.modlab.sandbox.engine.sandbox.controller.ModLabSandboxAppController
 import com.modlab.sandbox.engine.sandbox.controller.ModLabXposedModuleController
 import com.modlab.sandbox.engine.sandbox.diagnostics.ModLabEngineDiagnosticsProvider
 import com.modlab.sandbox.engine.sandbox.persistence.SandboxPersistenceAdapter
+import com.modlab.sandbox.engine.sandbox.persistence.SharedPublicDirectoriesProvider
 import dagger.Binds
 import dagger.Module
 import dagger.hilt.InstallIn
@@ -24,6 +25,12 @@ abstract class AppEngineModule {
     @Binds
     @Singleton
     abstract fun bindSandboxPersistenceAdapter(impl: CoreDataSandboxPersistenceAdapter): SandboxPersistenceAdapter
+
+    @Binds
+    @Singleton
+    abstract fun bindSharedPublicDirectoriesProvider(
+        impl: CoreDataSharedPublicDirectoriesProvider,
+    ): SharedPublicDirectoriesProvider
 
     @Binds
     @Singleton

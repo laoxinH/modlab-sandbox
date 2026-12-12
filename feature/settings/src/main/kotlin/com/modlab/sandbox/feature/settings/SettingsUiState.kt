@@ -3,6 +3,7 @@ package com.modlab.sandbox.feature.settings
 import com.modlab.sandbox.core.data.preferences.ThemeMode
 import com.modlab.sandbox.core.data.preferences.UserPreferences
 import com.modlab.sandbox.core.error.ModLabError
+import com.modlab.sandbox.core.model.SharedPublicDirectory
 import com.modlab.sandbox.engine.api.EngineHealthSnapshot
 import kotlinx.serialization.Serializable
 
@@ -22,6 +23,7 @@ data class SettingsUiState(
     val preferences: UserPreferences = UserPreferences(),
     val isLoading: Boolean = true,
     val isUpdating: Boolean = false,
+    val hasAllFilesAccess: Boolean = false,
     val engineHealth: EngineHealthSnapshot? = null,
     val runtimeSpecs: List<RuntimeEnvironmentSpec> = DEFAULT_RUNTIME_SPECS,
     val bannerError: ModLabError? = null,
@@ -71,6 +73,11 @@ sealed interface SettingsUiEvent {
     data class SetNativeIoEnabled(val enabled: Boolean) : SettingsUiEvent
 
     data class SetNativeIoDebugLogEnabled(val enabled: Boolean) : SettingsUiEvent
+
+    data class SetSharedPublicDirectoryEnabled(val directory: SharedPublicDirectory, val enabled: Boolean) :
+        SettingsUiEvent
+
+    data class RefreshStoragePermission(val granted: Boolean) : SettingsUiEvent
 
     data object ResetDefaults : SettingsUiEvent
 

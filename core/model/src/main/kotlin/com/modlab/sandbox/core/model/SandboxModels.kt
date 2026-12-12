@@ -1,9 +1,9 @@
 package com.modlab.sandbox.core.model
 
 /**
- * Represents a guest application installed inside the ModLab virtual sandbox.
+ * Represents a guest application instance installed inside the ModLab virtual sandbox.
  *
- * [userId] defaults to 0 for Phase 1 single-user mode and is reserved for Phase 2 multi-user support.
+ * [userId] = 0 represents the primary instance; [userId] > 0 represents an isolated multi-instance clone.
  */
 data class VirtualApp(
     val packageName: String,
@@ -12,11 +12,71 @@ data class VirtualApp(
     val versionCode: Long,
     val userId: Int = DEFAULT_USER_ID,
     val isRunning: Boolean = false,
+    val displayAlias: String? = null,
 ) {
+    val isClone: Boolean
+        get() = userId > DEFAULT_USER_ID
+
+    val instanceKey: String
+        get() = "$packageName:$userId"
+
     companion object {
         const val DEFAULT_USER_ID = 0
+        const val MAX_CLONES_PER_PACKAGE = 16
     }
 }
+
+/**
+ * Host shared public storage directories that can be exempted from sandbox external storage redirection.
+ *
+ * Private app data directories (`/data/data/<pkg>`, `/sdcard/Android/data/<pkg>`) are NEVER exempted.
+ */
+enum class SharedPublicDirectory(val relativePath: String, val displayName: String) {
+    DOWNLOAD(relativePath = "Download", displayName = "下载 (Download)"),
+    DCIM(relativePath = "DCIM", displayName = "相册 (DCIM)"),
+    PICTURES(relativePath = "Pictures", displayName = "图片 (Pictures)"),
+    DOCUMENTS(relativePath = "Documents", displayName = "文档 (Documents)"),
+    ;
+
+    fun toExemptPrefixes(userId: Int = VirtualApp.DEFAULT_USER_ID): Set<String> = buildSet {
+        add("/sdcard/$relativePath")
+        add("/storage/emulated/0/$relativePath")
+        add("/storage/self/primary/$relativePath")
+        if (userId > VirtualApp.DEFAULT_USER_ID) {
+            add("/storage/emulated/$userId/$relativePath")
+        }
+    }
+
+    companion object {
+        fun fromStoredName(raw: String): SharedPublicDirectory? = entries.firstOrNull { it.name == raw }
+
+        fun Collection<SharedPublicDirectory>.toAllExemptPrefixes(
+            userId: Int = VirtualApp.DEFAULT_USER_ID,
+        ): Set<String> = flatMapTo(linkedSetOf()) { it.toExemptPrefixes(userId) }
+    }
+}
+
+/**
+ * Summary returned after exporting a sandboxed app instance's isolated data to a ZIP archive.
+ */
+data class SandboxBackupSummary(
+    val packageName: String,
+    val userId: Int,
+    val fileCount: Int,
+    val totalBytes: Long,
+    val exportedAtMs: Long,
+)
+
+/**
+ * Summary returned after restoring a sandboxed app instance's isolated data from a ZIP archive.
+ */
+data class SandboxRestoreSummary(
+    val packageName: String,
+    val sourceUserId: Int,
+    val targetUserId: Int,
+    val restoredFileCount: Int,
+    val restoredBytes: Long,
+)
 
 enum class ModuleSource {
     HOST_INSTALLED,

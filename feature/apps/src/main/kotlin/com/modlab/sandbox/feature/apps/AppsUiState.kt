@@ -1,6 +1,7 @@
 package com.modlab.sandbox.feature.apps
 
 import androidx.compose.runtime.Immutable
+import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.core.error.ModLabError
 import com.modlab.sandbox.core.model.HostInstalledApp
 import com.modlab.sandbox.core.model.VirtualApp
@@ -50,6 +51,9 @@ data class HostImportPickerState(
 }
 
 @Immutable
+data class BackupProgressState(val app: VirtualApp, val isRestore: Boolean, val progress: Float = 0f)
+
+@Immutable
 data class AppsUiState(
     val isLoading: Boolean = true,
     val isImporting: Boolean = false,
@@ -57,8 +61,11 @@ data class AppsUiState(
     val hostPicker: HostImportPickerState = HostImportPickerState(),
     val apps: List<VirtualApp> = emptyList(),
     val filter: AppFilter = AppFilter.ALL,
-    val busyPackages: Set<String> = emptySet(),
+    val busyInstances: Set<String> = emptySet(),
     val pendingUninstallApp: VirtualApp? = null,
+    val pendingCloneSourceApp: VirtualApp? = null,
+    val pendingRestoreConfirmApp: VirtualApp? = null,
+    val backupProgress: BackupProgressState? = null,
     val bannerError: ModLabError? = null,
     val snackbar: AppsSnackbar? = null,
 ) {
@@ -101,9 +108,28 @@ sealed interface AppsUiEvent {
 
     data class ImportFailed(val error: ModLabError) : AppsUiEvent
 
-    data class LaunchApp(val packageName: String) : AppsUiEvent
+    data class LaunchApp(val packageName: String, val userId: Int = VirtualApp.DEFAULT_USER_ID) : AppsUiEvent
 
-    data class ForceStopApp(val packageName: String) : AppsUiEvent
+    data class ForceStopApp(val packageName: String, val userId: Int = VirtualApp.DEFAULT_USER_ID) : AppsUiEvent
+
+    data class RequestCreateClone(val app: VirtualApp) : AppsUiEvent
+
+    data object CancelCreateClone : AppsUiEvent
+
+    data class ConfirmCreateClone(val displayAlias: String? = null) : AppsUiEvent
+
+    data class RequestRestoreBackup(val app: VirtualApp) : AppsUiEvent
+
+    data object CancelRestoreBackup : AppsUiEvent
+
+    data class ExportAppData(
+        val app: VirtualApp,
+        val outputZipPath: String,
+        val onArchiveReady: (suspend () -> AppResult<Unit>)? = null,
+    ) : AppsUiEvent
+
+    data class RestoreAppData(val app: VirtualApp, val inputZipPath: String, val deleteAfterRestore: Boolean = false) :
+        AppsUiEvent
 
     data class RequestUninstall(val app: VirtualApp) : AppsUiEvent
 

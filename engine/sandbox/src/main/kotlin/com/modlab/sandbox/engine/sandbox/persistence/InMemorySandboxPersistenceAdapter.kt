@@ -1,5 +1,6 @@
 package com.modlab.sandbox.engine.sandbox.persistence
 
+import com.modlab.sandbox.core.error.AppError
 import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.core.model.ModuleScope
 import com.modlab.sandbox.core.model.VirtualApp
@@ -13,6 +14,7 @@ import kotlinx.coroutines.sync.withLock
 /**
  * Thread- and coroutine-safe in-memory [SandboxPersistenceAdapter] for pure JVM tests and previews.
  */
+@Suppress("TooManyFunctions")
 class InMemorySandboxPersistenceAdapter : SandboxPersistenceAdapter {
     private val mutex = Mutex()
     private val appsState = MutableStateFlow<Map<AppKey, VirtualApp>>(emptyMap())
@@ -25,6 +27,32 @@ class InMemorySandboxPersistenceAdapter : SandboxPersistenceAdapter {
                 .filter { it.userId == userId }
                 .sortedBy { it.packageName },
         )
+    }
+
+    override fun observeAllApps(): Flow<AppResult<List<VirtualApp>>> = appsState.map { map ->
+        AppResult.Success(
+            map.values.sortedWith(
+                compareBy<VirtualApp> { it.label.lowercase() }
+                    .thenBy { it.packageName }
+                    .thenBy { it.userId },
+            ),
+        )
+    }
+
+    override suspend fun allocateNextUserId(packageName: String): AppResult<Int> = mutex.withLock {
+        val existing = appsState.value.values.filter { it.packageName == packageName }.map { it.userId }.toSet()
+        val next = (1..VirtualApp.MAX_CLONES_PER_PACKAGE).firstOrNull { it !in existing }
+        if (next == null) {
+            AppResult.Failure(
+                AppError.Validation(
+                    field = "userId",
+                    code = "APP_VALID_CLONE_001",
+                    message = "Maximum clone limit (${VirtualApp.MAX_CLONES_PER_PACKAGE}) reached for $packageName",
+                ),
+            )
+        } else {
+            AppResult.Success(next)
+        }
     }
 
     override suspend fun getApp(packageName: String, userId: Int): AppResult<VirtualApp?> =
@@ -96,6 +124,14 @@ class InMemorySandboxPersistenceAdapter : SandboxPersistenceAdapter {
             )
         }
 
+    override fun observeAllScopesForModule(modulePackageName: String): Flow<AppResult<List<ModuleScope>>> =
+        scopesState.map { list ->
+            AppResult.Success(
+                list.filter { it.modulePackageName == modulePackageName }
+                    .sortedWith(compareBy<ModuleScope> { it.targetPackageName }.thenBy { it.userId }),
+            )
+        }
+
     override suspend fun replaceScopes(
         modulePackageName: String,
         scopes: List<ModuleScope>,
@@ -105,6 +141,16 @@ class InMemorySandboxPersistenceAdapter : SandboxPersistenceAdapter {
             it.modulePackageName == modulePackageName && it.userId == userId
         }
         val normalized = scopes.map { it.copy(modulePackageName = modulePackageName, userId = userId) }
+        scopesState.value = retained + normalized
+        AppResult.Success(Unit)
+    }
+
+    override suspend fun replaceAllScopesForModule(
+        modulePackageName: String,
+        scopes: List<ModuleScope>,
+    ): AppResult<Unit> = mutex.withLock {
+        val retained = scopesState.value.filterNot { it.modulePackageName == modulePackageName }
+        val normalized = scopes.map { it.copy(modulePackageName = modulePackageName) }
         scopesState.value = retained + normalized
         AppResult.Success(Unit)
     }

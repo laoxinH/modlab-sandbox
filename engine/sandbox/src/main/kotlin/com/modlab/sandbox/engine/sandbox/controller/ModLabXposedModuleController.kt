@@ -109,16 +109,7 @@ class ModLabXposedModuleController @Inject constructor(
         withContext(dispatchers.io) {
             val validationError = SandboxPathLayout.validatePackageName(modulePackageName, "modulePackageName")
             if (validationError != null) return@withContext AppResult.Failure(validationError)
-
-            if (scopes.isEmpty()) {
-                return@withContext persistence.replaceScopes(modulePackageName, emptyList())
-            }
-            val groupedByUser = scopes.groupBy { it.userId }
-            for ((userId, userScopes) in groupedByUser) {
-                val replaceResult = persistence.replaceScopes(modulePackageName, userScopes, userId)
-                if (replaceResult is AppResult.Failure) return@withContext replaceResult
-            }
-            AppResult.Success(Unit)
+            persistence.replaceAllScopesForModule(modulePackageName, scopes)
         }
 
     private suspend fun stageAndPersistModule(

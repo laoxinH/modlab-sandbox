@@ -76,9 +76,29 @@ interface ModuleScopeDao {
     @Query("DELETE FROM module_scopes WHERE target_package_name = :targetPackageName AND user_id = :userId")
     suspend fun deleteScopesForTarget(targetPackageName: String, userId: Int = VirtualApp.DEFAULT_USER_ID): Int
 
+    @Query(
+        """
+        SELECT * FROM module_scopes
+        WHERE module_package_name = :modulePackageName
+        ORDER BY target_package_name ASC, user_id ASC
+        """,
+    )
+    fun observeAllScopesForModule(modulePackageName: String): Flow<List<ModuleScopeEntity>>
+
+    @Query("DELETE FROM module_scopes WHERE module_package_name = :modulePackageName")
+    suspend fun deleteAllScopesForModule(modulePackageName: String): Int
+
     @Transaction
     suspend fun replaceScopesForModule(modulePackageName: String, userId: Int, scopes: List<ModuleScopeEntity>) {
         deleteScopesForModule(modulePackageName, userId)
+        if (scopes.isNotEmpty()) {
+            upsertAll(scopes)
+        }
+    }
+
+    @Transaction
+    suspend fun replaceAllScopesForModule(modulePackageName: String, scopes: List<ModuleScopeEntity>) {
+        deleteAllScopesForModule(modulePackageName)
         if (scopes.isNotEmpty()) {
             upsertAll(scopes)
         }

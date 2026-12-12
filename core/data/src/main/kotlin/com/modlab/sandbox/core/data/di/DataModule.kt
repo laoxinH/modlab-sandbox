@@ -37,7 +37,7 @@ object DataStorageModule {
             ModLabDatabase::class.java,
             ModLabDatabase.DATABASE_NAME,
         )
-        .fallbackToDestructiveMigration(dropAllTables = true)
+        .addMigrations(ModLabDatabase.MIGRATION_1_2)
         .build()
 
     @Provides

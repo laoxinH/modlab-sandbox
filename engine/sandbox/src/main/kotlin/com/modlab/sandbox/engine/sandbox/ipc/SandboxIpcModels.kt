@@ -138,6 +138,7 @@ data class GuestLaunchBundle(
     val packageRecord: VirtualPackageDto,
     val moduleCandidates: List<XposedModuleDto> = emptyList(),
     val explicitScopes: List<ModuleScopeDto> = emptyList(),
+    val exemptIoPrefixes: List<String> = emptyList(),
     val debugLogging: Boolean = false,
 )
 

@@ -160,51 +160,46 @@ class ModulesViewModelTest {
     @Test
     fun `loads existing scopes edits selection and saves updated scopes`() = runTest(testDispatcher) {
         val mod = TestFixtures.xposedModule(packageName = "com.xp.demo", name = "Demo Hook")
-        val appA = TestFixtures.virtualApp(packageName = "com.guest.alpha", label = "Alpha")
-        val appB = TestFixtures.virtualApp(packageName = "com.guest.beta", label = "Beta")
-        val initialScopes = mapOf(
-            mod.packageName to listOf(TestFixtures.moduleScope(mod.packageName, appA.packageName)),
-        )
+        val appA = TestFixtures.virtualApp(packageName = "com.guest.alpha", label = "Alpha", userId = 0)
+        val appAClone = TestFixtures.virtualApp("com.guest.alpha", "Alpha", userId = 1, displayAlias = "Work")
+        val appB = TestFixtures.virtualApp(packageName = "com.guest.beta", label = "Beta", userId = 0)
         val moduleController = FakeXposedModuleController(
             initialModules = listOf(mod),
-            initialScopes = initialScopes,
+            initialScopes = mapOf(
+                mod.packageName to listOf(TestFixtures.moduleScope(mod.packageName, appA.packageName)),
+            ),
         )
-        val appController = FakeSandboxAppController(initialApps = listOf(appB, appA))
-        val repository = FakeScopeRepository(moduleController)
-        val viewModel = ModulesViewModel(moduleController, appController, repository, dispatchers)
+        val appController = FakeSandboxAppController(initialApps = listOf(appB, appAClone, appA))
+        val viewModel =
+            ModulesViewModel(moduleController, appController, FakeScopeRepository(moduleController), dispatchers)
         advanceUntilIdle()
 
         assertEquals(
-            listOf("com.guest.alpha", "com.guest.beta"),
-            viewModel.uiState.value.installedApps.map {
-                it.packageName
-            },
+            listOf("com.guest.alpha:0", "com.guest.alpha:1", "com.guest.beta:0"),
+            viewModel.uiState.value.installedApps.map { it.instanceKey },
         )
 
         viewModel.onEvent(ModulesUiEvent.OpenScopeEditor(mod))
         advanceUntilIdle()
-        val openedEditor = viewModel.uiState.value.scopeEditor
-        assertNotNull(openedEditor)
-        assertFalse(openedEditor!!.isLoadingScopes)
-        assertEquals(setOf("com.guest.alpha"), openedEditor.selectedPackages)
+        assertEquals(setOf(ScopeTargetKey("com.guest.alpha", 0)), viewModel.uiState.value.scopeEditor?.selectedTargets)
 
-        viewModel.onEvent(ModulesUiEvent.ToggleScopeTarget("com.guest.beta"))
-        assertEquals(setOf("com.guest.alpha", "com.guest.beta"), viewModel.uiState.value.scopeEditor?.selectedPackages)
+        viewModel.onEvent(ModulesUiEvent.ToggleScopeTarget(ScopeTargetKey("com.guest.alpha", 1)))
+        viewModel.onEvent(ModulesUiEvent.ToggleScopeTarget(ScopeTargetKey("com.guest.alpha", 0)))
+        assertEquals(setOf(ScopeTargetKey("com.guest.alpha", 1)), viewModel.uiState.value.scopeEditor?.selectedTargets)
 
         viewModel.onEvent(ModulesUiEvent.ClearAllScopeTargets)
-        assertTrue(viewModel.uiState.value.scopeEditor?.selectedPackages?.isEmpty() == true)
+        assertTrue(viewModel.uiState.value.scopeEditor?.selectedTargets?.isEmpty() == true)
 
         viewModel.onEvent(ModulesUiEvent.SelectAllScopeTargets)
-        assertEquals(setOf("com.guest.alpha", "com.guest.beta"), viewModel.uiState.value.scopeEditor?.selectedPackages)
-
+        viewModel.onEvent(ModulesUiEvent.ToggleScopeTarget(ScopeTargetKey("com.guest.alpha", 0)))
         viewModel.onEvent(ModulesUiEvent.SaveScopes)
         advanceUntilIdle()
 
         assertNull(viewModel.uiState.value.scopeEditor)
         assertEquals(2, viewModel.uiState.value.scopeCounts[mod.packageName])
         assertEquals(
-            listOf("com.guest.alpha", "com.guest.beta"),
-            moduleController.scopesFor(mod.packageName).map { it.targetPackageName },
+            listOf("com.guest.alpha:1", "com.guest.beta:0"),
+            moduleController.scopesFor(mod.packageName).map { "${it.targetPackageName}:${it.userId}" },
         )
         assertInstanceOf(ModulesSnackbar.Info::class.java, viewModel.uiState.value.snackbar)
     }
@@ -242,7 +237,7 @@ class ModulesViewModelTest {
 
         val saveError = TestFixtures.xposedError(modulePackage = mod.packageName, message = "scope write rejected")
         moduleController.setOperationError(XposedModuleOperation.UPDATE_SCOPES, saveError)
-        viewModel.onEvent(ModulesUiEvent.ToggleScopeTarget(app.packageName))
+        viewModel.onEvent(ModulesUiEvent.ToggleScopeTarget(ScopeTargetKey(app.packageName, app.userId)))
         viewModel.onEvent(ModulesUiEvent.SaveScopes)
         advanceUntilIdle()
 
@@ -269,6 +264,14 @@ private class FakeScopeRepository(private val controller: FakeXposedModuleContro
             controller.observeScopes(modulePackageName).map { AppResult.Success(it) }
         }
     }
+
+    override fun observeAllScopesForModule(modulePackageName: String): Flow<AppResult<List<ModuleScope>>> =
+        observeScopesForModule(modulePackageName, 0)
+
+    override suspend fun replaceAllScopesForModule(
+        modulePackageName: String,
+        scopes: List<ModuleScope>,
+    ): AppResult<Unit> = AppResult.Success(Unit)
 
     override fun observeScopesForTarget(targetPackageName: String, userId: Int): Flow<AppResult<List<ModuleScope>>> =
         flowOf(AppResult.Success(emptyList()))

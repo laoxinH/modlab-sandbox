@@ -12,9 +12,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Android
+import androidx.compose.material.icons.rounded.Backup
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -51,6 +54,9 @@ fun AppListItem(
     isBusy: Boolean,
     onLaunch: () -> Unit,
     onForceStop: () -> Unit,
+    onCreateClone: () -> Unit,
+    onExportBackup: () -> Unit,
+    onRestoreBackup: () -> Unit,
     onUninstall: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -61,7 +67,17 @@ fun AppListItem(
         enabled = !isBusy,
         modifier = modifier,
         leadingContent = { AppAvatarBadge(isRunning = app.isRunning) },
-        overlineContent = { AppRunningBadge(isRunning = app.isRunning) },
+        overlineContent = {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(ModLabSpacing.ExtraSmall),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                AppRunningBadge(isRunning = app.isRunning)
+                if (app.isClone) {
+                    AppCloneBadge(label = app.displayAlias ?: "分身 ${app.userId}")
+                }
+            }
+        },
         supportingContent = {
             Text(
                 text = "${app.packageName} · v${app.versionName}",
@@ -77,6 +93,9 @@ fun AppListItem(
                 isBusy = isBusy,
                 onLaunch = onLaunch,
                 onForceStop = onForceStop,
+                onCreateClone = onCreateClone,
+                onExportBackup = onExportBackup,
+                onRestoreBackup = onRestoreBackup,
                 onUninstall = onUninstall,
             )
         },
@@ -168,6 +187,21 @@ private fun AppRunningBadge(isRunning: Boolean) {
     }
 }
 
+@Composable
+private fun AppCloneBadge(label: String) {
+    Surface(
+        shape = MaterialTheme.shapes.extraSmall,
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            modifier = Modifier.padding(horizontal = ModLabSpacing.Small, vertical = ModLabSpacing.ExtraSmall),
+        )
+    }
+}
+
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun AppActionSplitButton(
@@ -175,6 +209,9 @@ private fun AppActionSplitButton(
     isBusy: Boolean,
     onLaunch: () -> Unit,
     onForceStop: () -> Unit,
+    onCreateClone: () -> Unit,
+    onExportBackup: () -> Unit,
+    onRestoreBackup: () -> Unit,
     onUninstall: () -> Unit,
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
@@ -223,6 +260,9 @@ private fun AppActionSplitButton(
             onDismiss = { menuExpanded = false },
             onLaunch = onLaunch,
             onForceStop = onForceStop,
+            onCreateClone = onCreateClone,
+            onExportBackup = onExportBackup,
+            onRestoreBackup = onRestoreBackup,
             onUninstall = onUninstall,
         )
     }
@@ -235,6 +275,9 @@ private fun AppOverflowMenu(
     onDismiss: () -> Unit,
     onLaunch: () -> Unit,
     onForceStop: () -> Unit,
+    onCreateClone: () -> Unit,
+    onExportBackup: () -> Unit,
+    onRestoreBackup: () -> Unit,
     onUninstall: () -> Unit,
 ) {
     DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
@@ -253,6 +296,30 @@ private fun AppOverflowMenu(
             onClick = {
                 onDismiss()
                 onForceStop()
+            },
+        )
+        DropdownMenuItem(
+            text = { Text(text = "创建分身") },
+            leadingIcon = { Icon(imageVector = Icons.Rounded.ContentCopy, contentDescription = null) },
+            onClick = {
+                onDismiss()
+                onCreateClone()
+            },
+        )
+        DropdownMenuItem(
+            text = { Text(text = "备份应用数据...") },
+            leadingIcon = { Icon(imageVector = Icons.Rounded.Backup, contentDescription = null) },
+            onClick = {
+                onDismiss()
+                onExportBackup()
+            },
+        )
+        DropdownMenuItem(
+            text = { Text(text = "恢复应用数据...") },
+            leadingIcon = { Icon(imageVector = Icons.Rounded.Restore, contentDescription = null) },
+            onClick = {
+                onDismiss()
+                onRestoreBackup()
             },
         )
         DropdownMenuItem(

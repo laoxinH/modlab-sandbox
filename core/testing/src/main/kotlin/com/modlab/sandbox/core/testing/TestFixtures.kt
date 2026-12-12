@@ -16,6 +16,7 @@ object TestFixtures {
         versionCode: Long = 100L,
         userId: Int = VirtualApp.DEFAULT_USER_ID,
         isRunning: Boolean = false,
+        displayAlias: String? = null,
     ): VirtualApp = VirtualApp(
         packageName = packageName,
         label = label,
@@ -23,6 +24,7 @@ object TestFixtures {
         versionCode = versionCode,
         userId = userId,
         isRunning = isRunning,
+        displayAlias = displayAlias,
     )
 
     fun xposedModule(

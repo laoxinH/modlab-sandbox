@@ -43,21 +43,21 @@
 | :--- | :--- | :--- |
 | `build-logic/` | Gradle Convention Plugins、质量门禁、`StubManifestGeneratorPlugin` | 仅 Gradle / AGP 9 插件 API |
 | `app/` | 壳工程、`Application`、Hilt 根 DI 装配、Type-Safe `NavHost`、SplashScreen 冷启动 | `feature:*`, `core:*`, `engine:api`, `engine:sandbox` |
-| `core/model/` | 纯领域模型（`VirtualApp`, `XposedModule`, `ModuleScope`, `DiagnosticEvent`） | 无（纯 JVM Kotlin） |
+| `core/model/` | 纯领域模型（`VirtualApp`, `SharedPublicDirectory`, `SandboxBackupSummary`, `XposedModule`, `ModuleScope`, `DiagnosticEvent`） | 无（纯 JVM Kotlin） |
 | `core/error/` | `ModLabError` 密封错误树与 `AppResult<T>` | 无（纯 JVM Kotlin） |
 | `core/common/` | 协程 `DispatcherProvider`、`HiddenApi` 轻量封装、日志抽象 | `core:error` |
-| `core/data/` | DataStore 偏好设置 + Room 应用/模块/作用域持久化 | `core:model`, `core:error`, `core:common` |
+| `core/data/` | DataStore 偏好设置（含 `sharedPublicDirectories`）+ Room v2（`MIGRATION_1_2` 非破坏性迁移，严禁破坏性清空） | `core:model`, `core:error`, `core:common` |
 | `core/designsystem/` | M3 Expressive Theme、Color/Typography/Shapes Tokens、Adaptive 导航壳、Segmented 列表项、ErrorBanner、TopAppBar | `core:error`, Compose Material 3 (`1.5.0+`) |
 | `core/testing/` | 测试调度器、Fake `engine:api` 实现、共享测试夹具 | `core:model`, `core:error`, `core:common`, `engine:api` |
 | `engine/api/` | 引擎对外稳定契约接口（`SandboxAppController`, `XposedModuleController`, `EngineDiagnosticsProvider`） | `core:model`, `core:error` |
 | `engine/binder/` | 抗版本变更 Binder Proxy 框架、23 个核心系统服务代理及 `ServiceManagerFallbackHook` + `GenericPackageRewriteProxy` | `core:common`, `core:error` |
 | `engine/native-io/` | C++20 + `PltHookBackend`（32 POSIX IO 符号，默认 ByteHook + Android 17 `elf_got_fallback` / 预留 LSPlt，16KB 页对齐） | `core:error` |
 | `engine/xposed/` | C++20 + LSPlant (`6.4-afa9007`) + ShadowHook + `.gnu_debugdata` 解析 + `libxposed API 102` 运行时与双来源加载器 | `core:model`, `core:error`, `core:common` |
-| `engine/sandbox/` | 16 槽进程管理(`P0`–`P15`)、`StubTranslucentActivity`、`VirtualActiveServices`、`GuestContextIdentityPatcher`、`CrashLoopCircuitBreaker` 与 6 步启动管线 | `engine:api`, `engine:binder`, `engine:native-io`, `engine:xposed`, `core:common` |
-| `feature/apps/` | 沙盒应用列表、宿主已安装应用克隆选择器、SAF APK 导入、启动/停止/卸载 | `core:designsystem`, `core:data`, `core:model`, `core:error`, `engine:api` |
-| `feature/modules/` | Xposed 模块列表（宿主扫描 + 本地导入）与作用域绑定 | 同上 |
+| `engine/sandbox/` | 16 槽进程管理(`P0`–`P15`)、多开分身(`userId > 0`)、`SandboxDataBackupManager`（流式 ZIP + Zip Slip 防护）、`StubTranslucentActivity`、`VirtualActiveServices`、`GuestContextIdentityPatcher`、`CrashLoopCircuitBreaker` 与 6 步启动管线 | `engine:api`, `engine:binder`, `engine:native-io`, `engine:xposed`, `core:common` |
+| `feature/apps/` | 沙盒应用与分身列表、宿主应用克隆选择器、SAF APK 导入、创建分身、SAF 数据备份/恢复、按实例独立启停/卸载 | `core:designsystem`, `core:data`, `core:model`, `core:error`, `engine:api` |
+| `feature/modules/` | Xposed 模块列表（宿主扫描 + 本地导入）与按 `(packageName, userId)` 粒度作用域绑定 | 同上 |
 | `feature/diagnostics/` | 引擎健康状态、实时诊断日志、诊断包导出 | `core:designsystem`, `core:model`, `core:error`, `engine:api` |
-| `feature/settings/` | 主题/动态取色、进程槽监控、引擎配置 | `core:designsystem`, `core:data`, `engine:api` |
+| `feature/settings/` | 主题/动态取色、公共存储目录共享开关（`exemptPrefixes` + 存储权限引导）、引擎配置 | `core:designsystem`, `core:data`, `engine:api` |
 | `sdk/hook-dsl/` | 面向插件开发者的 `libxposed API 102` (`Chain`) Kotlin DSL 扩展 | `io.github.libxposed:api:102.0.0` |
 
 > 参考源码位于同级只读目录 `../NewBlackbox/`，严禁修改 `../NewBlackbox/` 内任何文件，也严禁直接复制粘贴未清洗的旧代码。

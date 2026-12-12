@@ -217,6 +217,7 @@ class GuestSlotRuntimeCoordinator(
             moduleCandidates = discoveredModules,
             explicitScopes = bundle.explicitScopes.map { it.toDomain() },
             debugNativeIo = bundle.debugLogging,
+            exemptIoPrefixes = bundle.exemptIoPrefixes.toSet(),
         )
         when (val reportResult = bootstrapper.bootstrap(request)) {
             is AppResult.Failure -> reportResult

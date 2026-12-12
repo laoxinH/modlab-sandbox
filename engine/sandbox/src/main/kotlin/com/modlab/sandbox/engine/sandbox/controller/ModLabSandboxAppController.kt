@@ -4,10 +4,15 @@ import com.modlab.sandbox.core.common.DefaultDispatcherProvider
 import com.modlab.sandbox.core.common.DispatcherProvider
 import com.modlab.sandbox.core.common.logging.ModLabLogger
 import com.modlab.sandbox.core.common.logging.NoOpModLabLogger
+import com.modlab.sandbox.core.error.AppError
 import com.modlab.sandbox.core.error.AppResult
+import com.modlab.sandbox.core.error.EngineError
 import com.modlab.sandbox.core.model.HostInstalledApp
+import com.modlab.sandbox.core.model.SandboxBackupSummary
+import com.modlab.sandbox.core.model.SandboxRestoreSummary
 import com.modlab.sandbox.core.model.VirtualApp
 import com.modlab.sandbox.engine.api.SandboxAppController
+import com.modlab.sandbox.engine.sandbox.backup.SandboxDataBackupManager
 import com.modlab.sandbox.engine.sandbox.ipc.SandboxLaunchSnapshotPublisher
 import com.modlab.sandbox.engine.sandbox.path.SandboxPathLayout
 import com.modlab.sandbox.engine.sandbox.persistence.SandboxPersistenceAdapter
@@ -19,6 +24,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
+import java.io.File
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -36,6 +42,7 @@ class ModLabSandboxAppController @Inject constructor(
     private val logger: ModLabLogger = NoOpModLabLogger,
     private val snapshotPublisher: SandboxLaunchSnapshotPublisher = SandboxLaunchSnapshotPublisher { _, _, _ -> },
     private val hostAppScanner: HostInstalledAppScanner = HostInstalledAppScanner("", EmptyHostPackageSource),
+    private val backupManager: SandboxDataBackupManager = SandboxDataBackupManager(packageInstaller.pathLayout),
 ) : SandboxAppController {
     override fun observeInstalledApps(userId: Int): Flow<List<VirtualApp>> = combine(
         persistence.observeApps(userId),
@@ -55,6 +62,31 @@ class ModLabSandboxAppController @Inject constructor(
                     TAG,
                     "Failed to observe installed virtual apps",
                     mapOf("code" to persistedResult.error.code, "userId" to userId.toString()),
+                    persistedResult.error.cause,
+                )
+                emptyList()
+            }
+        }
+    }
+
+    override fun observeAllInstalledApps(): Flow<List<VirtualApp>> = combine(
+        persistence.observeAllApps(),
+        coreCoordinator.observeSlots(),
+    ) { persistedResult, slots ->
+        val runningInstances = slots
+            .filter { it.isActive && it.packageName != null }
+            .map { "${it.packageName}:${it.userId}" }
+            .toSet()
+        when (persistedResult) {
+            is AppResult.Success -> persistedResult.data.map { app ->
+                app.copy(isRunning = app.instanceKey in runningInstances)
+            }
+
+            is AppResult.Failure -> {
+                logger.e(
+                    TAG,
+                    "Failed to observe all installed virtual app instances",
+                    mapOf("code" to persistedResult.error.code),
                     persistedResult.error.cause,
                 )
                 emptyList()
@@ -102,6 +134,122 @@ class ModLabSandboxAppController @Inject constructor(
                 )
             }
         }
+
+    override suspend fun createAppClone(
+        packageName: String,
+        sourceUserId: Int,
+        displayAlias: String?,
+    ): AppResult<VirtualApp> = withContext(dispatchers.io) {
+        val validationError = SandboxPathLayout.validatePackageName(packageName)
+            ?: SandboxPathLayout.validateUserId(sourceUserId)
+        if (validationError != null) return@withContext AppResult.Failure(validationError)
+
+        val sourceApp = when (val lookup = persistence.getApp(packageName, sourceUserId)) {
+            is AppResult.Failure -> return@withContext lookup
+
+            is AppResult.Success -> lookup.data ?: return@withContext AppResult.Failure(
+                EngineError.Package(
+                    packageName = packageName,
+                    code = CODE_CLONE_SOURCE_NOT_INSTALLED,
+                    message = "App $packageName is not installed for user $sourceUserId",
+                ),
+            )
+        }
+        val targetUserId = when (val nextId = persistence.allocateNextUserId(packageName)) {
+            is AppResult.Failure -> return@withContext nextId
+            is AppResult.Success -> nextId.data
+        }
+        val clonedRecord = when (
+            val cloned = packageInstaller.cloneInstalledPackage(packageName, sourceUserId, targetUserId)
+        ) {
+            is AppResult.Failure -> return@withContext cloned
+            is AppResult.Success -> cloned.data
+        }
+        persistClonedRecord(clonedRecord, sourceApp, displayAlias)
+    }
+
+    override suspend fun exportAppDataBackup(
+        packageName: String,
+        userId: Int,
+        outputZipPath: String,
+        onProgress: (Float) -> Unit,
+    ): AppResult<SandboxBackupSummary> = withContext(dispatchers.io) {
+        validateBackupTarget(packageName, userId, outputZipPath, "outputZipPath")?.let { return@withContext it }
+        coreCoordinator.stopPackage(packageName, userId)
+        backupManager.exportBackup(packageName, userId, File(outputZipPath), onProgress)
+    }
+
+    override suspend fun restoreAppDataBackup(
+        packageName: String,
+        userId: Int,
+        inputZipPath: String,
+        onProgress: (Float) -> Unit,
+    ): AppResult<SandboxRestoreSummary> = withContext(dispatchers.io) {
+        validateBackupTarget(packageName, userId, inputZipPath, "inputZipPath")?.let { return@withContext it }
+        coreCoordinator.stopPackage(packageName, userId)
+        backupManager.restoreBackup(packageName, userId, File(inputZipPath), onProgress)
+    }
+
+    private suspend fun persistClonedRecord(
+        record: com.modlab.sandbox.engine.sandbox.pkg.VirtualPackageRecord,
+        sourceApp: VirtualApp,
+        displayAlias: String?,
+    ): AppResult<VirtualApp> {
+        val storeResult = packageStore.put(record)
+        if (storeResult is AppResult.Failure) {
+            packageInstaller.cleanupPackageFiles(record.packageName, record.userId)
+            return storeResult
+        }
+        val virtualApp = sourceApp.copy(
+            userId = record.userId,
+            isRunning = false,
+            displayAlias = displayAlias?.trim()?.ifBlank { null },
+        )
+        return when (val persistResult = persistence.upsertApp(virtualApp)) {
+            is AppResult.Failure -> {
+                packageStore.remove(record.packageName, record.userId)
+                packageInstaller.cleanupPackageFiles(record.packageName, record.userId)
+                persistResult
+            }
+
+            is AppResult.Success -> AppResult.Success(virtualApp)
+        }
+    }
+
+    private suspend fun validateBackupTarget(
+        packageName: String,
+        userId: Int,
+        zipPath: String,
+        pathField: String,
+    ): AppResult.Failure? {
+        val coordError = SandboxPathLayout.validatePackageName(packageName)
+            ?: SandboxPathLayout.validateUserId(userId)
+        if (coordError != null) return AppResult.Failure(coordError)
+        if (zipPath.isBlank()) {
+            return AppResult.Failure(
+                AppError.Validation(
+                    field = pathField,
+                    code = CODE_BACKUP_PATH_BLANK,
+                    message = "$pathField must not be blank",
+                ),
+            )
+        }
+        return when (val existing = persistence.getApp(packageName, userId)) {
+            is AppResult.Failure -> existing
+
+            is AppResult.Success -> if (existing.data == null) {
+                AppResult.Failure(
+                    EngineError.Package(
+                        packageName = packageName,
+                        code = CODE_CLONE_SOURCE_NOT_INSTALLED,
+                        message = "App $packageName is not installed for user $userId",
+                    ),
+                )
+            } else {
+                null
+            }
+        }
+    }
 
     private suspend fun installStagedPackage(
         apkPath: String,
@@ -194,5 +342,7 @@ class ModLabSandboxAppController @Inject constructor(
 
     companion object {
         private const val TAG = "SandboxAppController"
+        const val CODE_CLONE_SOURCE_NOT_INSTALLED = "ENG_PKG_NOT_INSTALLED"
+        const val CODE_BACKUP_PATH_BLANK = "APP_VALID_BACKUP_PATH"
     }
 }

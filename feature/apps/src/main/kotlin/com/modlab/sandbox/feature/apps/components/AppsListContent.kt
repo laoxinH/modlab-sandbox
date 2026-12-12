@@ -34,6 +34,7 @@ fun AppsListContent(
     uiState: AppsUiState,
     onEvent: (AppsUiEvent) -> Unit,
     onRequestImportApk: () -> Unit,
+    onRequestExportBackup: (VirtualApp) -> Unit,
     onNavigateToDiagnostics: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -78,7 +79,11 @@ fun AppsListContent(
                 )
             }
         } else {
-            renderGroupedApps(uiState = uiState, onEvent = onEvent)
+            renderGroupedApps(
+                uiState = uiState,
+                onEvent = onEvent,
+                onRequestExportBackup = onRequestExportBackup,
+            )
         }
     }
 }
@@ -104,7 +109,11 @@ private fun AppsErrorBannerSlot(uiState: AppsUiState, onNavigateToDiagnostics: (
     }
 }
 
-private fun LazyListScope.renderGroupedApps(uiState: AppsUiState, onEvent: (AppsUiEvent) -> Unit) {
+private fun LazyListScope.renderGroupedApps(
+    uiState: AppsUiState,
+    onEvent: (AppsUiEvent) -> Unit,
+    onRequestExportBackup: (VirtualApp) -> Unit,
+) {
     val showSeparateGroups = uiState.filter == AppFilter.ALL &&
         uiState.runningApps.isNotEmpty() &&
         uiState.stoppedApps.isNotEmpty()
@@ -114,8 +123,9 @@ private fun LazyListScope.renderGroupedApps(uiState: AppsUiState, onEvent: (Apps
             sectionKey = "section_running",
             title = "正在运行 (${uiState.runningApps.size})",
             apps = uiState.runningApps,
-            busyPackages = uiState.busyPackages,
+            busyInstances = uiState.busyInstances,
             onEvent = onEvent,
+            onRequestExportBackup = onRequestExportBackup,
         )
         item(key = "section_divider_spacer") {
             Spacer(modifier = Modifier.height(ModLabSpacing.Small))
@@ -124,8 +134,9 @@ private fun LazyListScope.renderGroupedApps(uiState: AppsUiState, onEvent: (Apps
             sectionKey = "section_stopped",
             title = "未运行 (${uiState.stoppedApps.size})",
             apps = uiState.stoppedApps,
-            busyPackages = uiState.busyPackages,
+            busyInstances = uiState.busyInstances,
             onEvent = onEvent,
+            onRequestExportBackup = onRequestExportBackup,
         )
     } else {
         val header = when (uiState.filter) {
@@ -137,8 +148,9 @@ private fun LazyListScope.renderGroupedApps(uiState: AppsUiState, onEvent: (Apps
             sectionKey = "section_${uiState.filter.name}",
             title = header,
             apps = uiState.filteredApps,
-            busyPackages = uiState.busyPackages,
+            busyInstances = uiState.busyInstances,
             onEvent = onEvent,
+            onRequestExportBackup = onRequestExportBackup,
         )
     }
 }
@@ -148,8 +160,9 @@ private fun LazyListScope.appSection(
     sectionKey: String,
     title: String,
     apps: List<VirtualApp>,
-    busyPackages: Set<String>,
+    busyInstances: Set<String>,
     onEvent: (AppsUiEvent) -> Unit,
+    onRequestExportBackup: (VirtualApp) -> Unit,
 ) {
     item(key = sectionKey) {
         Text(
@@ -161,15 +174,18 @@ private fun LazyListScope.appSection(
     }
     itemsIndexed(
         items = apps,
-        key = { _, app -> app.packageName },
+        key = { _, app -> app.instanceKey },
     ) { index, app ->
         AppListItem(
             app = app,
             index = index,
             count = apps.size,
-            isBusy = app.packageName in busyPackages,
-            onLaunch = { onEvent(AppsUiEvent.LaunchApp(app.packageName)) },
-            onForceStop = { onEvent(AppsUiEvent.ForceStopApp(app.packageName)) },
+            isBusy = app.instanceKey in busyInstances,
+            onLaunch = { onEvent(AppsUiEvent.LaunchApp(app.packageName, app.userId)) },
+            onForceStop = { onEvent(AppsUiEvent.ForceStopApp(app.packageName, app.userId)) },
+            onCreateClone = { onEvent(AppsUiEvent.RequestCreateClone(app)) },
+            onExportBackup = { onRequestExportBackup(app) },
+            onRestoreBackup = { onEvent(AppsUiEvent.RequestRestoreBackup(app)) },
             onUninstall = { onEvent(AppsUiEvent.RequestUninstall(app)) },
         )
     }

@@ -90,6 +90,30 @@ class SandboxAppRepositoryTest {
     }
 
     @Test
+    fun `observeAllApps and allocateNextUserId support multi-user clones`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val repo = DefaultSandboxAppRepository(virtualAppDao, moduleScopeDao, LocalTestDispatchers(dispatcher))
+        val primary = VirtualAppEntity("com.demo.app", 0, "Demo", "1.0", 1L, 100L, null)
+        val clone = VirtualAppEntity("com.demo.app", 1, "Demo", "1.0", 1L, 200L, "Work")
+        every { virtualAppDao.observeAllUsers() } returns flowOf(listOf(primary, clone))
+        coEvery { virtualAppDao.getUserIdsForPackage("com.demo.app") } returns listOf(0, 1)
+
+        repo.observeAllApps().test {
+            val success = assertInstanceOf(AppResult.Success::class.java, awaitItem())
+            assertEquals(
+                listOf(
+                    VirtualApp("com.demo.app", "Demo", "1.0", 1L, 0, false, null),
+                    VirtualApp("com.demo.app", "Demo", "1.0", 1L, 1, false, "Work"),
+                ),
+                success.data,
+            )
+            awaitComplete()
+        }
+
+        assertEquals(AppResult.Success(2), repo.allocateNextUserId("com.demo.app"))
+    }
+
+    @Test
     fun `storage failure maps to AppError Storage and CancellationException is rethrown`() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val repo = DefaultSandboxAppRepository(virtualAppDao, moduleScopeDao, LocalTestDispatchers(dispatcher))

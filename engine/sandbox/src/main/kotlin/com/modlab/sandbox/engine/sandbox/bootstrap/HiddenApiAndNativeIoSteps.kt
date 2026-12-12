@@ -48,7 +48,12 @@ class DefaultNativeIoBootstrapStep(private val nativeIoClient: NativeIoEngineCli
     NativeIoBootstrapStep {
     override fun initializeAndActivate(request: GuestBootstrapRequest): AppResult<NativeIoStatus> {
         val layout = SandboxPathLayout(request.sandboxRoot)
-        ensureGuestDirectoriesExist(layout, request.packageRecord.userId, request.packageRecord.packageName)
+        ensureGuestDirectoriesExist(
+            layout = layout,
+            userId = request.packageRecord.userId,
+            packageName = request.packageRecord.packageName,
+            exemptPrefixes = request.exemptIoPrefixes,
+        )
         val configResult = layout.toSandboxIoConfig(
             packageName = request.packageRecord.packageName,
             userId = request.packageRecord.userId,
@@ -61,11 +66,28 @@ class DefaultNativeIoBootstrapStep(private val nativeIoClient: NativeIoEngineCli
         }
     }
 
-    private fun ensureGuestDirectoriesExist(layout: SandboxPathLayout, userId: Int, packageName: String) {
+    internal fun ensureGuestDirectoriesExist(
+        layout: SandboxPathLayout,
+        userId: Int,
+        packageName: String,
+        exemptPrefixes: Set<String>,
+    ) {
         runCatching {
             layout.guestDirectoriesToProvision(userId, packageName).forEach { dir ->
                 File(dir).mkdirs()
             }
+            val externalRoot = File(layout.externalStorageDir(userId))
+            exemptPrefixes
+                .mapNotNull { prefix ->
+                    when {
+                        prefix.startsWith(SDCARD_PREFIX) -> prefix.removePrefix(SDCARD_PREFIX)
+                        prefix.startsWith(EMULATED_ZERO_PREFIX) -> prefix.removePrefix(EMULATED_ZERO_PREFIX)
+                        else -> null
+                    }
+                }
+                .filter { rel -> rel.isNotBlank() && !rel.contains("..") && !rel.startsWith("Android") }
+                .distinct()
+                .forEach { relativeDir -> File(externalRoot, relativeDir).mkdirs() }
         }
     }
 
@@ -90,4 +112,9 @@ class DefaultNativeIoBootstrapStep(private val nativeIoClient: NativeIoEngineCli
                 }
             }
         }
+
+    companion object {
+        private const val SDCARD_PREFIX = "/sdcard/"
+        private const val EMULATED_ZERO_PREFIX = "/storage/emulated/0/"
+    }
 }

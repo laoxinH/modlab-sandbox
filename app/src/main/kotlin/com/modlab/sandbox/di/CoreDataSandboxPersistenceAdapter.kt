@@ -1,14 +1,17 @@
 package com.modlab.sandbox.di
 
 import com.modlab.sandbox.core.data.repository.SandboxAppRepository
+import com.modlab.sandbox.core.data.repository.UserPreferencesRepository
 import com.modlab.sandbox.core.data.repository.XposedModuleRepository
 import com.modlab.sandbox.core.error.AppError
 import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.core.error.runCatchingResult
 import com.modlab.sandbox.core.model.ModuleScope
+import com.modlab.sandbox.core.model.SharedPublicDirectory
 import com.modlab.sandbox.core.model.VirtualApp
 import com.modlab.sandbox.core.model.XposedModule
 import com.modlab.sandbox.engine.sandbox.persistence.SandboxPersistenceAdapter
+import com.modlab.sandbox.engine.sandbox.persistence.SharedPublicDirectoriesProvider
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
@@ -24,6 +27,7 @@ import javax.inject.Singleton
  * [CancellationException] without swallowing.
  */
 @Singleton
+@Suppress("TooManyFunctions")
 class CoreDataSandboxPersistenceAdapter @Inject constructor(
     private val appRepository: SandboxAppRepository,
     private val moduleRepository: XposedModuleRepository,
@@ -33,6 +37,19 @@ class CoreDataSandboxPersistenceAdapter @Inject constructor(
         context = mapOf("userId" to userId.toString()),
     ) {
         appRepository.observeApps(userId)
+    }
+
+    override fun observeAllApps(): Flow<AppResult<List<VirtualApp>>> = guardFlow(
+        operation = "observeAllApps",
+    ) {
+        appRepository.observeAllApps()
+    }
+
+    override suspend fun allocateNextUserId(packageName: String): AppResult<Int> = guardResult(
+        operation = "allocateNextUserId",
+        context = mapOf("packageName" to packageName),
+    ) {
+        appRepository.allocateNextUserId(packageName)
     }
 
     override suspend fun getApp(packageName: String, userId: Int): AppResult<VirtualApp?> = guardResult(
@@ -105,6 +122,13 @@ class CoreDataSandboxPersistenceAdapter @Inject constructor(
             moduleRepository.observeScopesForModule(modulePackageName, userId)
         }
 
+    override fun observeAllScopesForModule(modulePackageName: String): Flow<AppResult<List<ModuleScope>>> = guardFlow(
+        operation = "observeAllScopesForModule",
+        context = mapOf("modulePackageName" to modulePackageName),
+    ) {
+        moduleRepository.observeAllScopesForModule(modulePackageName)
+    }
+
     override suspend fun replaceScopes(
         modulePackageName: String,
         scopes: List<ModuleScope>,
@@ -118,6 +142,19 @@ class CoreDataSandboxPersistenceAdapter @Inject constructor(
         ),
     ) {
         moduleRepository.replaceScopes(modulePackageName, scopes, userId)
+    }
+
+    override suspend fun replaceAllScopesForModule(
+        modulePackageName: String,
+        scopes: List<ModuleScope>,
+    ): AppResult<Unit> = guardResult(
+        operation = "replaceAllScopesForModule",
+        context = mapOf(
+            "modulePackageName" to modulePackageName,
+            "scopeCount" to scopes.size.toString(),
+        ),
+    ) {
+        moduleRepository.replaceAllScopesForModule(modulePackageName, scopes)
     }
 
     override suspend fun getScopesForTarget(targetPackageName: String, userId: Int): AppResult<List<ModuleScope>> =
@@ -167,4 +204,15 @@ class CoreDataSandboxPersistenceAdapter @Inject constructor(
         private const val BRIDGE_LOCATION = "bridge:sandbox_persistence"
         const val CODE_BRIDGE_FAILED = "APP_STORE_BRIDGE_001"
     }
+}
+
+@Singleton
+class CoreDataSharedPublicDirectoriesProvider @Inject constructor(
+    private val preferencesRepository: UserPreferencesRepository,
+) : SharedPublicDirectoriesProvider {
+    override suspend fun getSharedDirectories(): Set<SharedPublicDirectory> =
+        when (val result = preferencesRepository.observePreferences().first()) {
+            is AppResult.Success -> result.data.sharedPublicDirectories
+            is AppResult.Failure -> emptySet()
+        }
 }

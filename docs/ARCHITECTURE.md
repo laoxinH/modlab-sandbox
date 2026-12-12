@@ -25,7 +25,7 @@ ModLab Sandbox 是面向 **Android 15–17+ (`arm64-v8a`)** 的无 Root 应用�
 
 ## 3. 客体 App 启动与 Hook 注入时序
 
-1. **宿主触发启动**：`feature:apps` 调用 `SandboxAppController.launchApp(packageName, userId = 0)`；宿主通过 `SandboxHostIpcBridge` 发布启动快照（同时重置该槽位的熔断计数器）。
+1. **宿主触发启动**：`feature:apps` 调用 `SandboxAppController.launchApp(packageName, userId)`；宿主通过 `SandboxHostIpcBridge` 汇总该 `(packageName, userId)` 命中的 Xposed 模块、显式作用域与公共存储共享前缀（`exemptIoPrefixes`），发布启动快照并重置槽位熔断计数器。
 2. **槽位分配与 Intent 封装**：
    - `SandboxCoreCoordinator` 从 `ProcessSlotPool` 分配空闲槽位 `:pN`。
    - `StubIntentRewriter` + `AndroidIntentCarrierBridge` 将客体目标 `Intent` 改写为 `StubActivity$PN` 或 `StubTranslucentActivity$PN`（依据 `ApkPackageParser` 通过 `Resources.Theme` 解析的 `windowIsTranslucent`/`windowIsFloating`/`windowShowWallpaper`）；所有目标元信息以扁平原始类型 + `Parcel.marshall()` 字节数组封装（不嵌套 `Intent` extra），完全兼容 Android 17 `[IntentRedirect Hardening]`。
@@ -34,7 +34,7 @@ ModLab Sandbox 是面向 **Android 15–17+ (`arm64-v8a`)** 的无 Root 应用�
    - `CrashLoopCircuitBreaker` 按 `slotIndex + packageName` 持久化冷启动时间戳：若 10 秒内连续异常重启 ≥ 3 次，主动触发熔断（`ENG_PROC_CRASH_LOOP`），在 `StubActivity.onCreate()` 先执行 `finishAndRemoveTask()`，随后经 IPC 通知宿主释放槽位并提示用户，杜绝加固壳导致的无限黑屏循环。
 4. **6 步客体进程初始化（`GuestProcessBootstrapper`）**：
    - **步骤 1**：调用 `HiddenApiBypass.addHiddenApiExemptions("")` 解除 Android 15+ 非 SDK 接口限制。
-   - **步骤 2**：预创建沙盒内部与外部目录（`external/Android/data/<pkg>/{files,cache}`、`external/Android/obb/<pkg>`），向 `engine:native-io` 推送路径映射快照（含 `/sdcard`、`/storage/emulated/0`、`/storage/self/primary`），通过 `PltHookBackend` 激活 32 个 POSIX IO PLT/GOT 钩子。
+   - **步骤 2**：预创建沙盒内部、外部私有目录（`external/Android/data/<pkg>/{files,cache}`、`external/Android/obb/<pkg>`）及已启用共享公共目录的空挂载点（如 `users/<userId>/external/Download`），向 `engine:native-io` 推送包含 User 0 与 `userId` 双路径映射和 `exemptIoPrefixes` 的路径快照，通过 `PltHookBackend` 激活 32 个 POSIX IO PLT/GOT 钩子。
    - **步骤 3**：将客体所有 `ContentProvider` authority 注册至 `:pN` 的 `StubIntentRewriter`，安装 `engine:binder` 的 **23 个核心 SystemService Proxy**（含 `AutofillManagerProxy`、`InputMethodManagerProxy`、`AppWidgetManagerProxy`、`AlarmManagerProxy`、`ContentServiceProxy` 等）及 `ServiceManagerFallbackHook` + `GenericPackageRewriteProxy`（同时清扫 `ServiceManager.sCache` 中预缓存的次级 Java AIDL 服务，如 `clipboard`）。
    - **步骤 4**：构建客体 `LoadedApk`、`PathClassLoader` 与隔离 `ContextImpl`（补齐 `ApplicationInfo.credentialProtectedDataDir = dataDir`），调用 `GuestContextIdentityPatcher` 将 `ContextImpl.mOpPackageName` 与 `mAttributionSource` 对齐宿主身份（保留 `mBasePackageName` 为客体包名），并将当前主线程 `Thread.currentThread().contextClassLoader` 切换为客体 `ClassLoader`（确保后续 `ServiceLoader` 与子线程均命中客体 APK）。
    - **步骤 5**：初始化 `engine:xposed`（16KB 对齐 **`lsplant-standalone:6.4-afa9007`** + **`ShadowHook`** + `.gnu_debugdata` MiniDebugInfo `libart.so` 符号索引），加载命中作用域的 **`libxposed API 102`（`102.0.0`）** 模块（宿主机已装 + 本地导入），按拦截器链（`Chain`）契约注册 Hook。
@@ -71,6 +71,12 @@ POSIX IO 回调（32 符号：posix_io_callbacks.cpp）& 不可变路径快照�
 ```
 
 - 切换后端仅需更改 CMake 缓存参数 `-DMODLAB_PLT_BACKEND=LSPLT` 并补全 `lsplt_backend.cpp`，上层路径重定向、32 个 POSIX 回调与 Kotlin 桥接零改动。
+
+### 4.4 Phase 2A 数据层与多开/备份架构
+- **Room v1 → v2 无损迁移（`ModLabDatabase.MIGRATION_1_2`）**：移除破坏性迁移配置，显式执行 `ALTER TABLE virtual_apps ADD COLUMN display_alias TEXT DEFAULT NULL`，完整保留老用户数据；`virtual_apps` 与 `module_scopes` 均以 `(package_name, user_id)` 复合主键支撑多开实例。
+- **公共存储共享（`SharedPublicDirectory` / `exemptPrefixes`）**：`app` 层通过 `SharedPublicDirectoriesProvider` 倒置桥接 DataStore 与 `SandboxHostIpcBridge`，将勾选的 `Download` / `DCIM` / `Pictures` / `Documents` 豁免前缀透传进客体，并在沙盒 `external/` 下自动建空挂载点供文件管理器 `readdir` 发现，同时严守私有目录隔离红线。
+- **多开分身与 `(packageName, userId)` 作用域隔离**：`SandboxPackageInstaller.cloneInstalledPackage` 优先硬链接（SELinux/`fs.protected_hardlinks` 受限时平滑回退只读复制）复用 APK/Split/`.so` 并独立配置 `users/<userId>/data/`；`SandboxHostIpcBridge` 在模块存在显式作用域时严格按 `(targetPackageName, userId)` 过滤下发，避免未勾选实例误命中 `scope.list` 默认作用域；作用域保存采用 `replaceAllScopesForModule` 跨用户原子替换。
+- **安全数据备份与恢复（`SandboxDataBackupManager`）**：导出/恢复前强制强停对应 `(packageName, userId)` 槽位；采用纯 JDK 流式 ZIP 打包 `data/`、`data_de/`、`external/`（跳过 `code_cache/` 与 `.lock`）并写入 `modlab_backup_manifest.json`；恢复时先解压至隔离 staging 目录，严格校验 `schemaVersion`、`packageName` 一致性与 Zip Slip 路径白名单后再原子替换目标目录。
 
 ---
 

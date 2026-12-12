@@ -59,6 +59,14 @@ class SettingsViewModel @Inject constructor(
                 preferencesRepository.setNativeIoDebugLogEnabled(event.enabled)
             }
 
+            is SettingsUiEvent.SetSharedPublicDirectoryEnabled -> updatePreference {
+                preferencesRepository.setSharedPublicDirectoryEnabled(event.directory, event.enabled)
+            }
+
+            is SettingsUiEvent.RefreshStoragePermission -> mutableUiState.update {
+                it.copy(hasAllFilesAccess = event.granted)
+            }
+
             SettingsUiEvent.ResetDefaults -> updatePreference(successMessage = MSG_RESET_DEFAULTS) {
                 preferencesRepository.resetToDefaults()
             }
