@@ -1,3 +1,7 @@
 <resources>
     <string name="app_name">ModLab Sandbox</string>
+    <string name="nav_apps">应用</string>
+    <string name="nav_modules">模块</string>
+    <string name="nav_diagnostics">诊断</string>
+    <string name="nav_settings">设置</string>
 </resources>
