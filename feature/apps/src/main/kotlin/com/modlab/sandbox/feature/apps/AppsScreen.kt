@@ -1,0 +1,180 @@
+package com.modlab.sandbox.feature.apps
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FloatingToolbarDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.tooling.preview.Preview
+import com.modlab.sandbox.core.designsystem.components.ModLabErrorFormatter
+import com.modlab.sandbox.core.designsystem.components.ModLabTopAppBar
+import com.modlab.sandbox.core.designsystem.theme.ModLabTheme
+import com.modlab.sandbox.core.model.VirtualApp
+import com.modlab.sandbox.feature.apps.components.AppsFloatingToolbar
+import com.modlab.sandbox.feature.apps.components.AppsListContent
+import com.modlab.sandbox.feature.apps.components.AppsLoadingState
+import com.modlab.sandbox.feature.apps.components.UninstallAppDialog
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+fun AppsScreen(
+    uiState: AppsUiState,
+    onEvent: (AppsUiEvent) -> Unit,
+    onRequestImportApk: () -> Unit,
+    onNavigateToDiagnostics: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val snackbarHostState = remember { SnackbarHostState() }
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
+
+    AppsSnackbarEffect(
+        snackbar = uiState.snackbar,
+        snackbarHostState = snackbarHostState,
+        onNavigateToDiagnostics = onNavigateToDiagnostics,
+        onDismiss = { onEvent(AppsUiEvent.DismissSnackbar) },
+    )
+
+    Scaffold(
+        modifier = modifier
+            .fillMaxSize()
+            .nestedScroll(scrollBehavior.nestedScrollConnection),
+        topBar = {
+            ModLabTopAppBar(
+                title = "沙盒应用",
+                subtitle = "已安装 ${uiState.apps.size} · 运行中 ${uiState.runningCount}",
+                scrollBehavior = scrollBehavior,
+            )
+        },
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+    ) { innerPadding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding),
+        ) {
+            if (uiState.isLoading) {
+                AppsLoadingState()
+            } else {
+                AppsListContent(
+                    uiState = uiState,
+                    onEvent = onEvent,
+                    onRequestImportApk = onRequestImportApk,
+                    onNavigateToDiagnostics = onNavigateToDiagnostics,
+                )
+            }
+            AppsFloatingToolbar(
+                isImporting = uiState.isImporting,
+                activeFilter = uiState.filter,
+                onImportApk = onRequestImportApk,
+                onToggleRunningOnly = {
+                    val next = if (uiState.filter == AppFilter.RUNNING) AppFilter.ALL else AppFilter.RUNNING
+                    onEvent(AppsUiEvent.SelectFilter(next))
+                },
+                onNavigateToDiagnostics = onNavigateToDiagnostics,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = FloatingToolbarDefaults.ScreenOffset),
+            )
+        }
+    }
+
+    uiState.pendingUninstallApp?.let { targetApp ->
+        UninstallAppDialog(
+            app = targetApp,
+            onConfirm = { onEvent(AppsUiEvent.ConfirmUninstall) },
+            onDismiss = { onEvent(AppsUiEvent.CancelUninstall) },
+        )
+    }
+}
+
+@Composable
+private fun AppsSnackbarEffect(
+    snackbar: AppsSnackbar?,
+    snackbarHostState: SnackbarHostState,
+    onNavigateToDiagnostics: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    LaunchedEffect(snackbar) {
+        when (snackbar) {
+            null -> Unit
+
+            is AppsSnackbar.Info -> {
+                snackbarHostState.showSnackbar(
+                    message = snackbar.message,
+                    duration = SnackbarDuration.Short,
+                )
+                onDismiss()
+            }
+
+            is AppsSnackbar.RecoverableError -> {
+                val result = snackbarHostState.showSnackbar(
+                    message = ModLabErrorFormatter.toSnackbarMessage(snackbar.error),
+                    actionLabel = "查看详情",
+                    withDismissAction = true,
+                    duration = SnackbarDuration.Long,
+                )
+                if (result == SnackbarResult.ActionPerformed) {
+                    onNavigateToDiagnostics()
+                }
+                onDismiss()
+            }
+        }
+    }
+}
+
+@Preview(showBackground = true)
+@Composable
+private fun AppsScreenPopulatedPreview() {
+    ModLabTheme(dynamicColor = false) {
+        AppsScreen(
+            uiState = AppsUiState(
+                isLoading = false,
+                apps = listOf(
+                    VirtualApp(
+                        packageName = "com.example.sandbox.demo",
+                        label = "Demo Guest",
+                        versionName = "2.4.0",
+                        versionCode = 240L,
+                        isRunning = true,
+                    ),
+                    VirtualApp(
+                        packageName = "com.example.sandbox.notes",
+                        label = "Notes Lab",
+                        versionName = "1.2.1",
+                        versionCode = 121L,
+                        isRunning = false,
+                    ),
+                ),
+            ),
+            onEvent = {},
+            onRequestImportApk = {},
+            onNavigateToDiagnostics = {},
+        )
+    }
+}
+
+@Preview(showBackground = true)
+@Composable
+private fun AppsScreenEmptyPreview() {
+    ModLabTheme(dynamicColor = false) {
+        AppsScreen(
+            uiState = AppsUiState(isLoading = false, apps = emptyList()),
+            onEvent = {},
+            onRequestImportApk = {},
+            onNavigateToDiagnostics = {},
+        )
+    }
+}
