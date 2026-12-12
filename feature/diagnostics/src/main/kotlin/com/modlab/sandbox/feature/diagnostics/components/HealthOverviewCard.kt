@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.HealthAndSafety
+import androidx.compose.material.icons.rounded.HourglassEmpty
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -20,26 +21,28 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import com.modlab.sandbox.core.designsystem.theme.ModLabSpacing
+import com.modlab.sandbox.feature.diagnostics.DiagnosticStatus
 import com.modlab.sandbox.feature.diagnostics.DiagnosticsUiState
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun HealthOverviewCard(uiState: DiagnosticsUiState, modifier: Modifier = Modifier) {
     val containerColor by animateColorAsState(
-        targetValue = if (uiState.isOverallHealthy) {
-            MaterialTheme.colorScheme.primaryContainer
-        } else {
-            MaterialTheme.colorScheme.errorContainer
+        targetValue = when (uiState.overallStatus) {
+            DiagnosticStatus.HEALTHY -> MaterialTheme.colorScheme.primaryContainer
+            DiagnosticStatus.STANDBY -> MaterialTheme.colorScheme.secondaryContainer
+            DiagnosticStatus.DEGRADED -> MaterialTheme.colorScheme.errorContainer
         },
         animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
         label = "HealthOverviewContainerColor",
     )
     val contentColor by animateColorAsState(
-        targetValue = if (uiState.isOverallHealthy) {
-            MaterialTheme.colorScheme.onPrimaryContainer
-        } else {
-            MaterialTheme.colorScheme.onErrorContainer
+        targetValue = when (uiState.overallStatus) {
+            DiagnosticStatus.HEALTHY -> MaterialTheme.colorScheme.onPrimaryContainer
+            DiagnosticStatus.STANDBY -> MaterialTheme.colorScheme.onSecondaryContainer
+            DiagnosticStatus.DEGRADED -> MaterialTheme.colorScheme.onErrorContainer
         },
         animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
         label = "HealthOverviewContentColor",
@@ -77,46 +80,49 @@ private fun OverviewHeaderRow(uiState: DiagnosticsUiState) {
             modifier = Modifier.weight(1f),
         ) {
             Icon(
-                imageVector = if (uiState.isOverallHealthy) {
-                    Icons.Rounded.HealthAndSafety
-                } else {
-                    Icons.Rounded.WarningAmber
-                },
+                imageVector = uiState.overallStatus.toHeaderIcon(),
                 contentDescription = null,
             )
             Column(verticalArrangement = Arrangement.spacedBy(ModLabSpacing.ExtraSmall)) {
                 Text(
-                    text = if (uiState.isOverallHealthy) "引擎运行健康" else "引擎处于降级状态",
+                    text = uiState.overallStatus.toHeaderTitle(),
                     style = MaterialTheme.typography.titleLargeEmphasized,
                 )
                 Text(
-                    text = "核心子系统就绪 ${uiState.readySubsystemCount} / ${uiState.totalSubsystemCount}",
+                    text = uiState.toHeaderSubtitle(),
                     style = MaterialTheme.typography.bodyMedium,
                 )
             }
         }
-        OverviewStatusBadge(isHealthy = uiState.isOverallHealthy)
+        OverviewStatusBadge(status = uiState.overallStatus)
     }
 }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun OverviewStatusBadge(isHealthy: Boolean) {
+private fun OverviewStatusBadge(status: DiagnosticStatus) {
+    val badgeShape = when (status) {
+        DiagnosticStatus.HEALTHY -> MaterialTheme.shapes.extraLarge
+        DiagnosticStatus.STANDBY -> MaterialTheme.shapes.medium
+        DiagnosticStatus.DEGRADED -> MaterialTheme.shapes.small
+    }
+    val badgeColor = when (status) {
+        DiagnosticStatus.HEALTHY -> MaterialTheme.colorScheme.primary
+        DiagnosticStatus.STANDBY -> MaterialTheme.colorScheme.secondary
+        DiagnosticStatus.DEGRADED -> MaterialTheme.colorScheme.error
+    }
+    val badgeContentColor = when (status) {
+        DiagnosticStatus.HEALTHY -> MaterialTheme.colorScheme.onPrimary
+        DiagnosticStatus.STANDBY -> MaterialTheme.colorScheme.onSecondary
+        DiagnosticStatus.DEGRADED -> MaterialTheme.colorScheme.onError
+    }
     Surface(
-        shape = if (isHealthy) MaterialTheme.shapes.extraLarge else MaterialTheme.shapes.small,
-        color = if (isHealthy) {
-            MaterialTheme.colorScheme.primary
-        } else {
-            MaterialTheme.colorScheme.error
-        },
-        contentColor = if (isHealthy) {
-            MaterialTheme.colorScheme.onPrimary
-        } else {
-            MaterialTheme.colorScheme.onError
-        },
+        shape = badgeShape,
+        color = badgeColor,
+        contentColor = badgeContentColor,
     ) {
         Text(
-            text = if (isHealthy) "HEALTHY" else "DEGRADED",
+            text = status.name,
             style = MaterialTheme.typography.labelLargeEmphasized,
             modifier = Modifier.padding(
                 horizontal = ModLabSpacing.Medium,
@@ -169,6 +175,25 @@ private fun SummaryChip(label: String, value: String, modifier: Modifier = Modif
             )
         }
     }
+}
+
+private fun DiagnosticStatus.toHeaderIcon(): ImageVector = when (this) {
+    DiagnosticStatus.HEALTHY -> Icons.Rounded.HealthAndSafety
+    DiagnosticStatus.STANDBY -> Icons.Rounded.HourglassEmpty
+    DiagnosticStatus.DEGRADED -> Icons.Rounded.WarningAmber
+}
+
+private fun DiagnosticStatus.toHeaderTitle(): String = when (this) {
+    DiagnosticStatus.HEALTHY -> "引擎运行健康"
+    DiagnosticStatus.STANDBY -> "引擎待命中"
+    DiagnosticStatus.DEGRADED -> "引擎处于降级状态"
+}
+
+private fun DiagnosticsUiState.toHeaderSubtitle(): String = when (overallStatus) {
+    DiagnosticStatus.STANDBY -> "引擎待命中 · 启动任意沙盒应用后上报客体运行时状态"
+
+    DiagnosticStatus.HEALTHY, DiagnosticStatus.DEGRADED ->
+        "核心子系统就绪 $readySubsystemCount / $totalSubsystemCount"
 }
 
 private const val SURFACE_CHIP_ALPHA = 0.72f

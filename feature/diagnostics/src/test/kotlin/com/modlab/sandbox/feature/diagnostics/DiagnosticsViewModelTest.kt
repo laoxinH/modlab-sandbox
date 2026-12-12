@@ -40,17 +40,111 @@ class DiagnosticsViewModelTest {
     }
 
     @Test
-    fun `initial state exposes all six healthy metrics from snapshot`() = runTest(testDispatcher) {
-        val viewModel = DiagnosticsViewModel(fakeProvider, dispatchers)
+    fun `initial state exposes healthy engine metrics and standby process slot when zero slots active`() =
+        runTest(testDispatcher) {
+            val viewModel = DiagnosticsViewModel(fakeProvider, dispatchers)
+            advanceUntilIdle()
+
+            val state = viewModel.uiState.value
+            assertTrue(state.isOverallHealthy)
+            assertEquals(DiagnosticStatus.HEALTHY, state.overallStatus)
+            assertEquals(DiagnosticsUiState.CORE_SUBSYSTEM_COUNT, state.readySubsystemCount)
+            assertEquals(6, state.metrics.size)
+            assertEquals(DiagnosticStatus.STANDBY, state.metric(DiagnosticMetricId.PROCESS_SLOTS).status)
+            assertTrue(
+                state.metrics
+                    .filterNot { it.id == DiagnosticMetricId.PROCESS_SLOTS }
+                    .all { it.status == DiagnosticStatus.HEALTHY },
+            )
+            assertNull(state.exportedJson)
+            assertNull(state.bannerError)
+        }
+
+    @Test
+    fun `cold start with 16kb aligned and zero slots reports neutral standby`() = runTest(testDispatcher) {
+        val standbyProvider = FakeEngineDiagnosticsProvider(
+            initialHealth = EngineHealthSnapshot(
+                isHiddenApiExempted = false,
+                isNativeIoReady = false,
+                isXposedReady = false,
+                isPageSize16KbAligned = true,
+                activeBinderProxyCount = 0,
+                activeSlotCount = 0,
+            ),
+        )
+        val viewModel = DiagnosticsViewModel(standbyProvider, dispatchers)
         advanceUntilIdle()
 
         val state = viewModel.uiState.value
-        assertTrue(state.isOverallHealthy)
-        assertEquals(DiagnosticsUiState.CORE_SUBSYSTEM_COUNT, state.readySubsystemCount)
-        assertEquals(6, state.metrics.size)
-        assertTrue(state.metrics.all { it.isHealthy })
-        assertNull(state.exportedJson)
-        assertNull(state.bannerError)
+        assertEquals(DiagnosticStatus.STANDBY, state.overallStatus)
+        assertFalse(state.isOverallHealthy)
+        assertEquals(DiagnosticStatus.HEALTHY, state.metric(DiagnosticMetricId.PAGE_SIZE_16KB).status)
+        assertEquals(DiagnosticStatus.STANDBY, state.metric(DiagnosticMetricId.HIDDEN_API).status)
+        assertEquals("待启动", state.metric(DiagnosticMetricId.HIDDEN_API).valueLabel)
+        assertEquals(DiagnosticStatus.STANDBY, state.metric(DiagnosticMetricId.NATIVE_IO).status)
+        assertEquals("待启动", state.metric(DiagnosticMetricId.NATIVE_IO).valueLabel)
+        assertEquals(DiagnosticStatus.STANDBY, state.metric(DiagnosticMetricId.XPOSED).status)
+        assertEquals("待启动", state.metric(DiagnosticMetricId.XPOSED).valueLabel)
+        assertEquals(DiagnosticStatus.STANDBY, state.metric(DiagnosticMetricId.BINDER_PROXIES).status)
+        assertEquals("0 个 (待机)", state.metric(DiagnosticMetricId.BINDER_PROXIES).valueLabel)
+        assertEquals(DiagnosticStatus.STANDBY, state.metric(DiagnosticMetricId.PROCESS_SLOTS).status)
+    }
+
+    @Test
+    fun `unaligned 16kb page size reports degraded even when zero guest slots are active`() = runTest(testDispatcher) {
+        val unalignedProvider = FakeEngineDiagnosticsProvider(
+            initialHealth = EngineHealthSnapshot(
+                isHiddenApiExempted = false,
+                isNativeIoReady = false,
+                isXposedReady = false,
+                isPageSize16KbAligned = false,
+                activeBinderProxyCount = 0,
+                activeSlotCount = 0,
+            ),
+        )
+        val viewModel = DiagnosticsViewModel(unalignedProvider, dispatchers)
+        advanceUntilIdle()
+
+        val state = viewModel.uiState.value
+        assertEquals(DiagnosticStatus.DEGRADED, state.overallStatus)
+        assertEquals(DiagnosticStatus.DEGRADED, state.metric(DiagnosticMetricId.PAGE_SIZE_16KB).status)
+        assertEquals("未对齐", state.metric(DiagnosticMetricId.PAGE_SIZE_16KB).valueLabel)
+    }
+
+    @Test
+    fun `guest launch transitions standby to healthy when all subsystems report ready`() = runTest(testDispatcher) {
+        val provider = FakeEngineDiagnosticsProvider(
+            initialHealth = EngineHealthSnapshot(
+                isHiddenApiExempted = false,
+                isNativeIoReady = false,
+                isXposedReady = false,
+                isPageSize16KbAligned = true,
+                activeBinderProxyCount = 0,
+                activeSlotCount = 0,
+            ),
+        )
+        val viewModel = DiagnosticsViewModel(provider, dispatchers)
+        advanceUntilIdle()
+        assertEquals(DiagnosticStatus.STANDBY, viewModel.uiState.value.overallStatus)
+
+        provider.emitHealth(
+            EngineHealthSnapshot(
+                isHiddenApiExempted = true,
+                isNativeIoReady = true,
+                isXposedReady = true,
+                isPageSize16KbAligned = true,
+                activeBinderProxyCount = 15,
+                activeSlotCount = 1,
+            ),
+        )
+        advanceUntilIdle()
+
+        val healthy = viewModel.uiState.value
+        assertEquals(DiagnosticStatus.HEALTHY, healthy.overallStatus)
+        assertTrue(healthy.isOverallHealthy)
+        assertTrue(healthy.metrics.all { it.status == DiagnosticStatus.HEALTHY })
+        assertEquals("15 个", healthy.metric(DiagnosticMetricId.BINDER_PROXIES).valueLabel)
+        assertEquals("1 / 16", healthy.metric(DiagnosticMetricId.PROCESS_SLOTS).valueLabel)
     }
 
     @Test
@@ -59,7 +153,7 @@ class DiagnosticsViewModelTest {
 
         viewModel.uiState.test {
             val initial = awaitItem()
-            assertTrue(initial.isOverallHealthy)
+            assertEquals(DiagnosticStatus.HEALTHY, initial.overallStatus)
 
             fakeProvider.emitHealth(
                 EngineHealthSnapshot(
@@ -73,13 +167,16 @@ class DiagnosticsViewModelTest {
             )
 
             val degraded = awaitItem()
+            assertEquals(DiagnosticStatus.DEGRADED, degraded.overallStatus)
             assertFalse(degraded.isOverallHealthy)
             assertEquals(2, degraded.readySubsystemCount)
-            assertEquals("未就绪", degraded.metrics.first { it.id == DiagnosticMetricId.NATIVE_IO }.valueLabel)
-            assertEquals("未就绪", degraded.metrics.first { it.id == DiagnosticMetricId.XPOSED }.valueLabel)
-            assertFalse(degraded.metrics.first { it.id == DiagnosticMetricId.BINDER_PROXIES }.isHealthy)
-            assertFalse(degraded.metrics.first { it.id == DiagnosticMetricId.PROCESS_SLOTS }.isHealthy)
-            assertEquals("16 / 16", degraded.metrics.first { it.id == DiagnosticMetricId.PROCESS_SLOTS }.valueLabel)
+            assertEquals(DiagnosticStatus.DEGRADED, degraded.metric(DiagnosticMetricId.NATIVE_IO).status)
+            assertEquals("未就绪", degraded.metric(DiagnosticMetricId.NATIVE_IO).valueLabel)
+            assertEquals(DiagnosticStatus.DEGRADED, degraded.metric(DiagnosticMetricId.XPOSED).status)
+            assertEquals("未就绪", degraded.metric(DiagnosticMetricId.XPOSED).valueLabel)
+            assertEquals(DiagnosticStatus.DEGRADED, degraded.metric(DiagnosticMetricId.BINDER_PROXIES).status)
+            assertEquals(DiagnosticStatus.DEGRADED, degraded.metric(DiagnosticMetricId.PROCESS_SLOTS).status)
+            assertEquals("16 / 16", degraded.metric(DiagnosticMetricId.PROCESS_SLOTS).valueLabel)
             cancelAndIgnoreRemainingEvents()
         }
     }
@@ -217,4 +314,6 @@ class DiagnosticsViewModelTest {
         viewModel.onEvent(DiagnosticsUiEvent.ReportActionError(clipError))
         assertEquals(ModLabErrorFormatter.toSnackbarMessage(clipError), viewModel.uiState.value.snackbarMessage)
     }
+
+    private fun DiagnosticsUiState.metric(id: DiagnosticMetricId): DiagnosticMetricItem = metrics.first { it.id == id }
 }

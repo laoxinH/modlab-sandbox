@@ -7,6 +7,12 @@ import kotlinx.serialization.Serializable
 @Serializable
 data object DiagnosticsDestination
 
+enum class DiagnosticStatus {
+    HEALTHY,
+    STANDBY,
+    DEGRADED,
+}
+
 enum class DiagnosticMetricId {
     HIDDEN_API,
     NATIVE_IO,
@@ -21,12 +27,15 @@ data class DiagnosticMetricItem(
     val title: String,
     val valueLabel: String,
     val supportingText: String,
-    val isHealthy: Boolean,
-)
+    val status: DiagnosticStatus,
+) {
+    val isHealthy: Boolean
+        get() = status == DiagnosticStatus.HEALTHY
+}
 
 data class DiagnosticsUiState(
     val health: EngineHealthSnapshot,
-    val isOverallHealthy: Boolean,
+    val overallStatus: DiagnosticStatus,
     val readySubsystemCount: Int,
     val totalSubsystemCount: Int = CORE_SUBSYSTEM_COUNT,
     val metrics: List<DiagnosticMetricItem>,
@@ -36,6 +45,9 @@ data class DiagnosticsUiState(
     val bannerError: ModLabError? = null,
     val snackbarMessage: String? = null,
 ) {
+    val isOverallHealthy: Boolean
+        get() = overallStatus == DiagnosticStatus.HEALTHY
+
     companion object {
         const val CORE_SUBSYSTEM_COUNT = 4
         const val MAX_PROCESS_SLOTS = 16

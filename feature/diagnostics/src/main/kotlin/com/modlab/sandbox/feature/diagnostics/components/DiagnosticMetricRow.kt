@@ -22,6 +22,7 @@ import com.modlab.sandbox.core.designsystem.components.ModLabSegmentedListItem
 import com.modlab.sandbox.core.designsystem.theme.ModLabSpacing
 import com.modlab.sandbox.feature.diagnostics.DiagnosticMetricId
 import com.modlab.sandbox.feature.diagnostics.DiagnosticMetricItem
+import com.modlab.sandbox.feature.diagnostics.DiagnosticStatus
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -33,10 +34,10 @@ internal fun DiagnosticMetricRow(
     modifier: Modifier = Modifier,
 ) {
     val iconTint by animateColorAsState(
-        targetValue = if (metric.isHealthy) {
-            MaterialTheme.colorScheme.primary
-        } else {
-            MaterialTheme.colorScheme.error
+        targetValue = when (metric.status) {
+            DiagnosticStatus.HEALTHY -> MaterialTheme.colorScheme.primary
+            DiagnosticStatus.STANDBY -> MaterialTheme.colorScheme.onSurfaceVariant
+            DiagnosticStatus.DEGRADED -> MaterialTheme.colorScheme.error
         },
         animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
         label = "MetricIconTint",
@@ -64,7 +65,7 @@ internal fun DiagnosticMetricRow(
         trailingContent = {
             MetricStatusPill(
                 label = metric.valueLabel,
-                isHealthy = metric.isHealthy,
+                status = metric.status,
             )
         },
     ) {
@@ -77,28 +78,33 @@ internal fun DiagnosticMetricRow(
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun MetricStatusPill(label: String, isHealthy: Boolean) {
+private fun MetricStatusPill(label: String, status: DiagnosticStatus) {
     val pillContainer by animateColorAsState(
-        targetValue = if (isHealthy) {
-            MaterialTheme.colorScheme.secondaryContainer
-        } else {
-            MaterialTheme.colorScheme.errorContainer
+        targetValue = when (status) {
+            DiagnosticStatus.HEALTHY -> MaterialTheme.colorScheme.secondaryContainer
+            DiagnosticStatus.STANDBY -> MaterialTheme.colorScheme.surfaceContainerHighest
+            DiagnosticStatus.DEGRADED -> MaterialTheme.colorScheme.errorContainer
         },
         animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
         label = "MetricPillContainer",
     )
     val pillContent by animateColorAsState(
-        targetValue = if (isHealthy) {
-            MaterialTheme.colorScheme.onSecondaryContainer
-        } else {
-            MaterialTheme.colorScheme.onErrorContainer
+        targetValue = when (status) {
+            DiagnosticStatus.HEALTHY -> MaterialTheme.colorScheme.onSecondaryContainer
+            DiagnosticStatus.STANDBY -> MaterialTheme.colorScheme.onSurfaceVariant
+            DiagnosticStatus.DEGRADED -> MaterialTheme.colorScheme.onErrorContainer
         },
         animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
         label = "MetricPillContent",
     )
+    val pillShape = when (status) {
+        DiagnosticStatus.HEALTHY -> MaterialTheme.shapes.extraLarge
+        DiagnosticStatus.STANDBY -> MaterialTheme.shapes.medium
+        DiagnosticStatus.DEGRADED -> MaterialTheme.shapes.extraSmall
+    }
 
     Surface(
-        shape = if (isHealthy) MaterialTheme.shapes.extraLarge else MaterialTheme.shapes.extraSmall,
+        shape = pillShape,
         color = pillContainer,
         contentColor = pillContent,
     ) {
