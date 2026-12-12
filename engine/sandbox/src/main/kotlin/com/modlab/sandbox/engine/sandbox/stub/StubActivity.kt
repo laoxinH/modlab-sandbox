@@ -1,22 +1,94 @@
 package com.modlab.sandbox.engine.sandbox.stub
 
 import android.app.Activity
+import android.os.Bundle
+
+/**
+ * Runtime hook invoked when a pre-declared stub component (`P0`..`P15`) is created by Android AMS/PMS.
+ */
+fun interface StubLifecycleHook {
+    fun onStubComponentCreated(componentKind: String, slotIndex: Int, component: Any)
+}
+
+object StubRuntimeHooks {
+    @Volatile
+    var lifecycleHook: StubLifecycleHook? = null
+}
 
 open class StubActivity : Activity() {
-    class P0 : StubActivity()
-    class P1 : StubActivity()
-    class P2 : StubActivity()
-    class P3 : StubActivity()
-    class P4 : StubActivity()
-    class P5 : StubActivity()
-    class P6 : StubActivity()
-    class P7 : StubActivity()
-    class P8 : StubActivity()
-    class P9 : StubActivity()
-    class P10 : StubActivity()
-    class P11 : StubActivity()
-    class P12 : StubActivity()
-    class P13 : StubActivity()
-    class P14 : StubActivity()
-    class P15 : StubActivity()
+    open val slotIndex: Int = UNASSIGNED_SLOT
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        StubRuntimeHooks.lifecycleHook?.onStubComponentCreated(KIND_ACTIVITY, slotIndex, this)
+    }
+
+    class P0 : StubActivity() {
+        override val slotIndex: Int = 0
+    }
+
+    class P1 : StubActivity() {
+        override val slotIndex: Int = 1
+    }
+
+    class P2 : StubActivity() {
+        override val slotIndex: Int = 2
+    }
+
+    class P3 : StubActivity() {
+        override val slotIndex: Int = 3
+    }
+
+    class P4 : StubActivity() {
+        override val slotIndex: Int = 4
+    }
+
+    class P5 : StubActivity() {
+        override val slotIndex: Int = 5
+    }
+
+    class P6 : StubActivity() {
+        override val slotIndex: Int = 6
+    }
+
+    class P7 : StubActivity() {
+        override val slotIndex: Int = 7
+    }
+
+    class P8 : StubActivity() {
+        override val slotIndex: Int = 8
+    }
+
+    class P9 : StubActivity() {
+        override val slotIndex: Int = 9
+    }
+
+    class P10 : StubActivity() {
+        override val slotIndex: Int = 10
+    }
+
+    class P11 : StubActivity() {
+        override val slotIndex: Int = 11
+    }
+
+    class P12 : StubActivity() {
+        override val slotIndex: Int = 12
+    }
+
+    class P13 : StubActivity() {
+        override val slotIndex: Int = 13
+    }
+
+    class P14 : StubActivity() {
+        override val slotIndex: Int = 14
+    }
+
+    class P15 : StubActivity() {
+        override val slotIndex: Int = 15
+    }
+
+    companion object {
+        const val UNASSIGNED_SLOT = -1
+        private const val KIND_ACTIVITY = "activity"
+    }
 }

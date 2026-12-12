@@ -1,0 +1,147 @@
+package com.modlab.sandbox.engine.sandbox.controller
+
+import com.modlab.sandbox.core.error.AppResult
+import com.modlab.sandbox.core.error.EngineError
+import com.modlab.sandbox.core.error.runCatchingResult
+import com.modlab.sandbox.core.model.VirtualApp
+import com.modlab.sandbox.engine.sandbox.path.SandboxPathLayout
+import com.modlab.sandbox.engine.sandbox.pkg.AndroidApkPackageParser
+import com.modlab.sandbox.engine.sandbox.pkg.ApkPackageParser
+import com.modlab.sandbox.engine.sandbox.pkg.NativeLibExtractor
+import com.modlab.sandbox.engine.sandbox.pkg.VirtualPackageRecord
+import java.io.File
+
+/**
+ * Handles APK staging, split APK copying, sandbox directory provisioning, `arm64-v8a` library
+ * extraction, and uninstall cleanup under [SandboxPathLayout].
+ */
+class SandboxPackageInstaller(
+    val pathLayout: SandboxPathLayout,
+    private val apkPackageParser: ApkPackageParser,
+    private val nativeLibExtractor: NativeLibExtractor = NativeLibExtractor(),
+) {
+    fun stageAndInstall(
+        sourceApkPath: String,
+        userId: Int = VirtualApp.DEFAULT_USER_ID,
+    ): AppResult<VirtualPackageRecord> {
+        val userValidation = SandboxPathLayout.validateUserId(userId)
+        if (userValidation != null) return AppResult.Failure(userValidation)
+
+        val splitSources = AndroidApkPackageParser.discoverSplitApks(sourceApkPath)
+        return when (val parsed = apkPackageParser.parseArchive(sourceApkPath, splitSources, userId)) {
+            is AppResult.Failure -> parsed
+            is AppResult.Success -> materializePackageFiles(parsed.data, sourceApkPath, splitSources, userId)
+        }
+    }
+
+    fun hydrateInstalledPackage(
+        packageName: String,
+        userId: Int = VirtualApp.DEFAULT_USER_ID,
+    ): AppResult<VirtualPackageRecord> {
+        val baseApk = pathLayout.baseApkPath(userId, packageName)
+        val splits = AndroidApkPackageParser.discoverSplitApks(baseApk)
+        return apkPackageParser.parseArchive(baseApk, splits, userId)
+    }
+
+    fun cleanupPackageFiles(packageName: String, userId: Int = VirtualApp.DEFAULT_USER_ID): AppResult<Unit> =
+        runCatchingResult(
+            errorMapper = { cause ->
+                EngineError.Package(
+                    packageName = packageName,
+                    code = CODE_CLEANUP_FAILED,
+                    message = "Failed to delete sandbox directories for $packageName: ${cause.message}",
+                    cause = cause,
+                )
+            },
+        ) {
+            listOf(
+                File(pathLayout.appDir(userId, packageName)),
+                File(pathLayout.dataDir(userId, packageName)),
+                File(pathLayout.deDataDir(userId, packageName)),
+                File(pathLayout.cacheDir(userId, packageName)),
+                File(pathLayout.nativeLibDir(userId, packageName)),
+            ).forEach { dir ->
+                if (dir.exists()) dir.deleteRecursively()
+            }
+        }
+
+    private fun materializePackageFiles(
+        parsed: VirtualPackageRecord,
+        sourceApkPath: String,
+        splitSources: List<String>,
+        userId: Int,
+    ): AppResult<VirtualPackageRecord> {
+        val pkgName = parsed.packageName
+        val copyResult = copyApksAndProvisionDirs(pkgName, userId, sourceApkPath, splitSources)
+        return when (copyResult) {
+            is AppResult.Failure -> copyResult
+
+            is AppResult.Success -> {
+                val (stagedBase, stagedSplits) = copyResult.data
+                val libDir = File(pathLayout.nativeLibDir(userId, pkgName))
+                val extractResult = nativeLibExtractor.extractArm64Libraries(
+                    apkFiles = listOf(stagedBase) + stagedSplits,
+                    outputDir = libDir,
+                    packageName = pkgName,
+                )
+                when (extractResult) {
+                    is AppResult.Failure -> {
+                        cleanupPackageFiles(pkgName, userId)
+                        extractResult
+                    }
+
+                    is AppResult.Success -> AppResult.Success(
+                        parsed.copy(
+                            baseApkPath = stagedBase.absolutePath,
+                            splitApkPaths = stagedSplits.map { it.absolutePath },
+                            nativeLibDir = libDir.absolutePath,
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    private fun copyApksAndProvisionDirs(
+        packageName: String,
+        userId: Int,
+        sourceApkPath: String,
+        splitSources: List<String>,
+    ): AppResult<Pair<File, List<File>>> = runCatchingResult(
+        errorMapper = { cause ->
+            EngineError.Package(
+                packageName = packageName,
+                code = CODE_STAGE_IO_FAILED,
+                message = "Failed to stage APK files into sandbox directory: ${cause.message}",
+                cause = cause,
+            )
+        },
+    ) {
+        provisionGuestDirectories(packageName, userId)
+        val baseDest = File(pathLayout.baseApkPath(userId, packageName))
+        File(sourceApkPath).copyTo(baseDest, overwrite = true)
+        val stagedSplits = splitSources.map { splitPath ->
+            val source = File(splitPath)
+            val splitName = source.name.removePrefix("split_").removeSuffix(".apk")
+            val dest = File(pathLayout.splitApkPath(userId, packageName, splitName))
+            source.copyTo(dest, overwrite = true)
+            dest
+        }
+        baseDest to stagedSplits
+    }
+
+    private fun provisionGuestDirectories(packageName: String, userId: Int) {
+        listOf(
+            pathLayout.appDir(userId, packageName),
+            pathLayout.dataDir(userId, packageName),
+            pathLayout.deDataDir(userId, packageName),
+            pathLayout.cacheDir(userId, packageName),
+            pathLayout.nativeLibDir(userId, packageName),
+        ).forEach { path -> File(path).mkdirs() }
+    }
+
+    companion object {
+        const val CODE_STAGE_IO_FAILED = "ENG_PKG_STAGE_IO"
+        const val CODE_CLEANUP_FAILED = "ENG_PKG_CLEANUP"
+    }
+}

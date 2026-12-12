@@ -5,22 +5,80 @@ import android.content.Intent
 import android.os.IBinder
 
 open class StubService : Service() {
+    open val slotIndex: Int = StubActivity.UNASSIGNED_SLOT
+
+    override fun onCreate() {
+        super.onCreate()
+        StubRuntimeHooks.lifecycleHook?.onStubComponentCreated(KIND_SERVICE, slotIndex, this)
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
 
-    class P0 : StubService()
-    class P1 : StubService()
-    class P2 : StubService()
-    class P3 : StubService()
-    class P4 : StubService()
-    class P5 : StubService()
-    class P6 : StubService()
-    class P7 : StubService()
-    class P8 : StubService()
-    class P9 : StubService()
-    class P10 : StubService()
-    class P11 : StubService()
-    class P12 : StubService()
-    class P13 : StubService()
-    class P14 : StubService()
-    class P15 : StubService()
+    class P0 : StubService() {
+        override val slotIndex: Int = 0
+    }
+
+    class P1 : StubService() {
+        override val slotIndex: Int = 1
+    }
+
+    class P2 : StubService() {
+        override val slotIndex: Int = 2
+    }
+
+    class P3 : StubService() {
+        override val slotIndex: Int = 3
+    }
+
+    class P4 : StubService() {
+        override val slotIndex: Int = 4
+    }
+
+    class P5 : StubService() {
+        override val slotIndex: Int = 5
+    }
+
+    class P6 : StubService() {
+        override val slotIndex: Int = 6
+    }
+
+    class P7 : StubService() {
+        override val slotIndex: Int = 7
+    }
+
+    class P8 : StubService() {
+        override val slotIndex: Int = 8
+    }
+
+    class P9 : StubService() {
+        override val slotIndex: Int = 9
+    }
+
+    class P10 : StubService() {
+        override val slotIndex: Int = 10
+    }
+
+    class P11 : StubService() {
+        override val slotIndex: Int = 11
+    }
+
+    class P12 : StubService() {
+        override val slotIndex: Int = 12
+    }
+
+    class P13 : StubService() {
+        override val slotIndex: Int = 13
+    }
+
+    class P14 : StubService() {
+        override val slotIndex: Int = 14
+    }
+
+    class P15 : StubService() {
+        override val slotIndex: Int = 15
+    }
+
+    companion object {
+        private const val KIND_SERVICE = "service"
+    }
 }

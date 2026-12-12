@@ -1,0 +1,124 @@
+package com.modlab.sandbox.engine.sandbox.process
+
+import android.content.Intent
+import com.modlab.sandbox.core.error.AppResult
+import com.modlab.sandbox.core.error.EngineError
+import io.mockk.mockk
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertInstanceOf
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertSame
+import org.junit.jupiter.api.Test
+
+class StubIntentRewriterTest {
+    private class FakeIntentCarrierBridge : IntentCarrierBridge {
+        private val wrappedStore = mutableMapOf<Intent, UnwrappedStubIntent>()
+        private val components = mutableMapOf<Intent, Pair<String, String>>()
+        private val actions = mutableMapOf<Intent, String?>()
+        private val flagsMap = mutableMapOf<Intent, Int>()
+
+        fun registerIntent(intent: Intent, pkg: String, cls: String, action: String? = null, flags: Int = 0) {
+            components[intent] = pkg to cls
+            actions[intent] = action
+            flagsMap[intent] = flags
+        }
+
+        override fun wrapIntoStubIntent(targetIntent: Intent, envelope: StubIntentEnvelope): Intent {
+            val stubIntent = mockk<Intent>(relaxed = true)
+            wrappedStore[stubIntent] = UnwrappedStubIntent(targetIntent, envelope)
+            return stubIntent
+        }
+
+        override fun unwrapFromStubIntent(stubIntent: Intent): UnwrappedStubIntent? = wrappedStore[stubIntent]
+
+        override fun readTargetComponent(intent: Intent): Pair<String, String>? = components[intent]
+
+        override fun readAction(intent: Intent): String? = actions[intent]
+
+        override fun readFlags(intent: Intent): Int = flagsMap[intent] ?: 0
+    }
+
+    @Test
+    fun `rewrites and unwraps Activity and Service intents bidirectionally`() {
+        val carrier = FakeIntentCarrierBridge()
+        val rewriter = StubIntentRewriter(hostPackageName = "com.modlab.sandbox", carrier = carrier)
+
+        val guestActivityIntent = mockk<Intent>(relaxed = true)
+        carrier.registerIntent(
+            intent = guestActivityIntent,
+            pkg = "com.example.notes",
+            cls = "com.example.notes.EditorActivity",
+            action = "android.intent.action.MAIN",
+            flags = 0x10000000,
+        )
+
+        val stubActivityResult = rewriter.rewriteActivityIntent(guestActivityIntent, slotIndex = 3, userId = 0)
+        val stubActivityIntent = assertInstanceOf(AppResult.Success::class.java, stubActivityResult).data as Intent
+
+        val unwrappedActivityResult = rewriter.unwrapStubIntent(stubActivityIntent)
+        val unwrappedActivity =
+            assertInstanceOf(AppResult.Success::class.java, unwrappedActivityResult).data as UnwrappedStubIntent
+        assertSame(guestActivityIntent, unwrappedActivity.targetIntent)
+        assertEquals(3, unwrappedActivity.envelope.slotIndex)
+        assertEquals(StubComponentType.ACTIVITY, unwrappedActivity.envelope.componentType)
+        assertEquals(
+            "com.modlab.sandbox.engine.sandbox.stub.StubActivity\$P3",
+            unwrappedActivity.envelope.stubClassName,
+        )
+        assertEquals("com.example.notes", unwrappedActivity.envelope.targetPackageName)
+        assertEquals("com.example.notes.EditorActivity", unwrappedActivity.envelope.targetClassName)
+
+        val guestServiceIntent = mockk<Intent>(relaxed = true)
+        val stubServiceResult = rewriter.rewriteServiceIntent(
+            targetIntent = guestServiceIntent,
+            slotIndex = 12,
+            targetPackageName = "com.example.notes",
+            targetClassName = "com.example.notes.SyncService",
+        )
+        val stubServiceIntent = assertInstanceOf(AppResult.Success::class.java, stubServiceResult).data as Intent
+        val unwrappedService = (rewriter.unwrapStubIntent(stubServiceIntent) as AppResult.Success).data
+        assertSame(guestServiceIntent, unwrappedService.targetIntent)
+        assertEquals(StubComponentType.SERVICE, unwrappedService.envelope.componentType)
+        assertEquals(
+            "com.modlab.sandbox.engine.sandbox.stub.StubService\$P12",
+            unwrappedService.envelope.stubClassName,
+        )
+    }
+
+    @Test
+    fun `maps and clears ContentProvider authorities per slot`() {
+        val rewriter = StubIntentRewriter(hostPackageName = "com.modlab.sandbox", carrier = FakeIntentCarrierBridge())
+
+        val mappingResult = rewriter.registerProviderAuthority("com.example.notes.provider", slotIndex = 7)
+        val mapping = assertInstanceOf(AppResult.Success::class.java, mappingResult).data as ProviderAuthorityMapping
+
+        assertEquals("com.modlab.sandbox.sandbox.stub.p7", mapping.stubAuthority)
+        assertEquals("com.modlab.sandbox.engine.sandbox.stub.StubContentProvider\$P7", mapping.stubProviderClassName)
+        assertEquals("com.example.notes.provider", rewriter.resolveGuestAuthority(mapping.stubAuthority))
+        assertEquals(mapping, rewriter.resolveStubAuthority("com.example.notes.provider"))
+        assertEquals(7, StubComponentNames.parseSlotIndexFromAuthority(mapping.stubAuthority))
+
+        rewriter.clearAuthoritiesForSlot(7)
+        assertNull(rewriter.resolveStubAuthority("com.example.notes.provider"))
+        assertNull(rewriter.resolveGuestAuthority(mapping.stubAuthority))
+    }
+
+    @Test
+    fun `rejects out-of-range slot indices and non-stub unwrap attempts`() {
+        val carrier = FakeIntentCarrierBridge()
+        val rewriter = StubIntentRewriter(hostPackageName = "com.modlab.sandbox", carrier = carrier)
+
+        val invalidSlot = rewriter.rewriteActivityIntent(
+            targetIntent = mockk(relaxed = true),
+            slotIndex = 16,
+            targetPackageName = "com.example.app",
+            targetClassName = "com.example.app.MainActivity",
+        )
+        val slotError = assertInstanceOf(EngineError.Process::class.java, (invalidSlot as AppResult.Failure).error)
+        assertEquals(StubComponentNames.CODE_INVALID_SLOT, slotError.code)
+
+        val unwrapPlain = rewriter.unwrapStubIntent(mockk(relaxed = true))
+        val unwrapError = assertInstanceOf(EngineError.Binder::class.java, (unwrapPlain as AppResult.Failure).error)
+        assertEquals(StubIntentRewriter.CODE_UNWRAP_FAILED, unwrapError.code)
+    }
+}
