@@ -5,6 +5,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import com.modlab.sandbox.core.model.SharedPublicDirectory
+import com.modlab.sandbox.core.model.StealthPolicy
 
 enum class ThemeMode {
     SYSTEM,
@@ -25,6 +26,7 @@ data class UserPreferences(
     val nativeIoEnabled: Boolean = true,
     val nativeIoDebugLogEnabled: Boolean = false,
     val sharedPublicDirectories: Set<SharedPublicDirectory> = emptySet(),
+    val stealthPolicy: StealthPolicy = StealthPolicy(),
 )
 
 internal object UserPreferenceKeys {
@@ -35,6 +37,13 @@ internal object UserPreferenceKeys {
     val NATIVE_IO_ENABLED = booleanPreferencesKey("native_io_enabled")
     val NATIVE_IO_DEBUG_LOG_ENABLED = booleanPreferencesKey("native_io_debug_log_enabled")
     val SHARED_PUBLIC_DIRECTORIES = stringSetPreferencesKey("shared_public_directories")
+    val STEALTH_ENABLED = booleanPreferencesKey("stealth_enabled")
+    val STEALTH_HIDE_PROC_MAPS = booleanPreferencesKey("stealth_hide_proc_maps")
+    val STEALTH_SPOOF_SIGNATURE = booleanPreferencesKey("stealth_spoof_signature")
+    val STEALTH_HIDE_HOST_PACKAGES = booleanPreferencesKey("stealth_hide_host_packages")
+    val STEALTH_SPOOF_CODE_PATH = booleanPreferencesKey("stealth_spoof_code_path")
+    val STEALTH_LAZY_XPOSED = booleanPreferencesKey("stealth_lazy_xposed")
+    val STEALTH_INSTALLER_PACKAGE = stringPreferencesKey("stealth_installer_package")
 }
 
 internal fun Preferences.toUserPreferences(): UserPreferences = UserPreferences(
@@ -48,4 +57,16 @@ internal fun Preferences.toUserPreferences(): UserPreferences = UserPreferences(
         .orEmpty()
         .mapNotNull(SharedPublicDirectory::fromStoredName)
         .toSet(),
+    stealthPolicy = toStealthPolicy(),
+)
+
+private fun Preferences.toStealthPolicy(): StealthPolicy = StealthPolicy(
+    enabled = this[UserPreferenceKeys.STEALTH_ENABLED] ?: false,
+    hideProcMapsAndMountInfo = this[UserPreferenceKeys.STEALTH_HIDE_PROC_MAPS] ?: true,
+    spoofOriginalSignature = this[UserPreferenceKeys.STEALTH_SPOOF_SIGNATURE] ?: true,
+    hideHostAndXposedPackages = this[UserPreferenceKeys.STEALTH_HIDE_HOST_PACKAGES] ?: true,
+    spoofProcessAndCodePath = this[UserPreferenceKeys.STEALTH_SPOOF_CODE_PATH] ?: true,
+    lazyLoadXposedRuntime = this[UserPreferenceKeys.STEALTH_LAZY_XPOSED] ?: true,
+    spoofedInstallerPackage = this[UserPreferenceKeys.STEALTH_INSTALLER_PACKAGE]
+        ?: StealthPolicy.DEFAULT_INSTALLER_PACKAGE,
 )

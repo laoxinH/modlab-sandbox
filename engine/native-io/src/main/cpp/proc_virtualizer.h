@@ -1,0 +1,74 @@
+#pragma once
+
+#include <atomic>
+#include <cstddef>
+#include <cstdio>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <string_view>
+#include <sys/types.h>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+namespace modlab::nativeio {
+
+enum class ProcFileKind {
+    kNone = 0,
+    kMaps,
+    kSmaps,
+    kMountInfo,
+    kStatus,
+};
+
+struct ProcStealthSnapshot {
+    std::vector<std::string> hide_tokens;
+    std::vector<std::pair<std::string, std::string>> path_rewrites;
+    std::vector<std::pair<std::string, std::string>> reverse_readlink_rewrites;
+    std::string process_short_name;
+    std::string temp_fallback_dir;
+};
+
+/**
+ * Virtualizes /proc/self/{maps,smaps,mountinfo,status} (and /proc/<pid>/...) via memfd
+ * with unlinked temp-file fallback, and provides Double-Guard readlink fd spoofing plus
+ * reverse path desanitization for redirected sandbox files.
+ *
+ * Disabled by default (stealth_enabled = false) with near-zero fast-path overhead.
+ */
+class ProcVirtualizer final {
+public:
+    ProcVirtualizer() noexcept;
+    ProcVirtualizer(const ProcVirtualizer&) = delete;
+    ProcVirtualizer& operator=(const ProcVirtualizer&) = delete;
+
+    int Configure(ProcStealthSnapshot config) noexcept;
+    void Clear() noexcept;
+    int SetProcessShortName(std::string_view name) noexcept;
+
+    bool IsEnabled() const noexcept;
+    bool MatchProcFile(const char* path, ProcFileKind& out_kind) const noexcept;
+
+    int VirtualizeOpenedFd(int real_fd, ProcFileKind kind) noexcept;
+    FILE* VirtualizeOpenedFile(FILE* real_fp, ProcFileKind kind, const char* mode) noexcept;
+
+    void OnFdClosed(int fd) noexcept;
+    ssize_t RewriteReadlinkResult(const char* orig_path, char* buf, std::size_t bufsiz, ssize_t orig_len) noexcept;
+
+private:
+    std::shared_ptr<const ProcStealthSnapshot> LoadSnapshot() const noexcept;
+    int CreateVirtualFdWithContent(std::string_view content, const ProcStealthSnapshot& snap) noexcept;
+    void TrackVirtualFd(int fd, ProcFileKind kind) noexcept;
+
+    std::shared_ptr<const ProcStealthSnapshot> snapshot_;
+    std::atomic<bool> stealth_enabled_{false};
+    mutable std::mutex fd_mutex_;
+    std::unordered_map<int, ProcFileKind> virtual_fds_;
+    std::atomic<bool> has_tracked_fds_{false};
+    std::atomic<std::uint64_t> temp_seq_{0};
+};
+
+ProcVirtualizer& GetProcVirtualizer() noexcept;
+
+}  // namespace modlab::nativeio

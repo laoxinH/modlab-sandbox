@@ -83,7 +83,12 @@ data class NativeIoDiagnosticDto(
 )
 
 @Serializable
-data class XposedDiagnosticDto(val isReady: Boolean, val loadedModules: List<String>, val failureCount: Int)
+data class XposedDiagnosticDto(
+    val isReady: Boolean,
+    val loadedModules: List<String>,
+    val failureCount: Int,
+    val lazySkipped: Boolean = false,
+)
 
 @Serializable
 data class BinderDiagnosticDto(
@@ -118,6 +123,8 @@ data class SandboxDiagnosticReportDto(
     val schemaVersion: Int,
     val generatedAtMs: Long,
     val isHiddenApiExempted: Boolean,
+    val nativeIoBackend: String = ModLabEngineDiagnosticsProvider.DEFAULT_NATIVE_IO_BACKEND,
+    val xposedLazySkipped: Boolean = false,
     val pageAlignment: PageAlignmentDiagnosticDto,
     val nativeIo: NativeIoDiagnosticDto,
     val xposed: XposedDiagnosticDto,
@@ -233,16 +240,22 @@ class ModLabEngineDiagnosticsProvider(
         val loadedModules = xposedRuntimeEngine?.loadedModulePackages()?.sorted()
             ?: lastXposedReport?.loadedModulePackages.orEmpty().sorted()
 
+        val resolvedBackend = ioStatus.backendName.ifBlank { DEFAULT_NATIVE_IO_BACKEND }
+        val xposedLazySkipped = lastXposedReport?.lazySkipped == true
+
         return SandboxDiagnosticReportDto(
             schemaVersion = SCHEMA_VERSION,
             generatedAtMs = clock(),
             isHiddenApiExempted = hiddenApiExempted,
+            nativeIoBackend = resolvedBackend,
+            xposedLazySkipped = xposedLazySkipped,
             pageAlignment = pageInfo.toDto(),
-            nativeIo = ioStatus.toDto(),
+            nativeIo = ioStatus.copy(backendName = resolvedBackend).toDto(),
             xposed = XposedDiagnosticDto(
                 isReady = lastXposedReady || (xposedRuntimeEngine?.isInitialized() == true),
                 loadedModules = loadedModules,
                 failureCount = lastXposedReport?.failures?.size ?: 0,
+                lazySkipped = xposedLazySkipped,
             ),
             binder = binder.toDto(),
             slotCapacity = StubComponentNames.SLOT_COUNT,
@@ -282,6 +295,8 @@ class ModLabEngineDiagnosticsProvider(
         val binder = lastBinderHealth
         val activeBinderCount = if (binder != null) binder.installedCount + binder.degradedCount else 0
         val xposedReady = lastXposedReady || (xposedRuntimeEngine?.isInitialized() == true)
+        val resolvedBackend = ioStatus.backendName.ifBlank { DEFAULT_NATIVE_IO_BACKEND }
+        val xposedLazySkipped = lastXposedReport?.lazySkipped == true
         return EngineHealthSnapshot(
             isHiddenApiExempted = hiddenApiExempted,
             isNativeIoReady = ioStatus.libraryLoaded && ioStatus.initialized,
@@ -289,6 +304,8 @@ class ModLabEngineDiagnosticsProvider(
             isPageSize16KbAligned = pageInfo.is16KbAligned,
             activeBinderProxyCount = activeBinderCount,
             activeSlotCount = slotPool.activeSlotCount(),
+            nativeIoBackend = resolvedBackend,
+            xposedLazySkipped = xposedLazySkipped,
         )
     }
 
@@ -305,6 +322,7 @@ class ModLabEngineDiagnosticsProvider(
 
     companion object {
         const val SCHEMA_VERSION = 1
+        const val DEFAULT_NATIVE_IO_BACKEND = "LSPLT"
         const val CODE_EXPORT_JSON_FAILED = "APP_UNEXP_DIAG_EXPORT"
         private val DIAGNOSTIC_JSON = Json {
             prettyPrint = true

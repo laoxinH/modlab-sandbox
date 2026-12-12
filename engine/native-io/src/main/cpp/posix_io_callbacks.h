@@ -9,7 +9,7 @@ struct SymbolHookSpec {
     void* replacement;
 };
 
-constexpr std::size_t kPosixHookSpecCount = 32;
+constexpr std::size_t kPosixHookSpecCount = 33;
 
 const SymbolHookSpec* GetPosixHookSpecs() noexcept;
 

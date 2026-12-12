@@ -159,7 +159,12 @@ class DefaultGuestEnvironmentBuilder(
             pathLayout = pathLayout,
             userId = record.userId,
             hostUid = request.hostUid,
-        ).toApplicationInfo(record)
+            stealthPolicy = request.stealthPolicy,
+            packageSignature = request.packageSignature,
+            hiddenPackageNames = request.hiddenPackageNames,
+            hostPackageName = request.hostPackageName,
+            activeGuestPackageName = record.packageName,
+        ).toApplicationInfo(record, includeMetaData = false)
 
         val dexPath = record.allApkPaths().joinToString(separator = File.pathSeparator)
         val parentLoader = hostContext.classLoader?.parent ?: ClassLoader.getSystemClassLoader()

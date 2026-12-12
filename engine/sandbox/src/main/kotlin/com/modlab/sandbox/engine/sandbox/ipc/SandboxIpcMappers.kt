@@ -2,6 +2,8 @@ package com.modlab.sandbox.engine.sandbox.ipc
 
 import com.modlab.sandbox.core.model.ModuleScope
 import com.modlab.sandbox.core.model.ModuleSource
+import com.modlab.sandbox.core.model.PackageSignatureSnapshot
+import com.modlab.sandbox.core.model.StealthPolicy
 import com.modlab.sandbox.core.model.XposedModule
 import com.modlab.sandbox.engine.sandbox.pkg.VirtualComponentKind
 import com.modlab.sandbox.engine.sandbox.pkg.VirtualComponentRecord
@@ -159,4 +161,40 @@ fun ModuleScopeDto.toDomain(): ModuleScope = ModuleScope(
     modulePackageName = modulePackageName,
     targetPackageName = targetPackageName,
     userId = userId,
+)
+
+fun StealthPolicy.toDto(): StealthPolicyDto = StealthPolicyDto(
+    enabled = enabled,
+    hideProcMapsAndMountInfo = hideProcMapsAndMountInfo,
+    spoofOriginalSignature = spoofOriginalSignature,
+    hideHostAndXposedPackages = hideHostAndXposedPackages,
+    spoofProcessAndCodePath = spoofProcessAndCodePath,
+    lazyLoadXposedRuntime = lazyLoadXposedRuntime,
+    spoofedInstallerPackage = spoofedInstallerPackage,
+)
+
+fun StealthPolicyDto.toDomain(): StealthPolicy = StealthPolicy(
+    enabled = enabled,
+    hideProcMapsAndMountInfo = hideProcMapsAndMountInfo,
+    spoofOriginalSignature = spoofOriginalSignature,
+    hideHostAndXposedPackages = hideHostAndXposedPackages,
+    spoofProcessAndCodePath = spoofProcessAndCodePath,
+    lazyLoadXposedRuntime = lazyLoadXposedRuntime,
+    spoofedInstallerPackage = spoofedInstallerPackage,
+)
+
+fun PackageSignatureSnapshot.toDto(): PackageSignatureDto = PackageSignatureDto(
+    packageName = packageName,
+    versionCode = versionCode,
+    signerCertsBase64 = signerCertsBase64,
+    pastSignerCertsBase64 = pastSignerCertsBase64,
+    hasMultipleSigners = hasMultipleSigners,
+)
+
+fun PackageSignatureDto.toDomain(): PackageSignatureSnapshot = PackageSignatureSnapshot(
+    packageName = packageName,
+    versionCode = versionCode,
+    signerCertsBase64 = signerCertsBase64,
+    pastSignerCertsBase64 = pastSignerCertsBase64,
+    hasMultipleSigners = hasMultipleSigners,
 )

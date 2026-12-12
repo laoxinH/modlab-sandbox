@@ -106,7 +106,7 @@ private fun buildEngineSettingRows(
     ),
     EngineSettingRowModel(
         title = "Native IO 隔离引擎",
-        supportingText = "启用 ByteHook PltHookBackend 重定向 POSIX 文件与目录访问",
+        supportingText = "启用 PltHookBackend 重定向 POSIX 文件与目录访问",
         icon = Icons.Rounded.FolderCopy,
         checked = preferences.nativeIoEnabled,
         onToggle = { onEvent(SettingsUiEvent.SetNativeIoEnabled(it)) },

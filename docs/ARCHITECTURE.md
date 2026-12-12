@@ -5,7 +5,7 @@
 ModLab Sandbox 是面向 **Android 15–17+ (`arm64-v8a`)** 的无 Root 应用虚拟容器与现代 Xposed（**LSPlant `6.4-afa9007` + ShadowHook + `libxposed API 102` (`102.0.0`)**）运行时。设计遵循四大原则：
 
 1. **单向依赖与契约隔离**：UI/Domain 只面向 `engine:api`，底层引擎变更不波及业务页面。
-2. **引擎内部解耦**：`binder`、`native-io`、`xposed` 平级独立，仅由 `engine:sandbox` 编排；其中 `native-io` 内部进一步通过 `PltHookBackend` 隔离具体 PLT Hook 库。
+2. **引擎内部解耦**：`binder`、`native-io`、`xposed`、`stealth` 平级独立，仅由 `engine:sandbox` 编排；其中 `native-io` 内部进一步通过 `PltHookBackend` 隔离具体 PLT Hook 后端（默认静态 `LSPLT`，保留 `BYTEHOOK` 回退），`stealth` 保持纯 Kotlin/Android 零 `.so` 并默认受用户开关控制。
 3. **版本前瞻性**：不做历史 Android 5–14 兼容（`minSdk = 35`、`compileSdk = 37`、`targetSdk = 35`），所有反射与 Binder 拦截围绕 Android 15+ 设计并按参数类型匹配。
 4. **多 Agent 并行友好**：每个模块拥有清晰的文件边界、独立单测和稳定接口。
 
@@ -25,7 +25,7 @@ ModLab Sandbox 是面向 **Android 15–17+ (`arm64-v8a`)** 的无 Root 应用�
 
 ## 3. 客体 App 启动与 Hook 注入时序
 
-1. **宿主触发启动**：`feature:apps` 调用 `SandboxAppController.launchApp(packageName, userId)`；宿主通过 `SandboxHostIpcBridge` 汇总该 `(packageName, userId)` 命中的 Xposed 模块、显式作用域与公共存储共享前缀（`exemptIoPrefixes`），发布启动快照并重置槽位熔断计数器。
+1. **宿主触发启动**：`feature:apps` 调用 `SandboxAppController.launchApp(packageName, userId)`；宿主通过 `SandboxHostIpcBridge` 汇总该 `(packageName, userId)` 命中的 Xposed 模块、显式作用域、公共存储共享前缀（`exemptIoPrefixes`）以及当前 `StealthPolicy`（开启时一并附带缓存的原包签名 `PackageSignatureSnapshot` 与待隐藏的可疑包名列表），发布启动快照并重置槽位熔断计数器。
 2. **槽位分配与 Intent 封装**：
    - `SandboxCoreCoordinator` 从 `ProcessSlotPool` 分配空闲槽位 `:pN`。
    - `StubIntentRewriter` + `AndroidIntentCarrierBridge` 将客体目标 `Intent` 改写为 `StubActivity$PN` 或 `StubTranslucentActivity$PN`（依据 `ApkPackageParser` 通过 `Resources.Theme` 解析的 `windowIsTranslucent`/`windowIsFloating`/`windowShowWallpaper`）；所有目标元信息以扁平原始类型 + `Parcel.marshall()` 字节数组封装（不嵌套 `Intent` extra），完全兼容 Android 17 `[IntentRedirect Hardening]`。
@@ -34,10 +34,10 @@ ModLab Sandbox 是面向 **Android 15–17+ (`arm64-v8a`)** 的无 Root 应用�
    - `CrashLoopCircuitBreaker` 按 `slotIndex + packageName` 持久化冷启动时间戳：若 10 秒内连续异常重启 ≥ 3 次，主动触发熔断（`ENG_PROC_CRASH_LOOP`），在 `StubActivity.onCreate()` 先执行 `finishAndRemoveTask()`，随后经 IPC 通知宿主释放槽位并提示用户，杜绝加固壳导致的无限黑屏循环。
 4. **6 步客体进程初始化（`GuestProcessBootstrapper`）**：
    - **步骤 1**：调用 `HiddenApiBypass.addHiddenApiExemptions("")` 解除 Android 15+ 非 SDK 接口限制。
-   - **步骤 2**：预创建沙盒内部、外部私有目录（`external/Android/data/<pkg>/{files,cache}`、`external/Android/obb/<pkg>`）及已启用共享公共目录的空挂载点（如 `users/<userId>/external/Download`），向 `engine:native-io` 推送包含 User 0 与 `userId` 双路径映射和 `exemptIoPrefixes` 的路径快照，通过 `PltHookBackend` 激活 32 个 POSIX IO PLT/GOT 钩子。
-   - **步骤 3**：将客体所有 `ContentProvider` authority 注册至 `:pN` 的 `StubIntentRewriter`，安装 `engine:binder` 的 **23 个核心 SystemService Proxy**（含 `AutofillManagerProxy`、`InputMethodManagerProxy`、`AppWidgetManagerProxy`、`AlarmManagerProxy`、`ContentServiceProxy` 等）及 `ServiceManagerFallbackHook` + `GenericPackageRewriteProxy`（同时清扫 `ServiceManager.sCache` 中预缓存的次级 Java AIDL 服务，如 `clipboard`）。
-   - **步骤 4**：构建客体 `LoadedApk`、`PathClassLoader` 与隔离 `ContextImpl`（补齐 `ApplicationInfo.credentialProtectedDataDir = dataDir`），调用 `GuestContextIdentityPatcher` 将 `ContextImpl.mOpPackageName` 与 `mAttributionSource` 对齐宿主身份（保留 `mBasePackageName` 为客体包名），并将当前主线程 `Thread.currentThread().contextClassLoader` 切换为客体 `ClassLoader`（确保后续 `ServiceLoader` 与子线程均命中客体 APK）。
-   - **步骤 5**：初始化 `engine:xposed`（16KB 对齐 **`lsplant-standalone:6.4-afa9007`** + **`ShadowHook`** + `.gnu_debugdata` MiniDebugInfo `libart.so` 符号索引），加载命中作用域的 **`libxposed API 102`（`102.0.0`）** 模块（宿主机已装 + 本地导入），按拦截器链（`Chain`）契约注册 Hook。
+   - **步骤 2**：预创建沙盒内部、外部私有目录（`external/Android/data/<pkg>/{files,cache}`、`external/Android/obb/<pkg>`）及已启用共享公共目录的空挂载点（如 `users/<userId>/external/Download`），向 `engine:native-io` 推送包含 User 0 与 `userId` 双路径映射、`exemptIoPrefixes` 与虚拟 `/data/app` 路径规则（开启 `spoofProcessAndCodePath` 时）的路径快照；当 `StealthPolicy` 启用时下发 `ProcStealthConfig` 并调用 `prctl(PR_SET_NAME)` 伪装短进程名（否则显式 `clearProcStealth()`），通过 `PltHookBackend`（默认静态 `LSPLT`）激活 33 个 POSIX IO PLT/GOT 钩子（含 `close`）。
+   - **步骤 3**：将客体所有 `ContentProvider` authority 注册至 `:pN` 的 `StubIntentRewriter`，安装 `engine:binder` 的 **23 个核心 SystemService Proxy**（含 `PackageManagerProxy` 原包签名注入/可疑包过滤、`AutofillManagerProxy`、`InputMethodManagerProxy`、`AppWidgetManagerProxy`、`AlarmManagerProxy`、`ContentServiceProxy` 等）及 `ServiceManagerFallbackHook` + `GenericPackageRewriteProxy`（同时清扫 `ServiceManager.sCache` 中预缓存的次级 Java AIDL 服务，如 `clipboard`）。`SandboxVirtualPackageDelegate` 严格按参数类型提取查询 `flags` 判断 `PackageManager.GET_META_DATA`（与 AOSP 语义保持一致）。
+   - **步骤 4**：构建客体 `LoadedApk`（`ApplicationInfo.metaData = null` 对齐 AOSP 默认行为）、`PathClassLoader` 与隔离 `ContextImpl`（补齐 `ApplicationInfo.credentialProtectedDataDir = dataDir`），调用 `GuestContextIdentityPatcher` 将 `ContextImpl.mOpPackageName` 与 `mAttributionSource` 对齐宿主身份（保留 `mBasePackageName` 为客体包名），并将当前主线程 `Thread.currentThread().contextClassLoader` 切换为客体 `ClassLoader`（确保后续 `ServiceLoader` 与子线程均命中客体 APK）。
+   - **步骤 5**：若开启 `lazyLoadXposedRuntime` 且 `XposedRuntimeEngine.hasMatchingModules()` 判定当前 `(packageName, userId)` 命中 0 个启用模块，则**直接懒跳过** `libmodlab_xposed.so` / `LSPlant` 加载并上报 `xposedLazySkipped = true`（零 Hook 库内存痕迹）；否则初始化 `engine:xposed`（16KB 对齐 **`lsplant-standalone:6.4-afa9007`** + **`ShadowHook`** + `.gnu_debugdata` MiniDebugInfo `libart.so` 符号索引），加载命中作用域的 **`libxposed API 102`（`102.0.0`）** 模块（宿主机已装 + 本地导入），按拦截器链（`Chain`）契约注册 Hook。
    - **步骤 6**：注册 `GuestContextIdentityPatcher.installActivityContextPatcher`（在每个客体 `Activity` `onActivityPreCreated` 时自动补齐其新派生 `ContextImpl` 的 `mOpPackageName`/`mAttributionSource`），回调客体 `Application.attachBaseContext()` → 安装客体 `ContentProvider` → `Application.onCreate()` → 放行 `LaunchActivityItem` 启动真实客体 `Activity`。
 
 ---
@@ -53,30 +53,38 @@ ModLab Sandbox 是面向 **Android 15–17+ (`arm64-v8a`)** 的无 Root 应用�
 - 宿主进程已加载 16KB 对齐的 `libshadowhook.so` 与 `libbytehook.so`。若大型客体 APK（如 Bilibili）内自带同名库，解压后会在同一进程内产生双份实例并重复 Inline Hook `linker64`，直接引发 `SIGTRAP`。
 - `NativeLibExtractor` 在解压与启动 `hydrateInstalledPackage()` 阶段主动跳过并清理 `CONFLICTING_HOST_HOOK_LIBS`（`libshadowhook.so`、`libshadowhook_nothing.so`、`libbytehook.so`），同时完整保留全部客体业务 `.so`。
 
-### 4.3 `engine:native-io` 的 `PltHookBackend` 后端解耦与 Android 17 GOT 回退
-为兼顾一期快速稳定落地、Android 17+ 兼容性与二期强反检测需求（避免 `/proc/self/maps` 暴露 `libbytehook.so` / `libshadowhook.so`），`engine:native-io` 在 C++20 层强制设立 `PltHookBackend` 边界（`engine/native-io/src/main/cpp/plt_hook_backend.h`）：
+### 4.3 `engine:native-io` 的 `PltHookBackend` 后端解耦（默认静态 `LSPLT`）
+为彻底消除默认 APK 与 `/proc/self/maps` 中的 `libbytehook.so` 特征并原生兼容 Android 15–17+，`engine:native-io` 在 C++20 层通过 `PltHookBackend`（`engine/native-io/src/main/cpp/plt_hook_backend.h`）隔离底层 PLT Hook 后端：
 
 ```text
-POSIX IO 回调（32 符号：posix_io_callbacks.cpp）& 不可变路径快照（path_redirector.cpp）
+POSIX IO 回调（33 符号含 close）& 不可变路径快照 & /proc 虚拟化（proc_virtualizer.cpp）
           │  严禁 include bytehook.h / lsplt.hpp
           ▼ 仅依赖 plt_hook_backend.h (PltHookBackend / PltCallScope / CallOriginal)
 ┌──────────────────────────────────┴──────────────────────────────────┐
-│ MODLAB_PLT_BACKEND=BYTEHOOK (默认)                                  │ MODLAB_PLT_BACKEND=LSPLT (二期预留)
-│ bytehook_backend.cpp + elf_got_fallback.cpp                         │ lsplt_backend.cpp
-│ • Android 15-16：ByteHook >= 1.1.2 AUTOMATIC 模式                   │ • LSPlt 静态链入 libmodlab_io.so（零外露 .so）
-│ • Android 17+：检测到 ByteHook dl_monitor 因 linker64 PKv 签名失效  │ • 自建 linker dlopen 线程安全刷新监听
-│   时，自动启用基于 dl_iterate_phdr + sysconf(_SC_PAGESIZE) 的       │
-│   ELF64 GOT/PLT 直接修补（无硬编码偏移，4KB/16KB 页大小自适应）      │
+│ MODLAB_PLT_BACKEND=LSPLT (默认，0 libbytehook.so)                   │ MODLAB_PLT_BACKEND=BYTEHOOK (-Pmodlab.pltBackend=BYTEHOOK 回退)
+│ lsplt_backend.cpp + elf_got_patcher.cpp + proc_maps_protector.cpp   │ bytehook_backend.cpp + elf_got_fallback.cpp
+│ + dlopen_plt_monitor.cpp                                            │ • Android 15-16：ByteHook >= 1.1.2 AUTOMATIC 模式
+│ • dl_iterate_phdr 扫描 ELF64 GOT/PLT，4KB/16KB 页自适应             │ • Android 17+：自动回退 elf_got_fallback
+│ • ProcMapsProtector 读取原段权限精确恢复（不降级 rw-）              │
+│ • DlopenPltMonitor 仅监听 libnativeloader.so + 非系统/客体库        │
+│   公开 C ABI dlopen/android_dlopen_ext，并用 ARM64 xpaclri 去 PAC   │
 └─────────────────────────────────────────────────────────────────────┘
 ```
 
-- 切换后端仅需更改 CMake 缓存参数 `-DMODLAB_PLT_BACKEND=LSPLT` 并补全 `lsplt_backend.cpp`，上层路径重定向、32 个 POSIX 回调与 Kotlin 桥接零改动。
+- 切换后端仅需通过 Gradle 参数 `-Pmodlab.pltBackend=BYTEHOOK` 或 `LSPLT`，上层 33 个 POSIX 回调、`/proc` 虚拟化与 Kotlin 桥接零改动。
 
 ### 4.4 Phase 2A 数据层与多开/备份架构
 - **Room v1 → v2 无损迁移（`ModLabDatabase.MIGRATION_1_2`）**：移除破坏性迁移配置，显式执行 `ALTER TABLE virtual_apps ADD COLUMN display_alias TEXT DEFAULT NULL`，完整保留老用户数据；`virtual_apps` 与 `module_scopes` 均以 `(package_name, user_id)` 复合主键支撑多开实例。
 - **公共存储共享（`SharedPublicDirectory` / `exemptPrefixes`）**：`app` 层通过 `SharedPublicDirectoriesProvider` 倒置桥接 DataStore 与 `SandboxHostIpcBridge`，将勾选的 `Download` / `DCIM` / `Pictures` / `Documents` 豁免前缀透传进客体，并在沙盒 `external/` 下自动建空挂载点供文件管理器 `readdir` 发现，同时严守私有目录隔离红线。
 - **多开分身与 `(packageName, userId)` 作用域隔离**：`SandboxPackageInstaller.cloneInstalledPackage` 优先硬链接（SELinux/`fs.protected_hardlinks` 受限时平滑回退只读复制）复用 APK/Split/`.so` 并独立配置 `users/<userId>/data/`；`SandboxHostIpcBridge` 在模块存在显式作用域时严格按 `(targetPackageName, userId)` 过滤下发，避免未勾选实例误命中 `scope.list` 默认作用域；作用域保存采用 `replaceAllScopesForModule` 跨用户原子替换。
 - **安全数据备份与恢复（`SandboxDataBackupManager`）**：导出/恢复前强制强停对应 `(packageName, userId)` 槽位；采用纯 JDK 流式 ZIP 打包 `data/`、`data_de/`、`external/`（跳过 `code_cache/` 与 `.lock`）并写入 `modlab_backup_manifest.json`；恢复时先解压至隔离 staging 目录，严格校验 `schemaVersion`、`packageName` 一致性与 Zip Slip 路径白名单后再原子替换目标目录。
+
+### 4.5 Phase 2B 可插拔反检测扩展框架（`engine:stealth` + `proc_virtualizer`）
+- **策略持久化与依赖倒置**：`StealthPolicy`（总开关默认关闭 + 5 项子开关）持久化于 `core:data` DataStore（不改动 Room Schema）；`app` 层通过 `StealthPolicyProvider` 桥接至 `SandboxHostIpcBridge`。
+- **`/proc` 虚拟化与防 fd 复用双保险**：`proc_virtualizer.cpp` 拦截 `/proc/self/maps`、`smaps`、`mountinfo`、`cmdline`、`status`、`exe` 及 `/proc/self/fd/<n>`，使用 `memfd_create`（失败回退沙盒临时匿名文件）返回过滤后视图；`maps`/`smaps` 先执行路径改写再剔除宿主与 Hook 库敏感行；通过第 33 个 POSIX Hook `close` 实时回收映射表，并在 `readlink`/`readlinkat` 中先调用原始系统调用验证目标以 `/memfd:` 或临时目录开头，杜绝整数 fd 复用误伤。
+- **签名与包列表一致性**：`OriginalSignatureExtractor` 与 `PackageSignatureCache` 缓存原 APK 证书摘要，由 `SigningInfoBuilder` 与 `PackageManagerProxy`（含 `hasSigningCertificate`、`getInstallSourceInfo`、`getPackagesForUid`、`ParceledListSliceFilter`）在客体侧提供原包签名与隐藏可疑包视图；`SandboxVirtualPackageDelegate` 严格遵循 AOSP `PackageManager.GET_META_DATA` 标志语义。
+- **按需懒加载 Xposed 与诊断适配**：当客体无命中模块时完全跳过 `libmodlab_xposed.so` 加载，实测 `:pN` 真实 `/proc/<pid>/maps` 零 Hook 库痕迹且 `libart.so`/`libc.so` 代码段 CRC 100% 原始一致；诊断页将其映射为 `DiagnosticStatus.HEALTHY`（`"按需跳过 (零痕迹)"`）。
+- **明确技术边界**：纯用户态 PLT Hook 对通过裸 ARM64 `svc #0` 内联系统调用读取 `/proc/self/maps` 的强加固壳（如易盾 `libnesec.so`、`Native Test++` `AntiDebug()`）存在理论边界；为保障主容器稳定性与长期可维护性，现阶段不引入 `seccomp-bpf + SIGSYS`。
 
 ---
 

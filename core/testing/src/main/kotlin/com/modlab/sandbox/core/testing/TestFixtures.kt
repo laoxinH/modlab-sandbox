@@ -62,6 +62,8 @@ object TestFixtures {
         isPageSize16KbAligned: Boolean = true,
         activeBinderProxyCount: Int = 15,
         activeSlotCount: Int = 2,
+        nativeIoBackend: String = "LSPLT",
+        xposedLazySkipped: Boolean = false,
     ): EngineHealthSnapshot = EngineHealthSnapshot(
         isHiddenApiExempted = isHiddenApiExempted,
         isNativeIoReady = isNativeIoReady,
@@ -69,6 +71,8 @@ object TestFixtures {
         isPageSize16KbAligned = isPageSize16KbAligned,
         activeBinderProxyCount = activeBinderProxyCount,
         activeSlotCount = activeSlotCount,
+        nativeIoBackend = nativeIoBackend,
+        xposedLazySkipped = xposedLazySkipped,
     )
 
     fun binderError(

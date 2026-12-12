@@ -111,6 +111,37 @@ class NativeIoErrorMapperAndControllerTest {
         )
     }
 
+    @Test
+    fun `controller validates and forwards proc stealth configuration and process short name`() {
+        val gateway = FakeNativeIoGateway(isLibraryLoaded = true)
+        val controller = NativeIoController(gateway)
+        val rawConfig = ProcStealthConfig(
+            hideTokens = listOf(" libmodlab_io ", "libmodlab_io", ""),
+            pathRewrites = listOf("/sandbox/app/" to "/data/app/~~virtual==/com.demo-u0/"),
+            reverseReadlinkRewrites = listOf("/sandbox/data/" to "/data/user/0/com.demo/"),
+            processShortName = "com.example.very.long.guest.pkg",
+            tempFallbackDir = "/sandbox/tmp/",
+        )
+
+        assertInstanceOf(AppResult.Success::class.java, controller.configureProcStealth(rawConfig))
+        val pushed = requireNotNull(gateway.lastStealthConfig)
+        assertEquals(listOf("libmodlab_io"), pushed.hideTokens)
+        assertEquals(listOf("/sandbox/app" to "/data/app/~~virtual==/com.demo-u0"), pushed.pathRewrites)
+        assertEquals(listOf("/sandbox/data" to "/data/user/0/com.demo"), pushed.reverseReadlinkRewrites)
+        assertEquals(".long.guest.pkg", pushed.processShortName)
+        assertEquals("/sandbox/tmp", pushed.tempFallbackDir)
+
+        assertInstanceOf(AppResult.Success::class.java, controller.setProcessShortName("com.example.very.long.guest"))
+        assertEquals("ample.very.long.guest".takeLast(15), gateway.lastProcessShortName)
+
+        assertInstanceOf(AppResult.Success::class.java, controller.clearProcStealth())
+        assertTrue(gateway.stealthCleared)
+
+        val badName = controller.setProcessShortName("   ")
+        val failure = assertInstanceOf(AppResult.Failure::class.java, badName)
+        assertEquals("ENG_IO_INVALID_ARG", assertInstanceOf(EngineError.NativeIo::class.java, failure.error).code)
+    }
+
     private class FakeNativeIoGateway(
         override val isLibraryLoaded: Boolean,
         override val loadFailure: Throwable? = null,
@@ -126,6 +157,9 @@ class NativeIoErrorMapperAndControllerTest {
         var lastTargets: List<String> = emptyList()
         var lastRoots: List<String> = emptyList()
         var lastExempts: List<String> = emptyList()
+        var lastStealthConfig: ProcStealthConfig? = null
+        var stealthCleared: Boolean = false
+        var lastProcessShortName: String? = null
 
         override fun init(debug: Boolean): Int {
             if (initReturnCode == NativeIoStatusCode.OK) {
@@ -163,6 +197,22 @@ class NativeIoErrorMapperAndControllerTest {
         }
 
         override fun refreshLoadedLibraries(): Int = NativeIoStatusCode.OK
+
+        override fun configureProcStealth(config: ProcStealthConfig): Int {
+            lastStealthConfig = config
+            stealthCleared = false
+            return NativeIoStatusCode.OK
+        }
+
+        override fun clearProcStealth(): Int {
+            stealthCleared = true
+            return NativeIoStatusCode.OK
+        }
+
+        override fun setProcessShortName(name: String): Int {
+            lastProcessShortName = name
+            return NativeIoStatusCode.OK
+        }
 
         override fun backendName(): String = "BYTEHOOK"
 

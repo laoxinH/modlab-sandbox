@@ -27,6 +27,12 @@ object NativeIoBridge {
 
     fun refreshLoadedLibraries(): AppResult<Unit> = controller.refreshLoadedLibraries()
 
+    fun configureProcStealth(config: ProcStealthConfig): AppResult<Unit> = controller.configureProcStealth(config)
+
+    fun clearProcStealth(): AppResult<Unit> = controller.clearProcStealth()
+
+    fun setProcessShortName(name: String): AppResult<Unit> = controller.setProcessShortName(name)
+
     fun activeBackendName(): String = controller.activeBackendName()
 
     fun status(): NativeIoStatus = controller.status()
@@ -53,6 +59,18 @@ object NativeIoBridge {
 
         override fun refreshLoadedLibraries(): Int = nativeRefreshLoadedLibraries()
 
+        override fun configureProcStealth(config: ProcStealthConfig): Int = nativeConfigureProcStealth(
+            hideTokens = config.hideTokens.toTypedArray(),
+            pathRewritePairs = ProcStealthConfig.flattenPairs(config.pathRewrites),
+            readlinkRewritePairs = ProcStealthConfig.flattenPairs(config.reverseReadlinkRewrites),
+            processShortName = config.processShortName,
+            tempFallbackDir = config.tempFallbackDir,
+        )
+
+        override fun clearProcStealth(): Int = nativeClearProcStealth()
+
+        override fun setProcessShortName(name: String): Int = nativeSetProcessShortName(name)
+
         override fun backendName(): String = nativeBackendName()
 
         override fun isInitialized(): Boolean = nativeIsInitialized()
@@ -78,6 +96,18 @@ object NativeIoBridge {
     private external fun nativeSetInterceptionEnabled(enabled: Boolean): Int
 
     private external fun nativeRefreshLoadedLibraries(): Int
+
+    private external fun nativeConfigureProcStealth(
+        hideTokens: Array<String>,
+        pathRewritePairs: Array<String>,
+        readlinkRewritePairs: Array<String>,
+        processShortName: String,
+        tempFallbackDir: String,
+    ): Int
+
+    private external fun nativeClearProcStealth(): Int
+
+    private external fun nativeSetProcessShortName(name: String): Int
 
     private external fun nativeBackendName(): String
 

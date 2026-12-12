@@ -1,16 +1,17 @@
-# ModLab Sandbox Phase 1 兼容性测试报告
+# ModLab Sandbox Android 17 真机兼容性与量化验证报告
 
 ## 1. 测试环境与工程基线
 
-| 项目 | 实测配置 |
+| 项目 | 实测配置（Phase 2B 最新基线） |
 | :--- | :--- |
 | **真机型号** | Google Pixel 10 Pro XL（`mustang`） |
 | **操作系统** | Android 17 / API 37（`CP3A.261005.005`） |
-| **CPU ABI / 内核页大小** | `arm64-v8a` / `4096 bytes`（宿主 APK 全部 9/9 `.so` 均为 **16KB `0x4000` 对齐**） |
-| **Native IO 引擎** | `PltHookBackend` (`BYTEHOOK+GOT`, 32 POSIX 符号，Android 17 自动触发 `ModLabGotFallback` 修补 124 个已加载库 / 521 个 GOT 槽位) |
-| **Xposed 引擎** | `lsplant-standalone:6.4-afa9007` + `ShadowHook` + `.gnu_debugdata` MiniDebugInfo（成功索引 `libart.so` 18,454 个符号）+ `libxposed API 102` |
-| **Binder 代理层** | 23 个核心 SystemService Proxy + `ServiceManagerFallbackHook`（含 `sCache` 清扫与次级服务兜底） |
-| **质量门禁** | `./gradlew spotlessApply verifyAll :app:assembleDebug`（921 tasks 全绿）+ `scripts/verify_16kb_and_smoke.ps1` 零 `[4KB WARN]` |
+| **CPU ABI / 内核页大小** | `arm64-v8a`（ARM64 PAC `pac_enabled_keys=0x0f`） / `4096 bytes`（宿主 APK 全部 **8/8 `.so` 100% 16KB `0x4000` 对齐，0 个 `libbytehook.so`**） |
+| **Native IO 引擎** | `PltHookBackend`（默认静态 **`LSPLT`**，33 POSIX 符号含 `close`；`ProcMapsProtector` 精确恢复段权限；`DlopenPltMonitor` 仅监听 `libnativeloader.so` + 客体库 + ARM64 `xpaclri` 去 PAC） |
+| **Xposed 引擎** | `lsplant-standalone:6.4-afa9007` + `ShadowHook` + `.gnu_debugdata` MiniDebugInfo + `libxposed API 102`（支持无命中模块按需懒跳过） |
+| **反检测扩展层** | `:engine:stealth`（纯 Kotlin 零 `.so`，DataStore 总开关默认关闭 + 5 子开关）+ `proc_virtualizer` 双保险虚拟 `memfd` |
+| **Binder 代理层** | 23 个核心 SystemService Proxy（含 `GET_META_DATA` 语义保真、原包签名与包过滤）+ `ServiceManagerFallbackHook` |
+| **质量门禁** | `./gradlew spotlessCheck verifyAll :app:assembleDebug`（937 tasks 全绿）+ `scripts/verify_16kb_and_smoke.ps1` 零 `[4KB WARN]`、零 `libbytehook.so` |
 
 ---
 
@@ -46,11 +47,34 @@
 
 ---
 
-## 4. Phase 2 规划清单
+## 4. Phase 2B 量化验证报告（`LSPLT` 默认后端 & `engine:stealth` 前后对比）
 
-1. **公共存储目录共享开关（`exemptPrefixes`）**：在 `feature:settings` 与单应用配置中提供可视化的公共目录共享开关（如 `/sdcard/DCIM`、`/sdcard/Download`、`/sdcard/Pictures`），允许客体 App 在隔离私有数据的同时读写用户相册与下载文件。
-2. **强反检测与 `LspltBackend` 切换**：
-   - 在 `engine:native-io` 实现 `MODLAB_PLT_BACKEND=LSPLT` 静态编译后端 + 自建 Android 15–17+ `linker64` `dlopen` 刷新监听，彻底消除 `/proc/self/maps` 中的 `libbytehook.so` 特征；
-   - 规划可插拔的反检测/过壳扩展点（针对 `libnesec.so` 等加固壳的 maps/proc/包签名伪装），保持主容器核心洁净。
-3. **沙盒数据备份与迁移（导入/导出）**：支持将单个虚拟应用的 `data/`、`data_de/`、`external/` 打包导出为归档并跨设备恢复，支持多开用户槽（`userId > 0`）管理。
-4. **多进程客体与跨槽 IPC 进阶支持**：支持将客体 Manifest 中声明独立 `android:process` 的子进程（如 `:push`、`:player`）动态路由至独立进程槽位，并完善跨槽 `ContentProvider` 代理转发。
+### 4.1 默认 `LSPLT` 后端回归与真实 `/proc/<pid>/maps` 零痕迹抽检
+
+| 目标应用 / 场景 | 配置 | 结果 | 关键观测证据 |
+| :--- | :--- | :--- | :--- |
+| **`guest-demo` (user 0, 0 模块)** | Stealth OFF & ON (`LSPLT`) | **PASS** | `banner=UNHOOKED_GUEST_OK`，IO 隔离通过；Stealth ON 时 `/proc/5396/comm=ab.sample.guest`；诊断页显示 `HEALTHY (4/4)`、`Native IO (LSPLT)`、`LSPlant/Xposed: 按需跳过 (零痕迹)` |
+| **`:p0` `/proc/5396/maps` 抽检** | 0 活跃 Xposed 模块（`3,344` 行） | **PASS（零 Hook 库痕迹）** | `libbytehook.so=0`、`liblsplant.so=0`、`libshadowhook.so=0`、`libxdl.so=0`、`libmodlab_xposed.so=0` |
+| **`guest-demo` 分身 (user 1, 挂 `xposed-demo-module`)** | 默认 `LSPLT` + LSPlant 102 | **PASS** | `ModLabXposed: LSPlant initialized successfully`，UI 显示 `HOOKED_BY_MODLAB_LSPLANT_102` |
+| **`Bilibili` (`tv.danmaku.bili` v9.3.0)** | Stealth OFF & ON（含 `spoofProcessAndCodePath=true`） | **PASS** | `DlopenPltMonitor` 收敛至 `1 slot / 4 scoped libs`（排除 `libhwui.so`）+ `xpaclri` 去 PAC；Stealth OFF（>55s）与 ON（>40s，`comm=tv.danmaku.bili`）下无障碍 dump 与视频播放全程 0 崩溃、0 `AssetManager`/`DexPathList`/`CreateDirectoryException` 异常 |
+
+### 4.2 白盒检测前后对比（`Applist Detector` / `Native Test++` / 酷安）
+
+| 目标应用 | 检测维度 | Stealth OFF（BEFORE） | Stealth ON（AFTER，全 5 子开关 ON） |
+| :--- | :--- | :--- | :--- |
+| **Applist Detector v2.4** | Abnormal Env / PM / Conventional / Sundry / Intent / Libc / Syscall / Xposed / Magisk | 9/9 `Not found` | 9/9 `Not found` |
+| **Applist Detector v2.4** | `/proc/<pid>/comm` | `dlab.sandbox:p0` | `applistdetector`（PID `22325`） |
+| **Native Test++ (Mean Minotaur)** | `NativeActivity` 启动与 `AdSplash` | 已通过 AOSP `GET_META_DATA` 语义保真修复，与宿主机一致进入原生校验 | 同左，`/proc/2094/comm=lptr.nativetest` |
+| **Native Test++ (Mean Minotaur)** | `CompareTextSection` 代码段 CRC（`libnullptr`/`libart`/`libc`） | **3/3 完全一致**（`0xefe54441` / `0xc95f0a81` / `0xbf8e6a17`） | **3/3 完全一致**（证明静态 LSPLT + 懒加载 Xposed 零 Inline Hook 污染） |
+| **Native Test++ (Mean Minotaur)** | `AntiDebug()` `/proc/self/maps` | `failed to verify` → 自触发 `SIGSEGV` | 同左（`libnullptr.so` 仅 1 个 PLT 槽位，经裸 ARM64 `svc #0` 读取 maps） |
+| **酷安 (`com.coolapk.market` v16.5.0)** | 网易易盾 `libnesec.so` | 70ms `_exit(28)`，熔断器拦截 | `comm=.coolapk.market`，增量修补全部 6 个 PLT 槽位，仍于 35–72ms 经裸 `svc #0` 路径 `_exit(28)`，熔断器 `ENG_PROC_CRASH_LOOP` 干净退出 |
+
+> **架构决策结论**：实测已客观界定纯用户态 PLT Hook 对裸 ARM64 `svc #0` 系统调用的理论边界。现阶段优先保障主容器稳定性与长期可维护性，**不引入高风险的 `seccomp-bpf + SIGSYS`**。
+
+---
+
+## 5. 后续演进方向（Phase 3A 规划）
+
+1. **Release 构建（R8 混淆/资源压缩）与包体瘦身闭环**：补全全模块 `consumer-rules.pro`/`proguard-rules.pro`，优化 `material-icons-extended` 体积并在 Android 17 真机跑通 Release 构建全回归。
+2. **Xposed 模块运行时日志实时回流**：通过 IPC 环形缓冲将 `libxposed 102` 模块日志回流宿主，提供可过滤、复制与清空的 M3 Expressive 日志视图。
+3. **多进程客体与跨槽 `ContentProvider` 进阶支持**：按 `(packageName, processName, userId)` 动态分配客体独立槽位并完善跨槽 `ContentProvider` 代理转发。

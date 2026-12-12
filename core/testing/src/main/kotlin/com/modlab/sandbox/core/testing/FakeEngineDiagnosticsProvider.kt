@@ -72,6 +72,8 @@ private fun formatHealthAsJson(snapshot: EngineHealthSnapshot): String = buildSt
     append("\"isXposedReady\":${snapshot.isXposedReady},")
     append("\"isPageSize16KbAligned\":${snapshot.isPageSize16KbAligned},")
     append("\"activeBinderProxyCount\":${snapshot.activeBinderProxyCount},")
-    append("\"activeSlotCount\":${snapshot.activeSlotCount}")
+    append("\"activeSlotCount\":${snapshot.activeSlotCount},")
+    append(""""nativeIoBackend":"${snapshot.nativeIoBackend}",""")
+    append("\"xposedLazySkipped\":${snapshot.xposedLazySkipped}")
     append("}")
 }

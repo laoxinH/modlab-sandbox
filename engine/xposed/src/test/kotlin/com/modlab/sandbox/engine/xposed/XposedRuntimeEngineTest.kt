@@ -10,6 +10,7 @@ import com.modlab.sandbox.core.model.XposedModule
 import io.github.libxposed.api.XposedModuleInterface
 import io.mockk.mockk
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -157,6 +158,64 @@ class XposedRuntimeEngineTest {
         engine.unloadAll()
         assertEquals(0, engine.dispatcher.activeHookCount(pingMethod))
         assertTrue(engine.loadedModulePackages().isEmpty())
+    }
+
+    @Test
+    fun `hasMatchingModules returns false without initializing backend when no enabled module matches`() {
+        val backend = InMemoryArtBackend()
+        val engine = XposedRuntimeEngine(backend = backend)
+        val candidates = listOf(
+            candidate("com.mod.disabled", HealthyTestModule::class.java, listOf("com.guest.target"), enabled = false),
+            candidate("com.mod.other", HealthyTestModule::class.java, listOf("com.other.app"), enabled = true),
+        )
+        val explicitScopes = listOf(
+            ModuleScope("com.mod.disabled", "com.guest.target", userId = 0),
+            ModuleScope("com.mod.other", "com.guest.target", userId = 1),
+        )
+
+        val matches = engine.hasMatchingModules(
+            candidates = candidates,
+            explicitScopes = explicitScopes,
+            targetPackageName = "com.guest.target",
+            userId = 0,
+        )
+
+        assertFalse(matches)
+        assertEquals(0, backend.initCount)
+        assertFalse(engine.isInitialized())
+        assertTrue(ModuleLoadReport(emptyList(), emptyList(), lazySkipped = true).lazySkipped)
+        assertFalse(ModuleLoadReport(emptyList(), emptyList()).lazySkipped)
+    }
+
+    @Test
+    fun `hasMatchingModules returns true for matching package and userId without initializing backend`() {
+        val backend = InMemoryArtBackend()
+        val engine = XposedRuntimeEngine(backend = backend)
+        val candidates = listOf(
+            candidate("com.mod.scoped", HealthyTestModule::class.java, defaultScopes = emptyList(), enabled = true),
+        )
+        val explicitScopes = listOf(
+            ModuleScope("com.mod.scoped", "com.guest.target", userId = 2),
+        )
+
+        assertFalse(
+            engine.hasMatchingModules(
+                candidates = candidates,
+                explicitScopes = explicitScopes,
+                targetPackageName = "com.guest.target",
+                userId = 0,
+            ),
+        )
+        assertTrue(
+            engine.hasMatchingModules(
+                candidates = candidates,
+                explicitScopes = explicitScopes,
+                targetPackageName = "com.guest.target",
+                userId = 2,
+            ),
+        )
+        assertEquals(0, backend.initCount)
+        assertFalse(engine.isInitialized())
     }
 
     private fun buildTargetLoadRequest(): GuestModuleLoadRequest = GuestModuleLoadRequest(

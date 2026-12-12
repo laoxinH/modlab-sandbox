@@ -22,6 +22,12 @@ internal interface NativeIoGateway {
 
     fun refreshLoadedLibraries(): Int
 
+    fun configureProcStealth(config: ProcStealthConfig): Int
+
+    fun clearProcStealth(): Int
+
+    fun setProcessShortName(name: String): Int
+
     fun backendName(): String
 
     fun isInitialized(): Boolean
@@ -68,6 +74,36 @@ internal class NativeIoController(private val gateway: NativeIoGateway) {
     ) {
         gateway.refreshLoadedLibraries()
     }
+
+    fun configureProcStealth(config: ProcStealthConfig): AppResult<Unit> = when (val normalized = config.normalized()) {
+        is AppResult.Failure -> normalized
+
+        is AppResult.Success -> runNativeCall(
+            operation = "ProcVirtualizer.Configure",
+            context = mapOf(
+                "hideTokenCount" to normalized.data.hideTokens.size.toString(),
+                "rewriteCount" to normalized.data.pathRewrites.size.toString(),
+            ),
+        ) {
+            gateway.configureProcStealth(normalized.data)
+        }
+    }
+
+    fun clearProcStealth(): AppResult<Unit> = runNativeCall(operation = "ProcVirtualizer.Clear") {
+        gateway.clearProcStealth()
+    }
+
+    fun setProcessShortName(name: String): AppResult<Unit> =
+        when (val validated = ProcStealthConfig.validateProcessShortName(name)) {
+            is AppResult.Failure -> validated
+
+            is AppResult.Success -> runNativeCall(
+                operation = "ProcVirtualizer.SetProcessShortName",
+                context = mapOf("shortName" to validated.data),
+            ) {
+                gateway.setProcessShortName(validated.data)
+            }
+        }
 
     fun activeBackendName(): String = if (gateway.isLibraryLoaded) {
         gateway.backendName()

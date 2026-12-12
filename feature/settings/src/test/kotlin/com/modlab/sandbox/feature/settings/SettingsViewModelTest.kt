@@ -9,6 +9,7 @@ import com.modlab.sandbox.core.error.AppError
 import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.core.error.ModLabError
 import com.modlab.sandbox.core.model.SharedPublicDirectory
+import com.modlab.sandbox.core.model.StealthPolicy
 import com.modlab.sandbox.core.testing.FakeEngineDiagnosticsProvider
 import com.modlab.sandbox.core.testing.TestDispatcherProvider
 import com.modlab.sandbox.engine.api.EngineHealthSnapshot
@@ -228,6 +229,57 @@ class SettingsViewModelTest {
             viewModel.uiState.value.preferences.sharedPublicDirectories,
         )
     }
+
+    @Test
+    fun `stealth policy master and sub-toggles persist through ui state stream`() = runTest(testDispatcher) {
+        val viewModel = SettingsViewModel(fakePreferencesRepository, fakeDiagnosticsProvider, dispatchers)
+        advanceUntilIdle()
+
+        viewModel.uiState.test {
+            val initial = awaitItem()
+            assertFalse(initial.preferences.stealthPolicy.enabled)
+            assertTrue(initial.preferences.stealthPolicy.lazyLoadXposedRuntime)
+
+            val enabledPolicy = initial.preferences.stealthPolicy.copy(
+                enabled = true,
+                spoofProcessAndCodePath = false,
+                lazyLoadXposedRuntime = false,
+            )
+            viewModel.onEvent(SettingsUiEvent.UpdateStealthPolicy(enabledPolicy))
+            advanceUntilIdle()
+
+            var latest = initial
+            while (latest.preferences.stealthPolicy != enabledPolicy) {
+                latest = awaitItem()
+            }
+            assertTrue(latest.preferences.stealthPolicy.enabled)
+            assertTrue(latest.preferences.stealthPolicy.hideProcMapsAndMountInfo)
+            assertTrue(latest.preferences.stealthPolicy.spoofOriginalSignature)
+            assertTrue(latest.preferences.stealthPolicy.hideHostAndXposedPackages)
+            assertFalse(latest.preferences.stealthPolicy.spoofProcessAndCodePath)
+            assertFalse(latest.preferences.stealthPolicy.lazyLoadXposedRuntime)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `runtime specs reflect live native io backend from engine health`() = runTest(testDispatcher) {
+        val viewModel = SettingsViewModel(fakePreferencesRepository, fakeDiagnosticsProvider, dispatchers)
+        advanceUntilIdle()
+
+        val initialBackendSpec = viewModel.uiState.value.runtimeSpecs.first {
+            it.id == RuntimeSpecId.NATIVE_IO_BACKEND
+        }
+        assertTrue(initialBackendSpec.value.contains("LSPLT"))
+
+        fakeDiagnosticsProvider.updateHealth { it.copy(nativeIoBackend = "BYTEHOOK") }
+        advanceUntilIdle()
+
+        val updatedBackendSpec = viewModel.uiState.value.runtimeSpecs.first {
+            it.id == RuntimeSpecId.NATIVE_IO_BACKEND
+        }
+        assertTrue(updatedBackendSpec.value.contains("BYTEHOOK"))
+    }
 }
 
 private class InMemoryUserPreferencesRepository : UserPreferencesRepository {
@@ -264,6 +316,9 @@ private class InMemoryUserPreferencesRepository : UserPreferencesRepository {
         val next = if (enabled) sharedPublicDirectories + directory else sharedPublicDirectories - directory
         copy(sharedPublicDirectories = next)
     }
+
+    override suspend fun setStealthPolicy(policy: StealthPolicy): AppResult<Unit> =
+        mutate { copy(stealthPolicy = policy) }
 
     override suspend fun resetToDefaults(): AppResult<Unit> = mutate { UserPreferences() }
 

@@ -1,5 +1,6 @@
 package com.modlab.sandbox.engine.sandbox.ipc
 
+import com.modlab.sandbox.core.model.StealthPolicy
 import com.modlab.sandbox.core.model.VirtualApp
 import com.modlab.sandbox.engine.sandbox.pkg.VirtualComponentRecord
 import com.modlab.sandbox.engine.sandbox.pkg.VirtualPackageRecord
@@ -130,6 +131,26 @@ data class ModuleScopeDto(
 )
 
 @Serializable
+data class StealthPolicyDto(
+    val enabled: Boolean = false,
+    val hideProcMapsAndMountInfo: Boolean = true,
+    val spoofOriginalSignature: Boolean = true,
+    val hideHostAndXposedPackages: Boolean = true,
+    val spoofProcessAndCodePath: Boolean = true,
+    val lazyLoadXposedRuntime: Boolean = true,
+    val spoofedInstallerPackage: String = StealthPolicy.DEFAULT_INSTALLER_PACKAGE,
+)
+
+@Serializable
+data class PackageSignatureDto(
+    val packageName: String,
+    val versionCode: Long,
+    val signerCertsBase64: List<String> = emptyList(),
+    val pastSignerCertsBase64: List<String> = emptyList(),
+    val hasMultipleSigners: Boolean = false,
+)
+
+@Serializable
 data class GuestLaunchBundle(
     val slotIndex: Int,
     val sandboxRoot: String,
@@ -140,6 +161,9 @@ data class GuestLaunchBundle(
     val explicitScopes: List<ModuleScopeDto> = emptyList(),
     val exemptIoPrefixes: List<String> = emptyList(),
     val debugLogging: Boolean = false,
+    val stealthPolicy: StealthPolicyDto = StealthPolicyDto(),
+    val packageSignature: PackageSignatureDto? = null,
+    val hiddenPackageNames: List<String> = emptyList(),
 )
 
 @Serializable
@@ -162,6 +186,7 @@ data class GuestTelemetryPayload(
     val activeBinderProxyCount: Int,
     val xposedReady: Boolean,
     val loadedModulePackages: List<String> = emptyList(),
+    val xposedLazySkipped: Boolean = false,
 )
 
 @Serializable

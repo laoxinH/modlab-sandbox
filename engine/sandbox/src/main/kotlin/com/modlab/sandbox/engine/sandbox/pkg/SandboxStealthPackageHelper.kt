@@ -1,0 +1,157 @@
+package com.modlab.sandbox.engine.sandbox.pkg
+
+import android.content.pm.ApplicationInfo
+import android.content.pm.InstallSourceInfo
+import android.content.pm.PackageInfo
+import android.content.pm.SigningInfo
+import com.modlab.sandbox.core.common.reflection.HiddenApiReflector
+import com.modlab.sandbox.core.error.AppResult
+import com.modlab.sandbox.core.error.runCatchingResult
+import com.modlab.sandbox.core.model.PackageSignatureSnapshot
+import com.modlab.sandbox.core.model.StealthPolicy
+import com.modlab.sandbox.engine.binder.proxies.ParceledListSliceFilter
+import com.modlab.sandbox.engine.stealth.path.StealthVirtualCodePath
+import com.modlab.sandbox.engine.stealth.pm.StealthPackageFilter
+import com.modlab.sandbox.engine.stealth.signature.PackageSignatureCache
+import com.modlab.sandbox.engine.stealth.signature.SigningInfoBuilder
+import java.io.File
+
+/**
+ * Encapsulates Phase 2B stealth behavior for [SandboxVirtualPackageDelegate]:
+ * package visibility filtering, installer spoofing, `InstallSourceInfo` construction,
+ * original signature verification / injection, and virtual `/data/app` code-path mapping.
+ */
+internal class SandboxStealthPackageHelper(
+    private val stealthPolicy: StealthPolicy = StealthPolicy(),
+    private val packageSignature: PackageSignatureSnapshot? = null,
+    hiddenPackageNames: Set<String> = emptySet(),
+    private val hostPackageName: String = DEFAULT_HOST_PACKAGE,
+    private val activeGuestPackageName: String? = null,
+    private val reflector: HiddenApiReflector = HiddenApiReflector(),
+    private val signingInfoBuilder: SigningInfoBuilder = SigningInfoBuilder(reflector),
+    private val installSourceInfoFactory: ((String) -> Any?)? = null,
+) {
+    private val packageFilter = StealthPackageFilter(
+        policy = stealthPolicy,
+        hostPackageName = hostPackageName,
+        xposedModulePackages = hiddenPackageNames,
+        guestPackageName = activeGuestPackageName,
+    )
+
+    fun isHiddenPackage(packageName: String): Boolean = packageFilter.shouldHidePackage(packageName)
+
+    fun resolveInstallerPackage(): String = packageFilter.resolveInstallerPackage(hostPackageName)
+
+    fun resolveHasSigningCertificate(packageName: String, certificate: ByteArray, type: Int): Boolean? {
+        val snapshot = packageSignature
+        return if (stealthPolicy.isSignatureSpoofingActive && snapshot != null && snapshot.packageName == packageName) {
+            PackageSignatureCache.verifyCertificate(snapshot, certificate, type)
+        } else {
+            null
+        }
+    }
+
+    fun resolvePackagesForUid(uid: Int, hostUid: Int, virtualPackages: List<String>): Array<String>? {
+        if (!stealthPolicy.isPackageHidingActive || hostUid <= 0 || uid != hostUid) {
+            return null
+        }
+        val candidates = buildList {
+            activeGuestPackageName?.trim()?.takeIf { it.isNotEmpty() }?.let(::add)
+            addAll(virtualPackages)
+        }.distinct()
+        val filtered = packageFilter.filterPackageNames(candidates)
+        return filtered.takeIf { it.isNotEmpty() }?.toTypedArray()
+    }
+
+    fun filterInstalledResult(result: Any?): Any? = if (stealthPolicy.isPackageHidingActive) {
+        ParceledListSliceFilter.filterHidden(result, packageFilter::shouldHidePackage)
+    } else {
+        result
+    }
+
+    fun buildInstallSourceInfo(): Any? {
+        val installer = resolveInstallerPackage()
+        installSourceInfoFactory?.let { return it(installer) }
+        return tryBuildFrameworkInstallSourceInfo(installer)
+    }
+
+    fun applyVirtualCodePaths(appInfo: ApplicationInfo, record: VirtualPackageRecord) {
+        if (!stealthPolicy.isCodePathSpoofingActive) return
+        val virtualAppDir = StealthVirtualCodePath.virtualAppDir(record.packageName, record.userId)
+        val virtualBaseApk = StealthVirtualCodePath.virtualBaseApkPath(record.packageName, record.userId)
+        appInfo.sourceDir = virtualBaseApk
+        appInfo.publicSourceDir = virtualBaseApk
+        if (record.splitApkPaths.isNotEmpty()) {
+            val virtualSplits = record.splitApkPaths.map { splitPath ->
+                val fileName = File(splitPath).name.ifBlank { DEFAULT_SPLIT_NAME }
+                "$virtualAppDir/$fileName"
+            }.toTypedArray()
+            appInfo.splitSourceDirs = virtualSplits
+            appInfo.splitPublicSourceDirs = virtualSplits
+        }
+        appInfo.nativeLibraryDir = StealthVirtualCodePath.virtualNativeLibDir(record.packageName, record.userId)
+    }
+
+    @Suppress("DEPRECATION")
+    fun applySignatureSpoofing(packageInfo: PackageInfo, record: VirtualPackageRecord) {
+        val snapshot = packageSignature
+        if (!stealthPolicy.isSignatureSpoofingActive || snapshot == null ||
+            snapshot.packageName != record.packageName
+        ) {
+            return
+        }
+        val signingInfo = (signingInfoBuilder.buildSigningInfo(snapshot) as? AppResult.Success)?.data
+        if (signingInfo != null) {
+            packageInfo.signingInfo = signingInfo
+        }
+        val signatures = (signingInfoBuilder.buildSignatures(snapshot) as? AppResult.Success)?.data
+        if (signatures != null && signatures.isNotEmpty()) {
+            packageInfo.signatures = signatures
+        }
+    }
+
+    private fun tryBuildFrameworkInstallSourceInfo(installer: String): InstallSourceInfo? {
+        val sixArg = tryConstructSixArgInstallSource(installer)
+        if (sixArg != null) return sixArg
+        return tryConstructFourArgInstallSource(installer)
+    }
+
+    private fun tryConstructSixArgInstallSource(installer: String): InstallSourceInfo? {
+        val ctorResult = reflector.findConstructor(
+            InstallSourceInfo::class.java,
+            String::class.java,
+            SigningInfo::class.java,
+            String::class.java,
+            String::class.java,
+            String::class.java,
+            Int::class.javaPrimitiveType!!,
+        )
+        val ctor = (ctorResult as? AppResult.Success)?.data ?: return null
+        val created = runCatchingResult {
+            ctor.newInstance(installer, null, installer, installer, installer, PACKAGE_SOURCE_STORE)
+                as? InstallSourceInfo
+        }
+        return (created as? AppResult.Success)?.data
+    }
+
+    private fun tryConstructFourArgInstallSource(installer: String): InstallSourceInfo? {
+        val ctorResult = reflector.findConstructor(
+            InstallSourceInfo::class.java,
+            String::class.java,
+            SigningInfo::class.java,
+            String::class.java,
+            String::class.java,
+        )
+        val ctor = (ctorResult as? AppResult.Success)?.data ?: return null
+        val created = runCatchingResult {
+            ctor.newInstance(installer, null, installer, installer) as? InstallSourceInfo
+        }
+        return (created as? AppResult.Success)?.data
+    }
+
+    companion object {
+        const val DEFAULT_HOST_PACKAGE = "com.modlab.sandbox"
+        private const val DEFAULT_SPLIT_NAME = "split.apk"
+        private const val PACKAGE_SOURCE_STORE = 2
+    }
+}

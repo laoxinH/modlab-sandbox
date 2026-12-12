@@ -5,8 +5,10 @@ import com.modlab.sandbox.core.common.logging.NoOpModLabLogger
 import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.core.error.EngineError
 import com.modlab.sandbox.core.model.ModuleScope
+import com.modlab.sandbox.core.model.PackageSignatureSnapshot
 import com.modlab.sandbox.core.model.SharedPublicDirectory
 import com.modlab.sandbox.core.model.SharedPublicDirectory.Companion.toAllExemptPrefixes
+import com.modlab.sandbox.core.model.StealthPolicy
 import com.modlab.sandbox.core.model.XposedModule
 import com.modlab.sandbox.engine.binder.BinderHealthSnapshot
 import com.modlab.sandbox.engine.binder.BinderInstallReport
@@ -15,19 +17,27 @@ import com.modlab.sandbox.engine.sandbox.bootstrap.BootstrapTelemetrySink
 import com.modlab.sandbox.engine.sandbox.controller.SandboxPackageInstaller
 import com.modlab.sandbox.engine.sandbox.path.SandboxPathLayout
 import com.modlab.sandbox.engine.sandbox.persistence.SandboxPersistenceAdapter
+import com.modlab.sandbox.engine.sandbox.persistence.StealthPolicyProvider
 import com.modlab.sandbox.engine.sandbox.pkg.VirtualPackageRecord
 import com.modlab.sandbox.engine.sandbox.pkg.VirtualPackageStore
 import com.modlab.sandbox.engine.sandbox.process.SandboxCoreCoordinator
+import com.modlab.sandbox.engine.stealth.signature.OriginalSignatureExtractor
+import com.modlab.sandbox.engine.stealth.signature.PackageSignatureCache
 import com.modlab.sandbox.engine.xposed.ModuleLoadReport
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import java.io.File
 
 /**
  * Publishes launch snapshot configs before the host starts a `:p0`..`:p15` Stub Activity.
  */
 fun interface SandboxLaunchSnapshotPublisher {
     suspend fun publishLaunchSnapshot(packageName: String, userId: Int, slotIndex: Int)
+}
+
+fun interface ApkSignatureExtractor {
+    fun extract(apkPath: String, packageName: String, versionCode: Long): AppResult<PackageSignatureSnapshot>
 }
 
 /**
@@ -47,6 +57,11 @@ class SandboxHostIpcBridge(
     private val snapshotStore: SandboxLaunchSnapshotStore,
     private val crashLoopBreaker: CrashLoopCircuitBreaker = CrashLoopCircuitBreaker(pathLayout),
     private val sharedPublicDirsProvider: suspend () -> Set<SharedPublicDirectory> = { emptySet() },
+    private val stealthPolicyProvider: StealthPolicyProvider = StealthPolicyProvider { StealthPolicy() },
+    private val signatureExtractor: ApkSignatureExtractor = ApkSignatureExtractor { apkPath, packageName, versionCode ->
+        OriginalSignatureExtractor.extractFromApkJar(File(apkPath), packageName, versionCode)
+    },
+    private val signatureCache: PackageSignatureCache = PackageSignatureCache,
     private val onCrashLoopDetected: (EngineError.Process) -> Unit = {},
     private val logger: ModLabLogger = NoOpModLabLogger,
     private val json: Json = Json { ignoreUnknownKeys = true },
@@ -55,6 +70,7 @@ class SandboxHostIpcBridge(
         crashLoopBreaker.reset(slotIndex)
         prepareAndFetchLaunchBundle(packageName, userId, slotIndex)
     }
+
     suspend fun prepareAndFetchLaunchBundle(
         targetPackageName: String,
         userId: Int,
@@ -65,9 +81,21 @@ class SandboxHostIpcBridge(
         if (pkgResult is AppResult.Failure) return pkgResult
         val pkgRecord = (pkgResult as AppResult.Success).data
 
-        val modules = loadEnabledModulesForTarget(targetPackageName, userId)
+        val allModules = loadAllKnownModules()
+        val modules = filterEnabledModulesForTarget(allModules, targetPackageName, userId)
         val scopes = loadScopesForTarget(targetPackageName, userId)
         val exemptPrefixes = loadSharedPublicDirectories().toAllExemptPrefixes(userId).sorted()
+        val stealthPolicy = loadStealthPolicy()
+        val hiddenPackages = if (stealthPolicy.isPackageHidingActive) {
+            allModules.map { it.packageName }.distinct().sorted()
+        } else {
+            emptyList()
+        }
+        val packageSignature = if (stealthPolicy.isSignatureSpoofingActive) {
+            loadOrExtractPackageSignature(pkgRecord, userId)
+        } else {
+            null
+        }
         val bundle = GuestLaunchBundle(
             slotIndex = slotIndex,
             sandboxRoot = pathLayout.sandboxRoot,
@@ -78,6 +106,9 @@ class SandboxHostIpcBridge(
             explicitScopes = scopes.map { it.toDto() },
             exemptIoPrefixes = exemptPrefixes,
             debugLogging = debugLogging,
+            stealthPolicy = stealthPolicy.toDto(),
+            packageSignature = packageSignature?.toDto(),
+            hiddenPackageNames = hiddenPackages,
         )
         snapshotStore.write(bundle)
         return AppResult.Success(bundle)
@@ -139,6 +170,7 @@ class SandboxHostIpcBridge(
             report = ModuleLoadReport(
                 loadedModulePackages = payload.loadedModulePackages,
                 failures = emptyList(),
+                lazySkipped = payload.xposedLazySkipped,
             ),
         )
         return AppResult.Success(Unit)
@@ -162,21 +194,73 @@ class SandboxHostIpcBridge(
             emptySet()
         }
 
-    private suspend fun loadEnabledModulesForTarget(targetPackageName: String, userId: Int): List<XposedModule> {
-        val enabledModules = when (val result = persistence.observeModules().first()) {
-            is AppResult.Success -> result.data.filter { it.isEnabled }
+    private suspend fun loadStealthPolicy(): StealthPolicy =
+        runCatching { stealthPolicyProvider.getStealthPolicy() }.getOrElse { cause ->
+            logger.w(TAG, "Failed to read stealth policy preference", emptyMap(), cause)
+            StealthPolicy()
+        }
+
+    private fun loadOrExtractPackageSignature(
+        pkgRecord: VirtualPackageRecord,
+        userId: Int,
+    ): PackageSignatureSnapshot? {
+        val cacheFile = File(
+            pathLayout.appDir(userId, pkgRecord.packageName),
+            PackageSignatureCache.DEFAULT_CACHE_FILE_NAME,
+        )
+        val cached = (signatureCache.read(cacheFile) as? AppResult.Success)?.data
+        if (cached != null && isMatchingSignature(cached, pkgRecord)) {
+            return cached
+        }
+        val extracted = signatureExtractor.extract(pkgRecord.baseApkPath, pkgRecord.packageName, pkgRecord.versionCode)
+        return when (extracted) {
+            is AppResult.Success -> {
+                val writeResult = signatureCache.write(cacheFile, extracted.data)
+                if (writeResult is AppResult.Failure) {
+                    logger.w(
+                        TAG,
+                        "Failed to cache extracted APK signature",
+                        mapOf("packageName" to pkgRecord.packageName, "code" to writeResult.error.code),
+                    )
+                }
+                extracted.data
+            }
 
             is AppResult.Failure -> {
-                logger.w(TAG, "Failed to read enabled Xposed modules for guest IPC", mapOf("code" to result.error.code))
-                return emptyList()
+                logger.w(
+                    TAG,
+                    "Failed to extract original APK signature for stealth spoofing",
+                    mapOf("packageName" to pkgRecord.packageName, "code" to extracted.error.code),
+                )
+                null
             }
         }
-        return enabledModules.filter { module ->
-            val allScopes = (persistence.observeAllScopesForModule(module.packageName).first() as? AppResult.Success)
-                ?.data
-                .orEmpty()
-            allScopes.isEmpty() || allScopes.any { it.targetPackageName == targetPackageName && it.userId == userId }
+    }
+
+    private fun isMatchingSignature(snapshot: PackageSignatureSnapshot, record: VirtualPackageRecord): Boolean =
+        snapshot.packageName == record.packageName &&
+            snapshot.versionCode == record.versionCode &&
+            snapshot.signerCertsBase64.isNotEmpty()
+
+    private suspend fun loadAllKnownModules(): List<XposedModule> =
+        when (val result = persistence.observeModules().first()) {
+            is AppResult.Success -> result.data
+
+            is AppResult.Failure -> {
+                logger.w(TAG, "Failed to read Xposed modules for guest IPC", mapOf("code" to result.error.code))
+                emptyList()
+            }
         }
+
+    private suspend fun filterEnabledModulesForTarget(
+        allModules: List<XposedModule>,
+        targetPackageName: String,
+        userId: Int,
+    ): List<XposedModule> = allModules.filter { it.isEnabled }.filter { module ->
+        val allScopes = (persistence.observeAllScopesForModule(module.packageName).first() as? AppResult.Success)
+            ?.data
+            .orEmpty()
+        allScopes.isEmpty() || allScopes.any { it.targetPackageName == targetPackageName && it.userId == userId }
     }
 
     private suspend fun loadScopesForTarget(targetPackageName: String, userId: Int): List<ModuleScope> =

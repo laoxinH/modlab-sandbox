@@ -11,6 +11,7 @@ import com.modlab.sandbox.core.data.preferences.UserPreferences
 import com.modlab.sandbox.core.data.preferences.toUserPreferences
 import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.core.model.SharedPublicDirectory
+import com.modlab.sandbox.core.model.StealthPolicy
 import kotlinx.coroutines.flow.Flow
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -31,6 +32,8 @@ interface UserPreferencesRepository {
     suspend fun setNativeIoDebugLogEnabled(enabled: Boolean): AppResult<Unit>
 
     suspend fun setSharedPublicDirectoryEnabled(directory: SharedPublicDirectory, enabled: Boolean): AppResult<Unit>
+
+    suspend fun setStealthPolicy(policy: StealthPolicy): AppResult<Unit>
 
     suspend fun resetToDefaults(): AppResult<Unit>
 }
@@ -97,6 +100,18 @@ class DefaultUserPreferencesRepository @Inject constructor(
         } else {
             current - directory.name
         }
+    }
+
+    override suspend fun setStealthPolicy(policy: StealthPolicy): AppResult<Unit> = editPreferences(
+        keyName = "stealth_policy",
+    ) { prefs ->
+        prefs[UserPreferenceKeys.STEALTH_ENABLED] = policy.enabled
+        prefs[UserPreferenceKeys.STEALTH_HIDE_PROC_MAPS] = policy.hideProcMapsAndMountInfo
+        prefs[UserPreferenceKeys.STEALTH_SPOOF_SIGNATURE] = policy.spoofOriginalSignature
+        prefs[UserPreferenceKeys.STEALTH_HIDE_HOST_PACKAGES] = policy.hideHostAndXposedPackages
+        prefs[UserPreferenceKeys.STEALTH_SPOOF_CODE_PATH] = policy.spoofProcessAndCodePath
+        prefs[UserPreferenceKeys.STEALTH_LAZY_XPOSED] = policy.lazyLoadXposedRuntime
+        prefs[UserPreferenceKeys.STEALTH_INSTALLER_PACKAGE] = policy.spoofedInstallerPackage
     }
 
     override suspend fun resetToDefaults(): AppResult<Unit> = editPreferences(keyName = "reset") { prefs ->

@@ -2,6 +2,7 @@
 #include "path_redirector.h"
 #include "plt_hook_backend.h"
 #include "posix_io_hooks.h"
+#include "proc_virtualizer.h"
 
 #include <android/log.h>
 #include <jni.h>
@@ -93,6 +94,51 @@ int CopyStringArray(JNIEnv* env, jobjectArray array, std::vector<std::string>& o
                 return modlab::nativeio::kStatusOutOfMemory;
             }
             out.emplace_back(utf.c_str());
+        }
+        return modlab::nativeio::kStatusOk;
+    } catch (const std::bad_alloc&) {
+        return modlab::nativeio::kStatusOutOfMemory;
+    } catch (...) {
+        return modlab::nativeio::kStatusRuleSyncFailed;
+    }
+}
+
+int CopyOptionalString(JNIEnv* env, jstring str, std::string& out) noexcept {
+    if (str == nullptr) {
+        out.clear();
+        return modlab::nativeio::kStatusOk;
+    }
+    try {
+        ScopedUtfChars utf(env, str);
+        if (ClearPendingException(env) || !utf) {
+            return modlab::nativeio::kStatusOutOfMemory;
+        }
+        out.assign(utf.c_str());
+        return modlab::nativeio::kStatusOk;
+    } catch (const std::bad_alloc&) {
+        return modlab::nativeio::kStatusOutOfMemory;
+    } catch (...) {
+        return modlab::nativeio::kStatusRuleSyncFailed;
+    }
+}
+
+int CopyStringPairs(
+    JNIEnv* env,
+    jobjectArray array,
+    std::vector<std::pair<std::string, std::string>>& out) noexcept {
+    std::vector<std::string> flat;
+    const int status = CopyStringArray(env, array, flat);
+    if (status != modlab::nativeio::kStatusOk) {
+        return status;
+    }
+    if ((flat.size() % 2U) != 0U) {
+        return modlab::nativeio::kStatusInvalidArgument;
+    }
+    try {
+        out.clear();
+        out.reserve(flat.size() / 2U);
+        for (std::size_t i = 0; i < flat.size(); i += 2U) {
+            out.emplace_back(std::move(flat[i]), std::move(flat[i + 1U]));
         }
         return modlab::nativeio::kStatusOk;
     } catch (const std::bad_alloc&) {
@@ -234,4 +280,66 @@ Java_com_modlab_sandbox_engine_nativeio_NativeIoBridge_nativeRuleCount(
     JNIEnv* /*env*/,
     jobject /*thiz*/) noexcept {
     return static_cast<jint>(modlab::nativeio::GetPathRedirector().RuleCount());
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_modlab_sandbox_engine_nativeio_NativeIoBridge_nativeConfigureProcStealth(
+    JNIEnv* env,
+    jobject /*thiz*/,
+    jobjectArray hide_tokens,
+    jobjectArray path_rewrite_pairs,
+    jobjectArray readlink_rewrite_pairs,
+    jstring process_short_name,
+    jstring temp_fallback_dir) noexcept {
+    if (env == nullptr) {
+        return modlab::nativeio::kStatusInvalidArgument;
+    }
+
+    modlab::nativeio::ProcStealthSnapshot snapshot;
+    int status = CopyStringArray(env, hide_tokens, snapshot.hide_tokens);
+    if (status != modlab::nativeio::kStatusOk) {
+        return status;
+    }
+    status = CopyStringPairs(env, path_rewrite_pairs, snapshot.path_rewrites);
+    if (status != modlab::nativeio::kStatusOk) {
+        return status;
+    }
+    status = CopyStringPairs(env, readlink_rewrite_pairs, snapshot.reverse_readlink_rewrites);
+    if (status != modlab::nativeio::kStatusOk) {
+        return status;
+    }
+    status = CopyOptionalString(env, process_short_name, snapshot.process_short_name);
+    if (status != modlab::nativeio::kStatusOk) {
+        return status;
+    }
+    status = CopyOptionalString(env, temp_fallback_dir, snapshot.temp_fallback_dir);
+    if (status != modlab::nativeio::kStatusOk) {
+        return status;
+    }
+
+    return modlab::nativeio::GetProcVirtualizer().Configure(std::move(snapshot));
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_modlab_sandbox_engine_nativeio_NativeIoBridge_nativeClearProcStealth(
+    JNIEnv* /*env*/,
+    jobject /*thiz*/) noexcept {
+    modlab::nativeio::GetProcVirtualizer().Clear();
+    return modlab::nativeio::kStatusOk;
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_modlab_sandbox_engine_nativeio_NativeIoBridge_nativeSetProcessShortName(
+    JNIEnv* env,
+    jobject /*thiz*/,
+    jstring name) noexcept {
+    if (env == nullptr || name == nullptr) {
+        return modlab::nativeio::kStatusInvalidArgument;
+    }
+    std::string short_name;
+    const int status = CopyOptionalString(env, name, short_name);
+    if (status != modlab::nativeio::kStatusOk) {
+        return status;
+    }
+    return modlab::nativeio::GetProcVirtualizer().SetProcessShortName(short_name);
 }

@@ -13,6 +13,7 @@ dependencies {
     api(projects.engine.api)
     implementation(projects.engine.binder)
     implementation(projects.engine.nativeIo)
+    implementation(projects.engine.stealth)
     implementation(projects.engine.xposed)
     implementation(projects.core.common)
     implementation(libs.kotlinx.serialization.json)

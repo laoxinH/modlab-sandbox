@@ -17,6 +17,8 @@ data class EngineHealthSnapshot(
     val isPageSize16KbAligned: Boolean,
     val activeBinderProxyCount: Int,
     val activeSlotCount: Int,
+    val nativeIoBackend: String = "LSPLT",
+    val xposedLazySkipped: Boolean = false,
 )
 
 interface SandboxAppController {

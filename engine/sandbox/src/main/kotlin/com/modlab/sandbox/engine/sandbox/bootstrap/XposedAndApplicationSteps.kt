@@ -21,22 +21,39 @@ class DefaultXposedBootstrapStep(private val xposedRuntimeEngine: XposedRuntimeE
     override fun initializeAndLoadModules(
         request: GuestBootstrapRequest,
         environment: GuestEnvironment,
-    ): AppResult<ModuleLoadReport> = when (val initResult = xposedRuntimeEngine.initialize()) {
-        is AppResult.Failure -> initResult
-
-        is AppResult.Success -> {
-            val loadRequest = GuestModuleLoadRequest(
-                targetPackageName = request.packageRecord.packageName,
-                processName = request.packageRecord.packageName,
-                targetAppInfo = environment.applicationInfo,
-                targetClassLoader = environment.classLoader,
-                candidates = request.moduleCandidates,
-                explicitScopes = request.explicitScopes,
-                userId = request.packageRecord.userId,
-                isFirstPackage = true,
-                appComponentFactory = environment.appComponentFactory,
+    ): AppResult<ModuleLoadReport> {
+        val hasMatchingModules = xposedRuntimeEngine.hasMatchingModules(
+            candidates = request.moduleCandidates,
+            explicitScopes = request.explicitScopes,
+            targetPackageName = request.packageRecord.packageName,
+            userId = request.packageRecord.userId,
+        )
+        if (request.stealthPolicy.isLazyXposedActive && !hasMatchingModules) {
+            return AppResult.Success(
+                ModuleLoadReport(
+                    loadedModulePackages = emptyList(),
+                    failures = emptyList(),
+                    lazySkipped = true,
+                ),
             )
-            xposedRuntimeEngine.loadModulesForTarget(loadRequest)
+        }
+        return when (val initResult = xposedRuntimeEngine.initialize()) {
+            is AppResult.Failure -> initResult
+
+            is AppResult.Success -> {
+                val loadRequest = GuestModuleLoadRequest(
+                    targetPackageName = request.packageRecord.packageName,
+                    processName = request.packageRecord.packageName,
+                    targetAppInfo = environment.applicationInfo,
+                    targetClassLoader = environment.classLoader,
+                    candidates = request.moduleCandidates,
+                    explicitScopes = request.explicitScopes,
+                    userId = request.packageRecord.userId,
+                    isFirstPackage = true,
+                    appComponentFactory = environment.appComponentFactory,
+                )
+                xposedRuntimeEngine.loadModulesForTarget(loadRequest)
+            }
         }
     }
 }

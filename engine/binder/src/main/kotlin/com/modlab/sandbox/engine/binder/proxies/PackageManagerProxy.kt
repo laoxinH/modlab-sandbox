@@ -23,6 +23,16 @@ interface VirtualPackageDelegate {
     fun resolveComponentQuery(methodName: String, component: ComponentName, args: Array<Any?>): Any? = null
 
     fun resolveIntentQuery(methodName: String, intent: Intent, args: Array<Any?>): Any? = null
+
+    fun resolveHasSigningCertificate(packageName: String, certificate: ByteArray, type: Int): Boolean? = null
+
+    fun resolveInstallSourceInfo(packageName: String): Any? = null
+
+    fun resolvePackagesForUid(uid: Int): Array<String>? = null
+
+    fun filterInstalledResult(methodName: String, result: Any?): Any? = result
+
+    fun isHiddenPackage(packageName: String): Boolean = false
 }
 
 /**
@@ -45,9 +55,15 @@ class PackageManagerProxy(
             "getPackageInfoVersioned",
             "getApplicationInfo",
             "getInstallerPackageName",
-            "getInstallSourceInfo",
-            "getPackagesForUid",
             interceptor = MethodInterceptor { interceptPackageQuery(it) },
+        )
+        registerInterceptor("getInstallSourceInfo") { interceptInstallSourceInfo(it) }
+        registerInterceptor("getPackagesForUid") { interceptPackagesForUid(it) }
+        registerInterceptor("hasSigningCertificate") { interceptHasSigningCertificate(it) }
+        registerInterceptors(
+            "getInstalledPackages",
+            "getInstalledApplications",
+            interceptor = MethodInterceptor { interceptInstalledListQuery(it) },
         )
         registerInterceptors(
             "getActivityInfo",
@@ -99,6 +115,7 @@ class PackageManagerProxy(
         val delegate = virtualPackageDelegate
         val queriedPackage = invocation.firstArgOfType(String::class.java)
         if (delegate != null && queriedPackage != null) {
+            if (delegate.isHiddenPackage(queriedPackage)) return null
             val virtualResult = delegate.resolvePackageQuery(invocation.method.name, queriedPackage, invocation.args)
             if (virtualResult != null) return virtualResult
         }
@@ -106,10 +123,56 @@ class PackageManagerProxy(
         return invocation.proceed()
     }
 
+    private fun interceptInstallSourceInfo(invocation: InvocationContext): Any? {
+        val delegate = virtualPackageDelegate
+        val queriedPackage = invocation.firstArgOfType(String::class.java)
+        if (delegate != null && queriedPackage != null) {
+            if (delegate.isHiddenPackage(queriedPackage)) return null
+            val resolved = delegate.resolveInstallSourceInfo(queriedPackage)
+                ?: delegate.resolvePackageQuery(invocation.method.name, queriedPackage, invocation.args)
+            if (resolved != null) return resolved
+        }
+        invocation.rewriteArgs()
+        return invocation.proceed()
+    }
+
+    private fun interceptPackagesForUid(invocation: InvocationContext): Any? {
+        val delegate = virtualPackageDelegate
+        val uid = extractIntArg(invocation)
+        if (delegate != null && uid != null) {
+            val resolved = delegate.resolvePackagesForUid(uid)
+            if (resolved != null) return resolved
+        }
+        invocation.rewriteArgs()
+        return invocation.proceed()
+    }
+
+    private fun interceptHasSigningCertificate(invocation: InvocationContext): Any? {
+        val delegate = virtualPackageDelegate
+        val queriedPackage = invocation.firstArgOfType(String::class.java)
+        val certificate = invocation.firstArgOfType(ByteArray::class.java)
+        val certType = extractIntArg(invocation)
+        if (delegate != null && queriedPackage != null) {
+            if (delegate.isHiddenPackage(queriedPackage)) return false
+            if (certificate != null && certType != null) {
+                val resolved = delegate.resolveHasSigningCertificate(queriedPackage, certificate, certType)
+                if (resolved != null) return resolved
+            }
+        }
+        invocation.rewriteArgs()
+        return invocation.proceed()
+    }
+
+    private fun interceptInstalledListQuery(invocation: InvocationContext): Any? {
+        invocation.rewriteArgs()
+        return applyInstalledResultFilter(invocation.method.name, invocation.proceed())
+    }
+
     private fun interceptComponentQuery(invocation: InvocationContext): Any? {
         val delegate = virtualPackageDelegate
         val component = invocation.firstArgOfType(ComponentName::class.java)
         if (delegate != null && component != null) {
+            if (delegate.isHiddenPackage(component.packageName)) return null
             val virtualResult = delegate.resolveComponentQuery(invocation.method.name, component, invocation.args)
             if (virtualResult != null) return virtualResult
         }
@@ -125,8 +188,23 @@ class PackageManagerProxy(
             if (virtualResult != null) return virtualResult
         }
         invocation.rewriteArgs()
-        return invocation.proceed()
+        val result = invocation.proceed()
+        return if (invocation.method.name in FILTERED_INTENT_QUERY_METHODS) {
+            applyInstalledResultFilter(invocation.method.name, result)
+        } else {
+            result
+        }
     }
+
+    private fun applyInstalledResultFilter(methodName: String, result: Any?): Any? {
+        val delegate = virtualPackageDelegate ?: return result
+        val delegateFiltered = delegate.filterInstalledResult(methodName, result)
+        return ParceledListSliceFilter.filterHidden(delegateFiltered, delegate::isHiddenPackage)
+    }
+
+    private fun extractIntArg(invocation: InvocationContext): Int? =
+        invocation.firstArgOfType(Int::class.javaObjectType)
+            ?: invocation.firstArgOfType(Int::class.java)
 
     override fun onPostInstall(proxyInterface: Any, proxyBinder: IBinder): EngineError.Binder? {
         val atClassResult = BinderReflection.findClass(ACTIVITY_THREAD_CLASS, SERVICE_NAME)
@@ -155,5 +233,11 @@ class PackageManagerProxy(
         const val COMPONENT_ENABLED_STATE_DEFAULT = 0
         private const val STUB_CLASS = "android.content.pm.IPackageManager\$Stub"
         private const val ACTIVITY_THREAD_CLASS = "android.app.ActivityThread"
+        private val FILTERED_INTENT_QUERY_METHODS = setOf(
+            "queryIntentActivities",
+            "queryIntentServices",
+            "queryIntentReceivers",
+            "queryIntentContentProviders",
+        )
     }
 }

@@ -35,7 +35,18 @@ internal fun RuntimeAboutSection(
     onNavigateToDiagnostics: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val totalCount = runtimeSpecs.size + 1
+    val resolvedSpecs = if (engineHealth != null) {
+        runtimeSpecs.map { spec ->
+            if (spec.id == RuntimeSpecId.NATIVE_IO_BACKEND) {
+                SettingsUiState.nativeIoBackendSpec(engineHealth.nativeIoBackend)
+            } else {
+                spec
+            }
+        }
+    } else {
+        runtimeSpecs
+    }
+    val totalCount = resolvedSpecs.size + 1
 
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -43,7 +54,7 @@ internal fun RuntimeAboutSection(
     ) {
         SettingsSectionHeader(title = "关于与运行环境")
         Column(verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
-            runtimeSpecs.forEachIndexed { index, spec ->
+            resolvedSpecs.forEachIndexed { index, spec ->
                 RuntimeSpecRow(
                     spec = spec,
                     index = index,
@@ -51,7 +62,7 @@ internal fun RuntimeAboutSection(
                 )
             }
             DiagnosticsShortcutRow(
-                index = runtimeSpecs.size,
+                index = resolvedSpecs.size,
                 count = totalCount,
                 engineHealth = engineHealth,
                 onNavigateToDiagnostics = onNavigateToDiagnostics,
@@ -148,9 +159,10 @@ private fun formatHealthSummary(health: EngineHealthSnapshot?): String {
     if (health == null) {
         return "查看引擎健康状态、进程槽位与导出诊断 JSON"
     }
+    val xposedEffectiveReady = health.isXposedReady || health.xposedLazySkipped
     val allReady = health.isHiddenApiExempted &&
         health.isNativeIoReady &&
-        health.isXposedReady &&
+        xposedEffectiveReady &&
         health.isPageSize16KbAligned
     val statusText = if (allReady) "引擎运行健康" else "存在未就绪子系统"
     return "$statusText · 活跃进程槽 ${health.activeSlotCount}/${SettingsUiState.MAX_PROCESS_SLOTS}"

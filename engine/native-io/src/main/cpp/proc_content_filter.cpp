@@ -1,0 +1,200 @@
+#include "proc_content_filter.h"
+
+#include <cctype>
+#include <charconv>
+#include <cstddef>
+#include <string>
+#include <string_view>
+#include <unistd.h>
+#include <utility>
+#include <vector>
+
+namespace modlab::nativeio {
+
+namespace {
+
+bool ContainsAnyHideToken(std::string_view line, const std::vector<std::string>& tokens) noexcept {
+    for (const auto& token : tokens) {
+        if (!token.empty() && line.find(token) != std::string_view::npos) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool IsSmapsHeaderLine(std::string_view line) noexcept {
+    if (line.empty() || !std::isxdigit(static_cast<unsigned char>(line.front()))) {
+        return false;
+    }
+    const std::size_t space = line.find(' ');
+    const std::size_t dash = line.find('-');
+    return dash != std::string_view::npos && dash > 0 && (space == std::string_view::npos || dash < space);
+}
+
+std::string ApplyPathRewrites(
+    std::string_view line,
+    const std::vector<std::pair<std::string, std::string>>& rewrites) {
+    std::string result(line);
+    for (const auto& [from, to] : rewrites) {
+        if (from.empty()) {
+            continue;
+        }
+        std::size_t pos = 0;
+        while ((pos = result.find(from, pos)) != std::string::npos) {
+            result.replace(pos, from.size(), to);
+            pos += to.size();
+        }
+    }
+    return result;
+}
+
+}  // namespace
+
+std::string_view CanonicalProcSelfPath(ProcFileKind kind) noexcept {
+    switch (kind) {
+        case ProcFileKind::kMaps:
+            return "/proc/self/maps";
+        case ProcFileKind::kSmaps:
+            return "/proc/self/smaps";
+        case ProcFileKind::kMountInfo:
+            return "/proc/self/mountinfo";
+        case ProcFileKind::kStatus:
+            return "/proc/self/status";
+        case ProcFileKind::kNone:
+        default:
+            return {};
+    }
+}
+
+bool MatchProcSelfOrPidPrefix(std::string_view path, std::string_view& out_rest) noexcept {
+    if (path.size() < 11 || path.compare(0, 6, "/proc/") != 0) {
+        return false;
+    }
+    const std::string_view after_proc = path.substr(6);
+    if (after_proc.size() > 5 && after_proc.compare(0, 5, "self/") == 0) {
+        out_rest = after_proc.substr(5);
+        return true;
+    }
+    const std::size_t slash = after_proc.find('/');
+    if (slash == std::string_view::npos || slash == 0) {
+        return false;
+    }
+    int parsed_pid = -1;
+    const auto [ptr, ec] = std::from_chars(after_proc.data(), after_proc.data() + slash, parsed_pid);
+    if (ec != std::errc() || ptr != after_proc.data() + slash || parsed_pid != static_cast<int>(getpid())) {
+        return false;
+    }
+    out_rest = after_proc.substr(slash + 1);
+    return true;
+}
+
+bool ParseProcFdNumber(const char* orig_path, int& out_fd) noexcept {
+    if (orig_path == nullptr) {
+        return false;
+    }
+    std::string_view rest;
+    if (!MatchProcSelfOrPidPrefix(orig_path, rest) || rest.size() <= 3 || rest.compare(0, 3, "fd/") != 0) {
+        return false;
+    }
+    const std::string_view num = rest.substr(3);
+    int fd = -1;
+    const auto [ptr, ec] = std::from_chars(num.data(), num.data() + num.size(), fd);
+    if (ec != std::errc() || ptr != num.data() + num.size() || fd < 0) {
+        return false;
+    }
+    out_fd = fd;
+    return true;
+}
+
+std::string FilterProcContent(std::string_view raw, ProcFileKind kind, const ProcStealthSnapshot& snap) {
+    std::string output;
+    output.reserve(raw.size());
+    bool skip_smaps_block = false;
+    std::size_t pos = 0;
+
+    while (pos < raw.size()) {
+        const std::size_t nl = raw.find('\n', pos);
+        const bool has_nl = (nl != std::string_view::npos);
+        const std::size_t end = has_nl ? nl : raw.size();
+        const std::string_view line = raw.substr(pos, end - pos);
+        pos = has_nl ? (nl + 1) : raw.size();
+
+        if (kind == ProcFileKind::kStatus) {
+            if (!snap.process_short_name.empty() && line.size() >= 6 && line.compare(0, 6, "Name:\t") == 0) {
+                output.append("Name:\t");
+                output.append(snap.process_short_name);
+            } else {
+                output.append(line);
+            }
+            if (has_nl) {
+                output.push_back('\n');
+            }
+            continue;
+        }
+
+        if (kind == ProcFileKind::kSmaps) {
+            if (IsSmapsHeaderLine(line)) {
+                if (!snap.path_rewrites.empty()) {
+                    const std::string rewritten = ApplyPathRewrites(line, snap.path_rewrites);
+                    skip_smaps_block = ContainsAnyHideToken(rewritten, snap.hide_tokens);
+                    if (!skip_smaps_block) {
+                        output.append(rewritten);
+                        if (has_nl) {
+                            output.push_back('\n');
+                        }
+                    }
+                } else {
+                    skip_smaps_block = ContainsAnyHideToken(line, snap.hide_tokens);
+                    if (!skip_smaps_block) {
+                        output.append(line);
+                        if (has_nl) {
+                            output.push_back('\n');
+                        }
+                    }
+                }
+                continue;
+            }
+            if (!skip_smaps_block) {
+                output.append(line);
+                if (has_nl) {
+                    output.push_back('\n');
+                }
+            }
+            continue;
+        }
+
+        if (kind == ProcFileKind::kMaps) {
+            if (!snap.path_rewrites.empty()) {
+                const std::string rewritten = ApplyPathRewrites(line, snap.path_rewrites);
+                if (ContainsAnyHideToken(rewritten, snap.hide_tokens)) {
+                    continue;
+                }
+                output.append(rewritten);
+            } else {
+                if (ContainsAnyHideToken(line, snap.hide_tokens)) {
+                    continue;
+                }
+                output.append(line);
+            }
+            if (has_nl) {
+                output.push_back('\n');
+            }
+            continue;
+        }
+
+        if (ContainsAnyHideToken(line, snap.hide_tokens)) {
+            continue;
+        }
+        if (!snap.path_rewrites.empty()) {
+            output.append(ApplyPathRewrites(line, snap.path_rewrites));
+        } else {
+            output.append(line);
+        }
+        if (has_nl) {
+            output.push_back('\n');
+        }
+    }
+    return output;
+}
+
+}  // namespace modlab::nativeio

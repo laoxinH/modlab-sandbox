@@ -139,7 +139,7 @@ class GuestProcessBootstrapper(
             }
 
             is AppResult.Success -> {
-                telemetrySink.onXposedReady(true, xposedResult.data)
+                telemetrySink.onXposedReady(!xposedResult.data.lazySkipped, xposedResult.data)
                 completed.add(GuestBootstrapStep.XPOSED_RUNTIME)
                 runStep6(request, completed, ioStatus, binderReport, environment, xposedResult.data)
             }

@@ -1,0 +1,127 @@
+package com.modlab.sandbox.engine.stealth.proc
+
+import com.modlab.sandbox.core.model.StealthPolicy
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+
+class StealthProcRuleBuilderTest {
+    @Test
+    fun `build returns disabled empty spec when master switch or proc hiding is off`() {
+        val defaultOff = StealthProcRuleBuilder.build(
+            policy = StealthPolicy(enabled = false, hideProcMapsAndMountInfo = true),
+            guestPackageName = "com.example.guest",
+            hostPackageName = "com.modlab.sandbox",
+            sandboxRoot = "/data/user/0/com.modlab.sandbox/files/modlab_sandbox",
+            userId = 0,
+        )
+        val subToggleOff = StealthProcRuleBuilder.build(
+            policy = StealthPolicy(enabled = true, hideProcMapsAndMountInfo = false),
+            guestPackageName = "com.example.guest",
+            hostPackageName = "com.modlab.sandbox",
+            sandboxRoot = "/data/user/0/com.modlab.sandbox/files/modlab_sandbox",
+            userId = 0,
+        )
+
+        assertFalse(defaultOff.enabled)
+        assertTrue(defaultOff.hideTokens.isEmpty())
+        assertTrue(defaultOff.pathRewrites.isEmpty())
+        assertTrue(defaultOff.reverseReadlinkRewrites.isEmpty())
+        assertEquals(StealthProcSpec.DISABLED, defaultOff)
+        assertEquals(StealthProcSpec.DISABLED, subToggleOff)
+    }
+
+    @Test
+    fun `build populates hide tokens process short name and fallback dir`() {
+        val spec = StealthProcRuleBuilder.build(
+            policy = StealthPolicy(enabled = true, hideProcMapsAndMountInfo = true),
+            guestPackageName = "com.coolapk.market",
+            hostPackageName = "com.modlab.sandbox",
+            sandboxRoot = "/data/user/0/com.modlab.sandbox/files/modlab_sandbox/",
+            userId = 0,
+            virtualCodeDir = "/data/app/~~virtual==/com.coolapk.market-u0/",
+        )
+
+        assertTrue(spec.enabled)
+        assertEquals(
+            listOf(
+                "libmodlab_io",
+                "libmodlab_xposed",
+                "liblsplant",
+                "libshadowhook",
+                "libbytehook",
+                "libxdl",
+                "com.modlab.sandbox",
+                "/modlab_sandbox/modules/",
+            ),
+            spec.hideTokens,
+        )
+        assertEquals(".coolapk.market", spec.processShortName)
+        assertEquals(StealthProcRuleBuilder.TASK_COMM_MAX_LENGTH, spec.processShortName.length)
+        assertEquals(
+            "/data/user/0/com.modlab.sandbox/files/modlab_sandbox/users/0/cache/com.coolapk.market",
+            spec.tempFallbackDir,
+        )
+    }
+
+    @Test
+    fun `build populates path rewrites and reverse readlink rewrites`() {
+        val expectedRoot = "/data/user/0/com.modlab.sandbox/files/modlab_sandbox"
+        val guest = "com.coolapk.market"
+        val expectedVirtual = "/data/app/~~virtual==/com.coolapk.market-u0"
+
+        val spec = StealthProcRuleBuilder.build(
+            policy = StealthPolicy(enabled = true, hideProcMapsAndMountInfo = true),
+            guestPackageName = guest,
+            hostPackageName = "com.modlab.sandbox",
+            sandboxRoot = "$expectedRoot/",
+            userId = 0,
+            virtualCodeDir = "$expectedVirtual/",
+        )
+
+        assertEquals(
+            listOf(
+                "$expectedRoot/users/0/app/$guest" to expectedVirtual,
+                "$expectedRoot/users/0/lib/arm64-v8a/$guest" to "$expectedVirtual/lib/arm64",
+                "$expectedRoot/users/0/data/$guest" to "/data/user/0/$guest",
+            ),
+            spec.pathRewrites,
+        )
+        assertEquals(
+            listOf(
+                "$expectedRoot/users/0/data/$guest" to "/data/user/0/$guest",
+                "$expectedRoot/users/0/data_de/$guest" to "/data/user_de/0/$guest",
+                "$expectedRoot/users/0/external/Android/data/$guest" to "/storage/emulated/0/Android/data/$guest",
+                "$expectedRoot/users/0/app/$guest" to expectedVirtual,
+                "$expectedRoot/users/0/lib/arm64-v8a/$guest" to "$expectedVirtual/lib/arm64",
+            ),
+            spec.reverseReadlinkRewrites,
+        )
+    }
+
+    @Test
+    fun `build derives deterministic virtualCodeDir when omitted and preserves short names`() {
+        val spec = StealthProcRuleBuilder.build(
+            policy = StealthPolicy(enabled = true),
+            guestPackageName = "com.demo.app",
+            hostPackageName = "com.modlab.sandbox",
+            sandboxRoot = "/sandbox",
+            userId = 2,
+            virtualCodeDir = null,
+        )
+
+        assertEquals("com.demo.app", spec.processShortName)
+        assertTrue(
+            spec.pathRewrites.contains(
+                "/sandbox/users/2/app/com.demo.app" to "/data/app/~~virtual==/com.demo.app-u2",
+            ),
+        )
+        assertTrue(
+            spec.pathRewrites.contains(
+                "/sandbox/users/2/lib/arm64-v8a/com.demo.app" to "/data/app/~~virtual==/com.demo.app-u2/lib/arm64",
+            ),
+        )
+        assertEquals("/sandbox/users/2/cache/com.demo.app", spec.tempFallbackDir)
+    }
+}

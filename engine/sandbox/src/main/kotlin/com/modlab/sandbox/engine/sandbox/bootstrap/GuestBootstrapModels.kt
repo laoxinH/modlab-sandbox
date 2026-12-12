@@ -6,6 +6,8 @@ import android.content.Context
 import android.content.pm.ApplicationInfo
 import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.core.model.ModuleScope
+import com.modlab.sandbox.core.model.PackageSignatureSnapshot
+import com.modlab.sandbox.core.model.StealthPolicy
 import com.modlab.sandbox.engine.binder.BinderContext
 import com.modlab.sandbox.engine.binder.BinderInstallReport
 import com.modlab.sandbox.engine.nativeio.NativeIoStatus
@@ -36,6 +38,9 @@ data class GuestBootstrapRequest(
     val debugNativeIo: Boolean = false,
     val hostPid: Int? = null,
     val exemptIoPrefixes: Set<String> = emptySet(),
+    val stealthPolicy: StealthPolicy = StealthPolicy(),
+    val packageSignature: PackageSignatureSnapshot? = null,
+    val hiddenPackageNames: Set<String> = emptySet(),
 )
 
 data class GuestEnvironment(

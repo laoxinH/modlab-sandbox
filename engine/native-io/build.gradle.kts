@@ -2,18 +2,20 @@ plugins {
     alias(libs.plugins.modlab.android.library)
 }
 
+val pltBackend = (findProperty("modlab.pltBackend") as? String)?.uppercase() ?: "LSPLT"
+
 android {
     namespace = "com.modlab.sandbox.engine.nativeio"
 
     buildFeatures {
-        prefab = true
+        prefab = pltBackend == "BYTEHOOK"
     }
 
     defaultConfig {
         externalNativeBuild {
             cmake {
                 cppFlags("-std=c++20", "-fvisibility=hidden")
-                arguments("-DANDROID_STL=c++_static")
+                arguments("-DANDROID_STL=c++_static", "-DMODLAB_PLT_BACKEND=$pltBackend")
             }
         }
     }
@@ -34,5 +36,7 @@ android {
 
 dependencies {
     api(projects.core.error)
-    implementation(libs.bytedance.bytehook)
+    if (pltBackend == "BYTEHOOK") {
+        implementation(libs.bytedance.bytehook)
+    }
 }

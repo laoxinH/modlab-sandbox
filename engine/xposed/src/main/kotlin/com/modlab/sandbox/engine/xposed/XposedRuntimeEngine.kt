@@ -43,7 +43,11 @@ data class GuestModuleLoadRequest(
     },
 )
 
-data class ModuleLoadReport(val loadedModulePackages: List<String>, val failures: List<EngineError.Xposed>)
+data class ModuleLoadReport(
+    val loadedModulePackages: List<String>,
+    val failures: List<EngineError.Xposed>,
+    val lazySkipped: Boolean = false,
+)
 
 /**
  * Orchestrates LSPlant initialization and libxposed API 102 module loading with per-module fault isolation.
@@ -63,6 +67,22 @@ class XposedRuntimeEngine(
     private val loadedModules = ConcurrentHashMap<String, LoadedModuleSession>()
 
     fun isInitialized(): Boolean = initialized.get()
+
+    /**
+     * Pure-Kotlin fast-path check for whether any enabled module matches `(targetPackageName, userId)`
+     * without initializing [backend] or loading `libmodlab_xposed.so`.
+     */
+    fun hasMatchingModules(
+        candidates: List<DiscoveredXposedModule>,
+        explicitScopes: List<ModuleScope>,
+        targetPackageName: String,
+        userId: Int = VirtualApp.DEFAULT_USER_ID,
+    ): Boolean = moduleLoader.filterForTargetPackage(
+        modules = candidates,
+        explicitScopes = explicitScopes,
+        targetPackageName = targetPackageName,
+        userId = userId,
+    ).isNotEmpty()
 
     fun initialize(): AppResult<Unit> {
         if (initialized.get()) {

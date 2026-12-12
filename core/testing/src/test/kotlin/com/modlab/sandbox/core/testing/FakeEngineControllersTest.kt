@@ -126,15 +126,35 @@ class FakeEngineControllersTest {
         provider.health.test {
             val initial = awaitItem()
             assertTrue(initial.isPageSize16KbAligned)
+            assertEquals("LSPLT", initial.nativeIoBackend)
+            assertFalse(initial.xposedLazySkipped)
 
-            provider.updateHealth { it.copy(activeSlotCount = 3, isXposedReady = false) }
+            provider.updateHealth {
+                it.copy(
+                    activeSlotCount = 3,
+                    isXposedReady = false,
+                    nativeIoBackend = "BYTEHOOK",
+                    xposedLazySkipped = true,
+                )
+            }
             val updated = awaitItem()
             assertEquals(3, updated.activeSlotCount)
             assertFalse(updated.isXposedReady)
+            assertEquals("BYTEHOOK", updated.nativeIoBackend)
+            assertTrue(updated.xposedLazySkipped)
 
             val json = (provider.exportDiagnosticJson() as AppResult.Success).data
             assertTrue(json.contains("\"activeSlotCount\":3"))
             assertTrue(json.contains("\"isXposedReady\":false"))
+            assertTrue(json.contains(""""nativeIoBackend":"BYTEHOOK","""))
+            assertTrue(json.contains("\"xposedLazySkipped\":true"))
+
+            val fixtureDefault = TestFixtures.healthSnapshot()
+            assertEquals("LSPLT", fixtureDefault.nativeIoBackend)
+            assertFalse(fixtureDefault.xposedLazySkipped)
+            val fixtureCustom = TestFixtures.healthSnapshot(nativeIoBackend = "BYTEHOOK", xposedLazySkipped = true)
+            assertEquals("BYTEHOOK", fixtureCustom.nativeIoBackend)
+            assertTrue(fixtureCustom.xposedLazySkipped)
 
             provider.setCustomDiagnosticJson("{\"custom\":true}")
             assertEquals(AppResult.Success("{\"custom\":true}"), provider.exportDiagnosticJson())

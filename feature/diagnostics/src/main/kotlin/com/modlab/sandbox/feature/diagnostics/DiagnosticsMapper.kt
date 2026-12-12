@@ -20,21 +20,24 @@ internal fun EngineHealthSnapshot.toDiagnosticsUiState(previous: DiagnosticsUiSt
     )
 }
 
-internal fun EngineHealthSnapshot.isGuestIdle(): Boolean = activeSlotCount == 0 &&
-    !isHiddenApiExempted &&
-    !isNativeIoReady &&
-    !isXposedReady &&
-    activeBinderProxyCount == 0
+internal fun EngineHealthSnapshot.isGuestIdle(): Boolean {
+    val hasActiveSubsystems = isHiddenApiExempted ||
+        isNativeIoReady ||
+        isXposedReady ||
+        xposedLazySkipped
+    return activeSlotCount == 0 && activeBinderProxyCount == 0 && !hasActiveSubsystems
+}
 
 internal fun EngineHealthSnapshot.countReadyCoreSubsystems(): Int = listOf(
     isHiddenApiExempted,
     isNativeIoReady,
-    isXposedReady,
+    isXposedReady || xposedLazySkipped,
     isPageSize16KbAligned,
 ).count { it }
 
-internal fun EngineHealthSnapshot.toDiagnosticMetrics(guestIdle: Boolean = isGuestIdle()): List<DiagnosticMetricItem> =
-    listOf(
+internal fun EngineHealthSnapshot.toDiagnosticMetrics(guestIdle: Boolean = isGuestIdle()): List<DiagnosticMetricItem> {
+    val backendLabel = nativeIoBackend.ifBlank { DEFAULT_NATIVE_IO_BACKEND }
+    return listOf(
         guestBooleanMetric(
             id = DiagnosticMetricId.HIDDEN_API,
             title = "HiddenApi 豁免",
@@ -46,22 +49,14 @@ internal fun EngineHealthSnapshot.toDiagnosticMetrics(guestIdle: Boolean = isGue
         ),
         guestBooleanMetric(
             id = DiagnosticMetricId.NATIVE_IO,
-            title = "ByteHook / Native IO",
-            supportingText = "PltHookBackend 路径重定向与文件隔离引擎",
+            title = "Native IO ($backendLabel)",
+            supportingText = "PltHookBackend ($backendLabel) 路径重定向与文件隔离引擎",
             isReady = isNativeIoReady,
             readyLabel = "已就绪",
             failedLabel = "未就绪",
             guestIdle = guestIdle,
         ),
-        guestBooleanMetric(
-            id = DiagnosticMetricId.XPOSED,
-            title = "LSPlant / Xposed 运行时",
-            supportingText = "LSPlant + libxposed API 102 拦截器链框架",
-            isReady = isXposedReady,
-            readyLabel = "已就绪",
-            failedLabel = "未就绪",
-            guestIdle = guestIdle,
-        ),
+        xposedMetric(guestIdle),
         DiagnosticMetricItem(
             id = DiagnosticMetricId.PAGE_SIZE_16KB,
             title = "APK 16KB 对齐状态",
@@ -72,6 +67,35 @@ internal fun EngineHealthSnapshot.toDiagnosticMetrics(guestIdle: Boolean = isGue
         binderProxyMetric(guestIdle),
         processSlotsMetric(),
     )
+}
+
+private fun EngineHealthSnapshot.xposedMetric(guestIdle: Boolean): DiagnosticMetricItem = when {
+    guestIdle -> DiagnosticMetricItem(
+        id = DiagnosticMetricId.XPOSED,
+        title = "LSPlant / Xposed 运行时",
+        valueLabel = LABEL_STANDBY,
+        supportingText = "LSPlant + libxposed API 102 拦截器链框架",
+        status = DiagnosticStatus.STANDBY,
+    )
+
+    xposedLazySkipped -> DiagnosticMetricItem(
+        id = DiagnosticMetricId.XPOSED,
+        title = "LSPlant / Xposed 运行时",
+        valueLabel = LABEL_XPOSED_LAZY_SKIPPED,
+        supportingText = "未命中目标模块，已按需跳过加载 LSPlant / ShadowHook 原生库",
+        status = DiagnosticStatus.HEALTHY,
+    )
+
+    else -> guestBooleanMetric(
+        id = DiagnosticMetricId.XPOSED,
+        title = "LSPlant / Xposed 运行时",
+        supportingText = "LSPlant + libxposed API 102 拦截器链框架",
+        isReady = isXposedReady,
+        readyLabel = "已就绪",
+        failedLabel = "未就绪",
+        guestIdle = false,
+    )
+}
 
 private fun EngineHealthSnapshot.resolveOverallStatus(guestIdle: Boolean, readySubsystems: Int): DiagnosticStatus =
     when {
@@ -129,5 +153,7 @@ private fun EngineHealthSnapshot.processSlotsMetric(): DiagnosticMetricItem = Di
     },
 )
 
+private const val DEFAULT_NATIVE_IO_BACKEND = "LSPLT"
 private const val LABEL_STANDBY = "待启动"
 private const val LABEL_BINDER_STANDBY = "0 个 (待机)"
+private const val LABEL_XPOSED_LAZY_SKIPPED = "按需跳过 (零痕迹)"

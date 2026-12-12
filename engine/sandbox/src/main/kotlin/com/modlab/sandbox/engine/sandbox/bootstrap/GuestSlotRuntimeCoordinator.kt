@@ -218,6 +218,9 @@ class GuestSlotRuntimeCoordinator(
             explicitScopes = bundle.explicitScopes.map { it.toDomain() },
             debugNativeIo = bundle.debugLogging,
             exemptIoPrefixes = bundle.exemptIoPrefixes.toSet(),
+            stealthPolicy = bundle.stealthPolicy.toDomain(),
+            packageSignature = bundle.packageSignature?.toDomain(),
+            hiddenPackageNames = bundle.hiddenPackageNames.toSet(),
         )
         when (val reportResult = bootstrapper.bootstrap(request)) {
             is AppResult.Failure -> reportResult
@@ -286,8 +289,10 @@ class GuestSlotRuntimeCoordinator(
             activeHookCount = report.nativeIoStatus.activeHookCount,
             ruleCount = report.nativeIoStatus.ruleCount,
             activeBinderProxyCount = binderHealth.installedCount + binderHealth.degradedCount,
-            xposedReady = GuestBootstrapStep.XPOSED_RUNTIME in report.completedSteps,
+            xposedReady = GuestBootstrapStep.XPOSED_RUNTIME in report.completedSteps &&
+                !report.xposedReport.lazySkipped,
             loadedModulePackages = report.xposedReport.loadedModulePackages,
+            xposedLazySkipped = report.xposedReport.lazySkipped,
         )
         val result = controlChannel.reportTelemetry(payload)
         if (result is AppResult.Failure) {

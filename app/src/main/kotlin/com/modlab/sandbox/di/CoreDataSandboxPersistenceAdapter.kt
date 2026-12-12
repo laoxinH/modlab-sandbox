@@ -8,10 +8,12 @@ import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.core.error.runCatchingResult
 import com.modlab.sandbox.core.model.ModuleScope
 import com.modlab.sandbox.core.model.SharedPublicDirectory
+import com.modlab.sandbox.core.model.StealthPolicy
 import com.modlab.sandbox.core.model.VirtualApp
 import com.modlab.sandbox.core.model.XposedModule
 import com.modlab.sandbox.engine.sandbox.persistence.SandboxPersistenceAdapter
 import com.modlab.sandbox.engine.sandbox.persistence.SharedPublicDirectoriesProvider
+import com.modlab.sandbox.engine.sandbox.persistence.StealthPolicyProvider
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
@@ -214,5 +216,15 @@ class CoreDataSharedPublicDirectoriesProvider @Inject constructor(
         when (val result = preferencesRepository.observePreferences().first()) {
             is AppResult.Success -> result.data.sharedPublicDirectories
             is AppResult.Failure -> emptySet()
+        }
+}
+
+@Singleton
+class CoreDataStealthPolicyProvider @Inject constructor(private val preferencesRepository: UserPreferencesRepository) :
+    StealthPolicyProvider {
+    override suspend fun getStealthPolicy(): StealthPolicy =
+        when (val result = preferencesRepository.observePreferences().first()) {
+            is AppResult.Success -> result.data.stealthPolicy
+            is AppResult.Failure -> StealthPolicy()
         }
 }

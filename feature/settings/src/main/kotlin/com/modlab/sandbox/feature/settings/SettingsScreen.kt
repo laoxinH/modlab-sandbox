@@ -35,11 +35,13 @@ import com.modlab.sandbox.core.designsystem.components.ModLabErrorBanner
 import com.modlab.sandbox.core.designsystem.components.ModLabTopAppBar
 import com.modlab.sandbox.core.designsystem.theme.ModLabSpacing
 import com.modlab.sandbox.core.designsystem.theme.ModLabTheme
+import com.modlab.sandbox.core.model.StealthPolicy
 import com.modlab.sandbox.engine.api.EngineHealthSnapshot
 import com.modlab.sandbox.feature.settings.components.AppearanceSettingsSection
 import com.modlab.sandbox.feature.settings.components.EngineSettingsSection
 import com.modlab.sandbox.feature.settings.components.PublicStorageSettingsSection
 import com.modlab.sandbox.feature.settings.components.RuntimeAboutSection
+import com.modlab.sandbox.feature.settings.components.StealthSettingsSection
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -147,6 +149,13 @@ private fun SettingsContentList(
                 onRequestStoragePermission = onRequestStoragePermission,
             )
         }
+        item(key = "stealth_section") {
+            StealthSettingsSection(
+                stealthPolicy = uiState.preferences.stealthPolicy,
+                isUpdating = uiState.isUpdating,
+                onEvent = onEvent,
+            )
+        }
         item(key = "runtime_about_section") {
             RuntimeAboutSection(
                 runtimeSpecs = uiState.runtimeSpecs,
@@ -204,6 +213,7 @@ private fun SettingsScreenDarkPreview() {
                     xposedDebugLogEnabled = true,
                     nativeIoEnabled = true,
                     nativeIoDebugLogEnabled = true,
+                    stealthPolicy = StealthPolicy(enabled = true),
                 ),
                 isLoading = false,
             ),

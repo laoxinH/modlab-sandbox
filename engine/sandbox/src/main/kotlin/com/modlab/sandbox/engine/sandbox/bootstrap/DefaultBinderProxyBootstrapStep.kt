@@ -61,6 +61,11 @@ class DefaultBinderProxyBootstrapStep(
             pathLayout = SandboxPathLayout(request.sandboxRoot),
             userId = request.packageRecord.userId,
             hostUid = request.hostUid,
+            stealthPolicy = request.stealthPolicy,
+            packageSignature = request.packageSignature,
+            hiddenPackageNames = request.hiddenPackageNames,
+            hostPackageName = request.hostPackageName,
+            activeGuestPackageName = request.packageRecord.packageName,
         )
         val binderContext = createBinderContext(request)
         val delegates = BinderProxyDelegates(

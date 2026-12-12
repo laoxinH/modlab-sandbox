@@ -35,6 +35,24 @@ class SettingsViewModel @Inject constructor(
 
     fun onEvent(event: SettingsUiEvent) {
         when (event) {
+            is SettingsUiEvent.RefreshStoragePermission -> mutableUiState.update {
+                it.copy(hasAllFilesAccess = event.granted)
+            }
+
+            SettingsUiEvent.ResetDefaults -> updatePreference(successMessage = MSG_RESET_DEFAULTS) {
+                preferencesRepository.resetToDefaults()
+            }
+
+            SettingsUiEvent.DismissErrorBanner -> mutableUiState.update { it.copy(bannerError = null) }
+
+            SettingsUiEvent.ConsumeSnackbar -> mutableUiState.update { it.copy(snackbarMessage = null) }
+
+            else -> handlePreferenceEvent(event)
+        }
+    }
+
+    private fun handlePreferenceEvent(event: SettingsUiEvent) {
+        when (event) {
             is SettingsUiEvent.SelectThemeMode -> updatePreference {
                 preferencesRepository.setThemeMode(event.mode)
             }
@@ -63,17 +81,11 @@ class SettingsViewModel @Inject constructor(
                 preferencesRepository.setSharedPublicDirectoryEnabled(event.directory, event.enabled)
             }
 
-            is SettingsUiEvent.RefreshStoragePermission -> mutableUiState.update {
-                it.copy(hasAllFilesAccess = event.granted)
+            is SettingsUiEvent.UpdateStealthPolicy -> updatePreference {
+                preferencesRepository.setStealthPolicy(event.policy)
             }
 
-            SettingsUiEvent.ResetDefaults -> updatePreference(successMessage = MSG_RESET_DEFAULTS) {
-                preferencesRepository.resetToDefaults()
-            }
-
-            SettingsUiEvent.DismissErrorBanner -> mutableUiState.update { it.copy(bannerError = null) }
-
-            SettingsUiEvent.ConsumeSnackbar -> mutableUiState.update { it.copy(snackbarMessage = null) }
+            else -> Unit
         }
     }
 
@@ -97,7 +109,12 @@ class SettingsViewModel @Inject constructor(
     private fun observeEngineHealth() {
         viewModelScope.launch(dispatchers.main) {
             diagnosticsProvider.health.collect { snapshot ->
-                mutableUiState.update { current -> current.copy(engineHealth = snapshot) }
+                mutableUiState.update { current ->
+                    current.copy(
+                        engineHealth = snapshot,
+                        runtimeSpecs = SettingsUiState.buildRuntimeSpecs(snapshot),
+                    )
+                }
             }
         }
     }

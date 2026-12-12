@@ -137,6 +137,47 @@ class ModLabEngineDiagnosticsProviderTest {
     }
 
     @Test
+    fun `reports LSPLT backend and xposedLazySkipped in health snapshot and exported JSON`() = runTest {
+        val slotPool = ProcessSlotPool()
+        val provider = ModLabEngineDiagnosticsProvider(
+            slotPool = slotPool,
+            nativeIoClient = fakeIoClient(
+                NativeIoStatus(
+                    libraryLoaded = true,
+                    initialized = true,
+                    interceptionEnabled = true,
+                    backendName = "LSPLT",
+                    activeHookCount = 33,
+                    ruleCount = 12,
+                ),
+            ),
+            clock = { 1_777_000_000_123L },
+        )
+
+        provider.onHiddenApiExempted(true)
+        provider.onXposedReady(
+            ready = false,
+            report = ModuleLoadReport(
+                loadedModulePackages = emptyList(),
+                failures = emptyList(),
+                lazySkipped = true,
+            ),
+        )
+
+        val snapshot = provider.health.value
+        assertEquals("LSPLT", snapshot.nativeIoBackend)
+        assertTrue(snapshot.xposedLazySkipped)
+        assertFalse(snapshot.isXposedReady)
+
+        val rawJson = assertInstanceOf(AppResult.Success::class.java, provider.exportDiagnosticJson()).data as String
+        val decoded = json.decodeFromString<SandboxDiagnosticReportDto>(rawJson)
+        assertEquals("LSPLT", decoded.nativeIoBackend)
+        assertEquals("LSPLT", decoded.nativeIo.backendName)
+        assertTrue(decoded.xposedLazySkipped)
+        assertTrue(decoded.xposed.lazySkipped)
+    }
+
+    @Test
     fun `AndroidPageAlignmentProbe falls back to APK ZIP when nativeLibraryDir is empty on 4KB kernel`(
         @TempDir tempDir: File,
     ) {

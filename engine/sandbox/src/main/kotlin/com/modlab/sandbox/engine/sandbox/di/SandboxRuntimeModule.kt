@@ -25,10 +25,13 @@ import com.modlab.sandbox.engine.sandbox.ipc.SandboxLaunchSnapshotStore
 import com.modlab.sandbox.engine.sandbox.path.SandboxPathLayout
 import com.modlab.sandbox.engine.sandbox.persistence.SandboxPersistenceAdapter
 import com.modlab.sandbox.engine.sandbox.persistence.SharedPublicDirectoriesProvider
+import com.modlab.sandbox.engine.sandbox.persistence.StealthPolicyProvider
 import com.modlab.sandbox.engine.sandbox.pkg.VirtualComponentResolver
 import com.modlab.sandbox.engine.sandbox.pkg.VirtualPackageStore
 import com.modlab.sandbox.engine.sandbox.process.SandboxCoreCoordinator
 import com.modlab.sandbox.engine.sandbox.process.StubIntentRewriter
+import com.modlab.sandbox.engine.stealth.signature.OriginalSignatureExtractor
+import com.modlab.sandbox.engine.stealth.signature.PackageSignatureCache
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -87,6 +90,7 @@ object SandboxRuntimeModule {
         snapshotStore: SandboxLaunchSnapshotStore,
         crashLoopBreaker: CrashLoopCircuitBreaker,
         sharedDirsProvider: SharedPublicDirectoriesProvider,
+        stealthPolicyProvider: StealthPolicyProvider,
         logger: ModLabLogger,
     ): SandboxHostIpcBridge = SandboxHostIpcBridge(
         hostPackageName = context.packageName,
@@ -100,6 +104,11 @@ object SandboxRuntimeModule {
         snapshotStore = snapshotStore,
         crashLoopBreaker = crashLoopBreaker,
         sharedPublicDirsProvider = sharedDirsProvider::getSharedDirectories,
+        stealthPolicyProvider = stealthPolicyProvider,
+        signatureExtractor = { apkPath, packageName, versionCode ->
+            OriginalSignatureExtractor.extractFromApk(context, apkPath, packageName, versionCode)
+        },
+        signatureCache = PackageSignatureCache,
         onCrashLoopDetected = { error ->
             Handler(Looper.getMainLooper()).post {
                 Toast.makeText(context, error.message, Toast.LENGTH_LONG).show()

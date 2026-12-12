@@ -1,10 +1,13 @@
 package com.modlab.sandbox.di
 
 import app.cash.turbine.test
+import com.modlab.sandbox.core.data.preferences.UserPreferences
 import com.modlab.sandbox.core.data.repository.SandboxAppRepository
+import com.modlab.sandbox.core.data.repository.UserPreferencesRepository
 import com.modlab.sandbox.core.data.repository.XposedModuleRepository
 import com.modlab.sandbox.core.error.AppError
 import com.modlab.sandbox.core.error.AppResult
+import com.modlab.sandbox.core.model.StealthPolicy
 import com.modlab.sandbox.core.testing.TestFixtures
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -158,5 +161,26 @@ class CoreDataSandboxPersistenceAdapterTest {
             }
         }
         assertSame(cancel, thrownFlow)
+    }
+
+    @Test
+    fun `CoreDataStealthPolicyProvider reads UserPreferences stealthPolicy and falls back on failure`() = runTest {
+        val prefsRepo: UserPreferencesRepository = mockk()
+        val provider = CoreDataStealthPolicyProvider(prefsRepo)
+        val customPolicy = StealthPolicy(
+            enabled = true,
+            hideProcMapsAndMountInfo = true,
+            spoofOriginalSignature = false,
+            spoofedInstallerPackage = "com.android.vending",
+        )
+        every { prefsRepo.observePreferences() } returns flowOf(
+            AppResult.Success(UserPreferences(stealthPolicy = customPolicy)),
+        )
+        assertEquals(customPolicy, provider.getStealthPolicy())
+
+        every { prefsRepo.observePreferences() } returns flowOf(
+            AppResult.Failure(TestFixtures.storageError(location = "datastore:user_preferences")),
+        )
+        assertEquals(StealthPolicy(), provider.getStealthPolicy())
     }
 }

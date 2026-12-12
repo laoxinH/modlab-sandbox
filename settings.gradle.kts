@@ -52,6 +52,7 @@ include(":engine:api")
 include(":engine:binder")
 include(":engine:native-io")
 include(":engine:xposed")
+include(":engine:stealth")
 include(":engine:sandbox")
 
 include(":feature:apps")

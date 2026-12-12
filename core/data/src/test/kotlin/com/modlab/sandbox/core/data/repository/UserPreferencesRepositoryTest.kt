@@ -10,6 +10,7 @@ import com.modlab.sandbox.core.data.preferences.UserPreferences
 import com.modlab.sandbox.core.error.AppError
 import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.core.model.SharedPublicDirectory
+import com.modlab.sandbox.core.model.StealthPolicy
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -141,6 +142,31 @@ class UserPreferencesRepositoryTest {
                 ),
                 awaitItem(),
             )
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `real DataStore persists stealth policy round-trip and resets to defaults`(@TempDir tempDir: File) = runTest {
+        val dispatcher = UnconfinedTestDispatcher(testScheduler)
+        val repo = createTempRepository(tempDir, "stealth_prefs.preferences_pb", backgroundScope, dispatcher)
+        val customPolicy = StealthPolicy(
+            enabled = true,
+            hideProcMapsAndMountInfo = false,
+            spoofOriginalSignature = true,
+            hideHostAndXposedPackages = false,
+            spoofProcessAndCodePath = true,
+            lazyLoadXposedRuntime = false,
+            spoofedInstallerPackage = "com.example.market",
+        )
+        repo.observePreferences().test {
+            assertEquals(AppResult.Success(UserPreferences()), awaitItem())
+
+            assertEquals(AppResult.Success(Unit), repo.setStealthPolicy(customPolicy))
+            assertEquals(AppResult.Success(UserPreferences(stealthPolicy = customPolicy)), awaitItem())
+
+            assertEquals(AppResult.Success(Unit), repo.resetToDefaults())
+            assertEquals(AppResult.Success(UserPreferences()), awaitItem())
             cancelAndIgnoreRemainingEvents()
         }
     }

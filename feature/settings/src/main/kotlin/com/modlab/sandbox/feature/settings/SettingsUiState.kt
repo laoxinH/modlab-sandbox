@@ -4,6 +4,7 @@ import com.modlab.sandbox.core.data.preferences.ThemeMode
 import com.modlab.sandbox.core.data.preferences.UserPreferences
 import com.modlab.sandbox.core.error.ModLabError
 import com.modlab.sandbox.core.model.SharedPublicDirectory
+import com.modlab.sandbox.core.model.StealthPolicy
 import com.modlab.sandbox.engine.api.EngineHealthSnapshot
 import kotlinx.serialization.Serializable
 
@@ -25,14 +26,30 @@ data class SettingsUiState(
     val isUpdating: Boolean = false,
     val hasAllFilesAccess: Boolean = false,
     val engineHealth: EngineHealthSnapshot? = null,
-    val runtimeSpecs: List<RuntimeEnvironmentSpec> = DEFAULT_RUNTIME_SPECS,
+    val runtimeSpecs: List<RuntimeEnvironmentSpec> = buildRuntimeSpecs(engineHealth),
     val bannerError: ModLabError? = null,
     val snackbarMessage: String? = null,
 ) {
     companion object {
         const val MAX_PROCESS_SLOTS = 16
+        const val DEFAULT_NATIVE_IO_BACKEND = "LSPLT"
 
-        val DEFAULT_RUNTIME_SPECS: List<RuntimeEnvironmentSpec> = listOf(
+        fun nativeIoBackendSpec(backendName: String?): RuntimeEnvironmentSpec {
+            val resolvedBackend = backendName?.takeIf { it.isNotBlank() } ?: DEFAULT_NATIVE_IO_BACKEND
+            val detail = when (resolvedBackend.uppercase()) {
+                "LSPLT" -> "LSPlt 原生 PLT Hook 路径重定向引擎（零 libbytehook 依赖）"
+                "BYTEHOOK" -> "ByteHook 自动模式 PLT Hook 路径重定向引擎"
+                else -> "$resolvedBackend PltHookBackend 路径重定向引擎"
+            }
+            return RuntimeEnvironmentSpec(
+                id = RuntimeSpecId.NATIVE_IO_BACKEND,
+                title = "Native IO 隔离后端",
+                value = "$resolvedBackend PltHookBackend",
+                detail = detail,
+            )
+        }
+
+        fun buildRuntimeSpecs(engineHealth: EngineHealthSnapshot? = null): List<RuntimeEnvironmentSpec> = listOf(
             RuntimeEnvironmentSpec(
                 id = RuntimeSpecId.ANDROID_BASELINE,
                 title = "系统运行基线",
@@ -51,13 +68,10 @@ data class SettingsUiState(
                 value = "LSPlant + libxposed API 102",
                 detail = "现代 Chain 拦截器链与模块异常隔离",
             ),
-            RuntimeEnvironmentSpec(
-                id = RuntimeSpecId.NATIVE_IO_BACKEND,
-                title = "Native IO 隔离后端",
-                value = "ByteHook PltHookBackend",
-                detail = "自动模式 PLT Hook 路径重定向引擎",
-            ),
+            nativeIoBackendSpec(engineHealth?.nativeIoBackend),
         )
+
+        val DEFAULT_RUNTIME_SPECS: List<RuntimeEnvironmentSpec> = buildRuntimeSpecs()
     }
 }
 
@@ -76,6 +90,8 @@ sealed interface SettingsUiEvent {
 
     data class SetSharedPublicDirectoryEnabled(val directory: SharedPublicDirectory, val enabled: Boolean) :
         SettingsUiEvent
+
+    data class UpdateStealthPolicy(val policy: StealthPolicy) : SettingsUiEvent
 
     data class RefreshStoragePermission(val granted: Boolean) : SettingsUiEvent
 

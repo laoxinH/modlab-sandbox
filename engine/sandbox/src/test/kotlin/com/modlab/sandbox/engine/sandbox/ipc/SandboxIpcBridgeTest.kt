@@ -4,12 +4,15 @@ import android.content.Intent
 import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.core.model.ModuleScope
 import com.modlab.sandbox.core.model.ModuleSource
+import com.modlab.sandbox.core.model.PackageSignatureSnapshot
+import com.modlab.sandbox.core.model.StealthPolicy
 import com.modlab.sandbox.core.model.VirtualApp
 import com.modlab.sandbox.core.model.XposedModule
 import com.modlab.sandbox.engine.sandbox.controller.SandboxPackageInstaller
 import com.modlab.sandbox.engine.sandbox.diagnostics.ModLabEngineDiagnosticsProvider
 import com.modlab.sandbox.engine.sandbox.path.SandboxPathLayout
 import com.modlab.sandbox.engine.sandbox.persistence.InMemorySandboxPersistenceAdapter
+import com.modlab.sandbox.engine.sandbox.persistence.StealthPolicyProvider
 import com.modlab.sandbox.engine.sandbox.pkg.VirtualComponentKind
 import com.modlab.sandbox.engine.sandbox.pkg.VirtualComponentRecord
 import com.modlab.sandbox.engine.sandbox.pkg.VirtualComponentResolver
@@ -19,6 +22,7 @@ import com.modlab.sandbox.engine.sandbox.process.GuestProcessLauncher
 import com.modlab.sandbox.engine.sandbox.process.ProcessSlotPool
 import com.modlab.sandbox.engine.sandbox.process.SandboxCoreCoordinator
 import com.modlab.sandbox.engine.sandbox.process.StubIntentRewriter
+import com.modlab.sandbox.engine.stealth.signature.PackageSignatureCache
 import io.mockk.mockk
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -145,6 +149,94 @@ class SandboxIpcBridgeTest {
         assertEquals(1, health.activeSlotCount)
     }
 
+    @Test
+    fun `prepareAndFetchLaunchBundle populates stealth policy hidden packages and caches signature`() = runTest {
+        val layout = SandboxPathLayout(tempDir.absolutePath)
+        val store = VirtualPackageStore()
+        val pkg = samplePackageRecord(tempDir)
+        store.put(pkg)
+        val persistence = persistenceWithTwoModules()
+        val diagnostics = ModLabEngineDiagnosticsProvider(slotPool = ProcessSlotPool())
+        var extractCalls = 0
+        val expectedSig = PackageSignatureSnapshot(pkg.packageName, pkg.versionCode, listOf("AQIDBA=="))
+        val bridge = createBridge(
+            layout = layout,
+            store = store,
+            persistence = persistence,
+            slotPool = ProcessSlotPool(),
+            diagnostics = diagnostics,
+            snapshotStore = SandboxLaunchSnapshotStore(layout),
+            stealthPolicyProvider = StealthPolicyProvider { StealthPolicy(enabled = true) },
+            signatureExtractor = ApkSignatureExtractor { _, _, _ ->
+                extractCalls++
+                AppResult.Success(expectedSig)
+            },
+        )
+
+        val first = bridge.prepareAndFetchLaunchBundle(pkg.packageName, VirtualApp.DEFAULT_USER_ID, slotIndex = 0)
+        val bundle1 = assertInstanceOf(AppResult.Success::class.java, first).data as GuestLaunchBundle
+        assertTrue(bundle1.stealthPolicy.enabled)
+        assertEquals(listOf("com.mod.disabled", "com.mod.enabled"), bundle1.hiddenPackageNames)
+        assertEquals(expectedSig, bundle1.packageSignature?.toDomain())
+        assertEquals(1, extractCalls)
+        assertTrue(File(layout.appDir(0, pkg.packageName), PackageSignatureCache.DEFAULT_CACHE_FILE_NAME).isFile)
+
+        val second = bridge.prepareAndFetchLaunchBundle(pkg.packageName, VirtualApp.DEFAULT_USER_ID, slotIndex = 0)
+        val bundle2 = assertInstanceOf(AppResult.Success::class.java, second).data as GuestLaunchBundle
+        assertEquals(expectedSig, bundle2.packageSignature?.toDomain())
+        assertEquals(1, extractCalls)
+    }
+
+    @Test
+    fun `handleGuestTelemetry forwards LSPLT backend and xposedLazySkipped to diagnostics`() = runTest {
+        val layout = SandboxPathLayout(tempDir.absolutePath)
+        val slotPool = ProcessSlotPool()
+        val diagnostics = ModLabEngineDiagnosticsProvider(slotPool = slotPool)
+        val bridge = createBridge(
+            layout = layout,
+            store = VirtualPackageStore(),
+            persistence = InMemorySandboxPersistenceAdapter(),
+            slotPool = slotPool,
+            diagnostics = diagnostics,
+            snapshotStore = SandboxLaunchSnapshotStore(layout),
+        )
+
+        bridge.handleGuestTelemetry(
+            GuestTelemetryPayload(
+                slotIndex = 0,
+                packageName = "com.example.guest",
+                hiddenApiExempted = true,
+                nativeIoReady = true,
+                nativeIoBackend = "LSPLT",
+                activeHookCount = 33,
+                ruleCount = 8,
+                activeBinderProxyCount = 15,
+                xposedReady = false,
+                xposedLazySkipped = true,
+            ),
+        )
+        assertEquals("LSPLT", diagnostics.health.value.nativeIoBackend)
+        assertTrue(diagnostics.health.value.xposedLazySkipped)
+    }
+
+    private suspend fun persistenceWithTwoModules(): InMemorySandboxPersistenceAdapter =
+        InMemorySandboxPersistenceAdapter().apply {
+            upsertModule(
+                XposedModule(
+                    "com.mod.disabled",
+                    "Disabled",
+                    "1.0",
+                    102,
+                    ModuleSource.HOST_INSTALLED,
+                    "/tmp/d.apk",
+                    false,
+                ),
+            )
+            upsertModule(
+                XposedModule("com.mod.enabled", "Enabled", "1.0", 102, ModuleSource.LOCAL_IMPORTED, "/tmp/e.apk", true),
+            )
+        }
+
     private fun createBridge(
         layout: SandboxPathLayout,
         store: VirtualPackageStore,
@@ -152,6 +244,14 @@ class SandboxIpcBridgeTest {
         slotPool: ProcessSlotPool,
         diagnostics: ModLabEngineDiagnosticsProvider,
         snapshotStore: SandboxLaunchSnapshotStore,
+        stealthPolicyProvider: StealthPolicyProvider = StealthPolicyProvider { StealthPolicy() },
+        signatureExtractor: ApkSignatureExtractor = ApkSignatureExtractor { apkPath, pkg, ver ->
+            com.modlab.sandbox.engine.stealth.signature.OriginalSignatureExtractor.extractFromApkJar(
+                File(apkPath),
+                pkg,
+                ver,
+            )
+        },
     ): SandboxHostIpcBridge {
         val launcher = object : GuestProcessLauncher {
             override fun createTargetActivityIntent(packageName: String, className: String): Intent =
@@ -179,6 +279,8 @@ class SandboxIpcBridgeTest {
             coreCoordinator = coordinator,
             telemetrySink = diagnostics,
             snapshotStore = snapshotStore,
+            stealthPolicyProvider = stealthPolicyProvider,
+            signatureExtractor = signatureExtractor,
         )
     }
 

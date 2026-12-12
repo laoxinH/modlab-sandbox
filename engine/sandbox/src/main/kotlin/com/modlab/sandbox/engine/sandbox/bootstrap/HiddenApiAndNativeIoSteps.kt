@@ -2,12 +2,17 @@ package com.modlab.sandbox.engine.sandbox.bootstrap
 
 import com.modlab.sandbox.core.common.HiddenApiBridge
 import com.modlab.sandbox.core.error.AppResult
+import com.modlab.sandbox.engine.nativeio.IoRedirectRule
 import com.modlab.sandbox.engine.nativeio.IoRuleSnapshot
 import com.modlab.sandbox.engine.nativeio.NativeIoBridge
 import com.modlab.sandbox.engine.nativeio.NativeIoStatus
+import com.modlab.sandbox.engine.nativeio.ProcStealthConfig
+import com.modlab.sandbox.engine.nativeio.SandboxIoConfig
 import com.modlab.sandbox.engine.nativeio.SandboxIoRuleBuilder
 import com.modlab.sandbox.engine.sandbox.path.SandboxPathLayout
 import com.modlab.sandbox.engine.sandbox.path.guestDirectoriesToProvision
+import com.modlab.sandbox.engine.stealth.path.StealthVirtualCodePath
+import com.modlab.sandbox.engine.stealth.proc.StealthProcRuleBuilder
 import java.io.File
 
 /**
@@ -20,6 +25,12 @@ interface NativeIoEngineClient {
 
     fun enableInterception(): AppResult<Unit>
 
+    fun configureProcStealth(config: ProcStealthConfig): AppResult<Unit> = AppResult.Success(Unit)
+
+    fun clearProcStealth(): AppResult<Unit> = AppResult.Success(Unit)
+
+    fun setProcessShortName(name: String): AppResult<Unit> = AppResult.Success(Unit)
+
     fun status(): NativeIoStatus
 }
 
@@ -29,6 +40,13 @@ object DefaultNativeIoEngineClient : NativeIoEngineClient {
     override fun syncRules(snapshot: IoRuleSnapshot): AppResult<Unit> = NativeIoBridge.syncRules(snapshot)
 
     override fun enableInterception(): AppResult<Unit> = NativeIoBridge.enableInterception()
+
+    override fun configureProcStealth(config: ProcStealthConfig): AppResult<Unit> =
+        NativeIoBridge.configureProcStealth(config)
+
+    override fun clearProcStealth(): AppResult<Unit> = NativeIoBridge.clearProcStealth()
+
+    override fun setProcessShortName(name: String): AppResult<Unit> = NativeIoBridge.setProcessShortName(name)
 
     override fun status(): NativeIoStatus = NativeIoBridge.status()
 }
@@ -41,8 +59,8 @@ class DefaultHiddenApiExemptionStep : HiddenApiExemptionStep {
 }
 
 /**
- * Step 2 implementation: builds sandbox IO rules via [SandboxIoRuleBuilder] and activates
- * `PltHookBackend` via [NativeIoEngineClient].
+ * Step 2 implementation: builds sandbox IO rules via [SandboxIoRuleBuilder], configures `/proc`
+ * stealth virtualization when enabled, and activates `PltHookBackend` via [NativeIoEngineClient].
  */
 class DefaultNativeIoBootstrapStep(private val nativeIoClient: NativeIoEngineClient = DefaultNativeIoEngineClient) :
     NativeIoBootstrapStep {
@@ -62,7 +80,11 @@ class DefaultNativeIoBootstrapStep(private val nativeIoClient: NativeIoEngineCli
         )
         return when (configResult) {
             is AppResult.Failure -> configResult
-            is AppResult.Success -> buildAndApplyRules(configResult.data, request.debugNativeIo)
+
+            is AppResult.Success -> {
+                val extraRules = buildVirtualCodePathRules(layout, request)
+                buildAndApplyRules(configResult.data.copy(extraRules = extraRules), layout, request)
+            }
         }
     }
 
@@ -91,27 +113,92 @@ class DefaultNativeIoBootstrapStep(private val nativeIoClient: NativeIoEngineCli
         }
     }
 
-    private fun buildAndApplyRules(
-        config: com.modlab.sandbox.engine.nativeio.SandboxIoConfig,
-        debug: Boolean,
-    ): AppResult<NativeIoStatus> = when (val snapshotResult = SandboxIoRuleBuilder.forGuestApp(config)) {
-        is AppResult.Failure -> snapshotResult
-        is AppResult.Success -> activateNativeIo(snapshotResult.data, debug)
+    private fun buildVirtualCodePathRules(
+        layout: SandboxPathLayout,
+        request: GuestBootstrapRequest,
+    ): List<IoRedirectRule> {
+        if (!request.stealthPolicy.isCodePathSpoofingActive) return emptyList()
+        val pkg = request.packageRecord.packageName
+        val userId = request.packageRecord.userId
+        return StealthVirtualCodePath.extraIoRedirectPairs(
+            packageName = pkg,
+            userId = userId,
+            realAppDir = layout.appDir(userId, pkg),
+            realNativeLibDir = layout.nativeLibDir(userId, pkg),
+        ).map { (sourcePrefix, targetPrefix) ->
+            IoRedirectRule(sourcePrefix = sourcePrefix, targetPrefix = targetPrefix)
+        }
     }
 
-    private fun activateNativeIo(snapshot: IoRuleSnapshot, debug: Boolean): AppResult<NativeIoStatus> =
-        when (val initResult = nativeIoClient.initialize(debug)) {
-            is AppResult.Failure -> initResult
+    private fun buildAndApplyRules(
+        config: SandboxIoConfig,
+        layout: SandboxPathLayout,
+        request: GuestBootstrapRequest,
+    ): AppResult<NativeIoStatus> = when (val snapshotResult = SandboxIoRuleBuilder.forGuestApp(config)) {
+        is AppResult.Failure -> snapshotResult
+        is AppResult.Success -> activateNativeIo(snapshotResult.data, layout, request)
+    }
 
-            is AppResult.Success -> when (val syncResult = nativeIoClient.syncRules(snapshot)) {
-                is AppResult.Failure -> syncResult
-
-                is AppResult.Success -> when (val enableResult = nativeIoClient.enableInterception()) {
-                    is AppResult.Failure -> enableResult
-                    is AppResult.Success -> AppResult.Success(nativeIoClient.status())
-                }
-            }
+    private fun activateNativeIo(
+        snapshot: IoRuleSnapshot,
+        layout: SandboxPathLayout,
+        request: GuestBootstrapRequest,
+    ): AppResult<NativeIoStatus> {
+        val preEnableFailure = runPreEnableSteps(snapshot, layout, request)
+        if (preEnableFailure != null) return preEnableFailure
+        return when (val enableResult = nativeIoClient.enableInterception()) {
+            is AppResult.Failure -> enableResult
+            is AppResult.Success -> AppResult.Success(nativeIoClient.status())
         }
+    }
+
+    private fun runPreEnableSteps(
+        snapshot: IoRuleSnapshot,
+        layout: SandboxPathLayout,
+        request: GuestBootstrapRequest,
+    ): AppResult.Failure? {
+        val initResult = nativeIoClient.initialize(request.debugNativeIo)
+        val syncResult = if (initResult is AppResult.Success) {
+            nativeIoClient.syncRules(snapshot)
+        } else {
+            initResult
+        }
+        val stealthResult = if (syncResult is AppResult.Success) {
+            applyProcStealth(layout, request)
+        } else {
+            syncResult
+        }
+        return stealthResult as? AppResult.Failure
+    }
+
+    private fun applyProcStealth(layout: SandboxPathLayout, request: GuestBootstrapRequest): AppResult<Unit> {
+        if (!request.stealthPolicy.isProcHidingActive) {
+            return nativeIoClient.clearProcStealth()
+        }
+        val pkg = request.packageRecord.packageName
+        val userId = request.packageRecord.userId
+        val virtualCodeDir = StealthVirtualCodePath.resolveVirtualAppDir(request.stealthPolicy, pkg, userId)
+        val spec = StealthProcRuleBuilder.build(
+            policy = request.stealthPolicy,
+            guestPackageName = pkg,
+            hostPackageName = request.hostPackageName,
+            sandboxRoot = layout.sandboxRoot,
+            userId = userId,
+            virtualCodeDir = virtualCodeDir,
+        )
+        val procConfig = ProcStealthConfig(
+            hideTokens = spec.hideTokens,
+            pathRewrites = spec.pathRewrites,
+            reverseReadlinkRewrites = spec.reverseReadlinkRewrites,
+            processShortName = spec.processShortName,
+            tempFallbackDir = spec.tempFallbackDir,
+        )
+        val configureResult = nativeIoClient.configureProcStealth(procConfig)
+        return when (configureResult) {
+            is AppResult.Failure -> configureResult
+            is AppResult.Success -> nativeIoClient.setProcessShortName(spec.processShortName)
+        }
+    }
 
     companion object {
         private const val SDCARD_PREFIX = "/sdcard/"

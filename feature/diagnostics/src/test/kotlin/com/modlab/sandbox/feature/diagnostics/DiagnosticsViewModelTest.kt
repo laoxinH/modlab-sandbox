@@ -315,5 +315,61 @@ class DiagnosticsViewModelTest {
         assertEquals(ModLabErrorFormatter.toSnackbarMessage(clipError), viewModel.uiState.value.snackbarMessage)
     }
 
+    @Test
+    fun `active guest with lazy-skipped xposed reports healthy 4 of 4 and zero-trace xposed label`() =
+        runTest(testDispatcher) {
+            val provider = FakeEngineDiagnosticsProvider(
+                initialHealth = EngineHealthSnapshot(
+                    isHiddenApiExempted = true,
+                    isNativeIoReady = true,
+                    isXposedReady = false,
+                    isPageSize16KbAligned = true,
+                    activeBinderProxyCount = 15,
+                    activeSlotCount = 1,
+                    nativeIoBackend = "LSPLT",
+                    xposedLazySkipped = true,
+                ),
+            )
+            val viewModel = DiagnosticsViewModel(provider, dispatchers)
+            advanceUntilIdle()
+
+            val state = viewModel.uiState.value
+            assertEquals(DiagnosticStatus.HEALTHY, state.overallStatus)
+            assertTrue(state.isOverallHealthy)
+            assertEquals(DiagnosticsUiState.CORE_SUBSYSTEM_COUNT, state.readySubsystemCount)
+            val xposedMetric = state.metric(DiagnosticMetricId.XPOSED)
+            assertEquals(DiagnosticStatus.HEALTHY, xposedMetric.status)
+            assertEquals("按需跳过 (零痕迹)", xposedMetric.valueLabel)
+            assertFalse(state.health.isGuestIdle())
+        }
+
+    @Test
+    fun `native io metric reflects live nativeIoBackend value including LSPLT`() = runTest(testDispatcher) {
+        val provider = FakeEngineDiagnosticsProvider(
+            initialHealth = EngineHealthSnapshot(
+                isHiddenApiExempted = true,
+                isNativeIoReady = true,
+                isXposedReady = true,
+                isPageSize16KbAligned = true,
+                activeBinderProxyCount = 15,
+                activeSlotCount = 1,
+                nativeIoBackend = "LSPLT",
+            ),
+        )
+        val viewModel = DiagnosticsViewModel(provider, dispatchers)
+        advanceUntilIdle()
+
+        val lspltMetric = viewModel.uiState.value.metric(DiagnosticMetricId.NATIVE_IO)
+        assertEquals("Native IO (LSPLT)", lspltMetric.title)
+        assertTrue(lspltMetric.supportingText.contains("LSPLT"))
+
+        provider.updateHealth { it.copy(nativeIoBackend = "BYTEHOOK") }
+        advanceUntilIdle()
+
+        val byteHookMetric = viewModel.uiState.value.metric(DiagnosticMetricId.NATIVE_IO)
+        assertEquals("Native IO (BYTEHOOK)", byteHookMetric.title)
+        assertTrue(byteHookMetric.supportingText.contains("BYTEHOOK"))
+    }
+
     private fun DiagnosticsUiState.metric(id: DiagnosticMetricId): DiagnosticMetricItem = metrics.first { it.id == id }
 }

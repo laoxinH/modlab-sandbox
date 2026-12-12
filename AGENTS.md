@@ -9,10 +9,10 @@
 1. **系统与 ABI 红线**：仅支持 **Android 15–17+**（`minSdk = 35`、`compileSdk = 37`、`targetSdk = 35`），仅支持 **`arm64-v8a`**。严禁引入 `Build.VERSION.SDK_INT < 35` 的分支或 `armeabi-v7a` 兼容代码。
 2. **16KB Page Size 红线**：所有 Native `.so` 必须启用 `-Wl,-z,max-page-size=16384` 与 `-fvisibility=hidden`，禁止引入未对齐的预编译二进制库；LSPlant 固定使用 16KB 对齐版本 `org.lsposed.lsplant:lsplant-standalone:6.4-afa9007`，且 C++ STL 统一使用 `c++_static`。
 3. **Hook 技术栈红线**：
-   - **ART Hook / Xposed 层**：统一基于 **LSPlant（`6.4-afa9007`）+ ShadowHook** + `.gnu_debugdata` MiniDebugInfo 符号索引 + **`libxposed API 102`（`102.0.0`）**（外加 `sdk:hook-dsl`）。
+   - **ART Hook / Xposed 层**：统一基于 **LSPlant（`6.4-afa9007`）+ ShadowHook** + `.gnu_debugdata` MiniDebugInfo 符号索引 + **`libxposed API 102`（`102.0.0`）**（外加 `sdk:hook-dsl`），并内置 `hasMatchingModules` 纯 Kotlin 懒加载快速路径（当客体无命中模块且启用 `lazyLoadXposedRuntime` 时，完全跳过加载 `libmodlab_xposed.so` / `liblsplant.so` / `libshadowhook.so`，实现零 Hook 库内存痕迹）。
      - **严禁引入旧版 Xposed API 82 (`de.robv.android.xposed.*`)、Pine 或 SandHook**；
      - 开发 `engine:xposed` 与 `sdk:hook-dsl` 时，**必须严格遵循 `libxposed API 102` 的拦截器链（`Chain`）签名**（如 `Hooker.intercept(chain: Chain)` / `chain.proceed(...)`），**禁止误用 API 100 的旧式分离 `before`/`after` 接口签名**。
-   - **Native IO 拦截**：统一通过 `engine/native-io/src/main/cpp/plt_hook_backend.h` 定义的 **`PltHookBackend`** 抽象接口访问（默认编译期后端 `MODLAB_PLT_BACKEND=BYTEHOOK`，基于 `ByteHook >= 1.1.2` `AUTOMATIC` 模式，内置页大小自适应的 `elf_got_fallback` 以兼容 Android 17 `linker64` `do_dlopen` `PKv` 签名变化；预留 `LSPLT` 后端切换位）。**严禁在 POSIX IO 路径重定向规则与回调代码中直接 `#include <bytehook.h>` 或调用 ByteHook 宏**，也严禁手写 `ArtMethod` 偏移修改或引入预编译 Dobby 静态库。
+   - **Native IO 拦截**：统一通过 `engine/native-io/src/main/cpp/plt_hook_backend.h` 定义的 **`PltHookBackend`** 抽象接口访问。默认编译期后端为 **`MODLAB_PLT_BACKEND=LSPLT`**（`gradle.properties` 中 `modlab.pltBackend=LSPLT`）：纯 C++20 `ElfGotPatcher` + `ProcMapsProtector`（精确按 `/proc/self/maps` 原权限恢复 RELRO/可写段，避免 `rw-` 被误降为 `r--`）+ `DlopenPltMonitor`（仅监听 `libnativeloader.so` 与非系统/客体库的公开 C ABI `dlopen`/`android_dlopen_ext`/`__loader_*`，并使用 ARM64 `xpaclri` (`hint #7`) 剥离返回地址 PAC 位），**默认 APK 中彻底移除 `libbytehook.so`**；同时保留 `-Pmodlab.pltBackend=BYTEHOOK` 一键回退对比能力。**严禁在 POSIX IO 路径重定向规则、`/proc` 虚拟化与回调代码中直接 `#include <bytehook.h>` 或调用 ByteHook 宏**，也严禁手写 `ArtMethod` 偏移修改或引入预编译 Dobby 静态库。
    - **冲突 Native Hook 库防护**：`NativeLibExtractor` 禁止向客体独立 `lib/arm64-v8a` 解压与宿主共享进程冲突的 `libshadowhook.so`、`libshadowhook_nothing.so`、`libbytehook.so`（防止双份 Hook 库同时改写 `linker64` 触发 `SIGTRAP`）。
    - **隐藏 API 绕过**：统一使用 **`AndroidHiddenApiBypass`**（`6.2`）+ 轻量 Kotlin 反射封装；**严禁引入 APT 反射代码生成器**。
 4. **Binder Proxy 抗版本变更红线**：
@@ -21,8 +21,8 @@
    - 客体 `ContextImpl` 归属身份统一由 `GuestContextIdentityPatcher` 对齐宿主 `mOpPackageName`/`mAttributionSource`（保留 `mBasePackageName` 为客体包名），覆盖 `AudioTrack`/`AudioFlinger`/`ClipboardManager` 等原生与框架调用。
 5. **模块单向依赖禁区**：
    - `feature:*` 之间**禁止**互相依赖。
-   - `feature:*` 与 `core:*` **禁止**依赖 `engine:sandbox`、`engine:binder`、`engine:native-io`、`engine:xposed`；只能依赖 `engine:api`。
-   - `engine:binder`、`engine:native-io`、`engine:xposed` 三者平级隔离，禁止互相依赖，仅由 `engine:sandbox` 统一编排。
+   - `feature:*` 与 `core:*` **禁止**依赖 `engine:sandbox`、`engine:binder`、`engine:native-io`、`engine:xposed`、`engine:stealth`；只能依赖 `engine:api`。
+   - `engine:binder`、`engine:native-io`、`engine:xposed`、`engine:stealth` 四者平级隔离，禁止互相依赖，仅由 `engine:sandbox` 统一编排。
    - `core:model` 与 `core:error` 必须保持为纯 JVM Kotlin 模块，禁止依赖 Android SDK。
 6. **UI 规范红线（Material 3 Expressive `1.5.0+`）**：
    - 100% Jetpack Compose + Material 3 Expressive（`MaterialExpressiveTheme` + `MotionScheme.expressive()`）。
@@ -43,21 +43,22 @@
 | :--- | :--- | :--- |
 | `build-logic/` | Gradle Convention Plugins、质量门禁、`StubManifestGeneratorPlugin` | 仅 Gradle / AGP 9 插件 API |
 | `app/` | 壳工程、`Application`、Hilt 根 DI 装配、Type-Safe `NavHost`、SplashScreen 冷启动 | `feature:*`, `core:*`, `engine:api`, `engine:sandbox` |
-| `core/model/` | 纯领域模型（`VirtualApp`, `SharedPublicDirectory`, `SandboxBackupSummary`, `XposedModule`, `ModuleScope`, `DiagnosticEvent`） | 无（纯 JVM Kotlin） |
+| `core/model/` | 纯领域模型（`VirtualApp`, `SharedPublicDirectory`, `SandboxBackupSummary`, `StealthPolicy`, `PackageSignatureSnapshot`, `XposedModule`, `ModuleScope`, `DiagnosticEvent`） | 无（纯 JVM Kotlin） |
 | `core/error/` | `ModLabError` 密封错误树与 `AppResult<T>` | 无（纯 JVM Kotlin） |
 | `core/common/` | 协程 `DispatcherProvider`、`HiddenApi` 轻量封装、日志抽象 | `core:error` |
-| `core/data/` | DataStore 偏好设置（含 `sharedPublicDirectories`）+ Room v2（`MIGRATION_1_2` 非破坏性迁移，严禁破坏性清空） | `core:model`, `core:error`, `core:common` |
+| `core/data/` | DataStore 偏好设置（含 `sharedPublicDirectories`、`stealthPolicy`）+ Room v2（`MIGRATION_1_2` 非破坏性迁移，严禁破坏性清空） | `core:model`, `core:error`, `core:common` |
 | `core/designsystem/` | M3 Expressive Theme、Color/Typography/Shapes Tokens、Adaptive 导航壳、Segmented 列表项、ErrorBanner、TopAppBar | `core:error`, Compose Material 3 (`1.5.0+`) |
 | `core/testing/` | 测试调度器、Fake `engine:api` 实现、共享测试夹具 | `core:model`, `core:error`, `core:common`, `engine:api` |
 | `engine/api/` | 引擎对外稳定契约接口（`SandboxAppController`, `XposedModuleController`, `EngineDiagnosticsProvider`） | `core:model`, `core:error` |
-| `engine/binder/` | 抗版本变更 Binder Proxy 框架、23 个核心系统服务代理及 `ServiceManagerFallbackHook` + `GenericPackageRewriteProxy` | `core:common`, `core:error` |
-| `engine/native-io/` | C++20 + `PltHookBackend`（32 POSIX IO 符号，默认 ByteHook + Android 17 `elf_got_fallback` / 预留 LSPlt，16KB 页对齐） | `core:error` |
-| `engine/xposed/` | C++20 + LSPlant (`6.4-afa9007`) + ShadowHook + `.gnu_debugdata` 解析 + `libxposed API 102` 运行时与双来源加载器 | `core:model`, `core:error`, `core:common` |
-| `engine/sandbox/` | 16 槽进程管理(`P0`–`P15`)、多开分身(`userId > 0`)、`SandboxDataBackupManager`（流式 ZIP + Zip Slip 防护）、`StubTranslucentActivity`、`VirtualActiveServices`、`GuestContextIdentityPatcher`、`CrashLoopCircuitBreaker` 与 6 步启动管线 | `engine:api`, `engine:binder`, `engine:native-io`, `engine:xposed`, `core:common` |
+| `engine/binder/` | 抗版本变更 Binder Proxy 框架、23 个核心系统服务代理（含 `PackageManagerProxy` 签名/包过滤支持）及 `ServiceManagerFallbackHook` + `GenericPackageRewriteProxy` | `core:common`, `core:error` |
+| `engine/native-io/` | C++20 + `PltHookBackend`（33 POSIX 符号含 `close`、默认静态 `LSPLT` 零 `libbytehook.so` / `-Pmodlab.pltBackend=BYTEHOOK` 回退、`proc_virtualizer` 双保险虚拟 `memfd`，16KB 页对齐） | `core:error` |
+| `engine/stealth/` | 纯 Kotlin/Android 可插拔隐蔽扩展（零 `.so`）：原包签名提取/缓存、`SigningInfo` 构建、`/proc` 过滤规则、虚拟 `/data/app` 代码路径与可疑包过滤 | `core:model`, `core:error`, `core:common` |
+| `engine/xposed/` | C++20 + LSPlant (`6.4-afa9007`) + ShadowHook + `.gnu_debugdata` 解析 + `libxposed API 102` 运行时（含按需懒加载快速路径）与双来源加载器 | `core:model`, `core:error`, `core:common` |
+| `engine/sandbox/` | 16 槽进程管理(`P0`–`P15`)、多开分身(`userId > 0`)、`SandboxDataBackupManager`、AOSP `GET_META_DATA` 保真委托、`StubTranslucentActivity`、`VirtualActiveServices`、`GuestContextIdentityPatcher`、`CrashLoopCircuitBreaker` 与 6 步启动管线 | `engine:api`, `engine:binder`, `engine:native-io`, `engine:xposed`, `engine:stealth`, `core:common` |
 | `feature/apps/` | 沙盒应用与分身列表、宿主应用克隆选择器、SAF APK 导入、创建分身、SAF 数据备份/恢复、按实例独立启停/卸载 | `core:designsystem`, `core:data`, `core:model`, `core:error`, `engine:api` |
 | `feature/modules/` | Xposed 模块列表（宿主扫描 + 本地导入）与按 `(packageName, userId)` 粒度作用域绑定 | 同上 |
-| `feature/diagnostics/` | 引擎健康状态、实时诊断日志、诊断包导出 | `core:designsystem`, `core:model`, `core:error`, `engine:api` |
-| `feature/settings/` | 主题/动态取色、公共存储目录共享开关（`exemptPrefixes` + 存储权限引导）、引擎配置 | `core:designsystem`, `core:data`, `engine:api` |
+| `feature/diagnostics/` | 引擎健康状态（含 `LSPLT` 后端标识与 Xposed 懒加载正常态）、实时诊断日志、诊断包导出 | `core:designsystem`, `core:model`, `core:error`, `engine:api` |
+| `feature/settings/` | 主题/动态取色、公共存储目录共享开关（`exemptPrefixes`）、隐私与隐蔽模式总/子开关（`StealthPolicy`）、引擎配置 | `core:designsystem`, `core:data`, `engine:api` |
 | `sdk/hook-dsl/` | 面向插件开发者的 `libxposed API 102` (`Chain`) Kotlin DSL 扩展 | `io.github.libxposed:api:102.0.0` |
 
 > 参考源码位于同级只读目录 `../NewBlackbox/`，严禁修改 `../NewBlackbox/` 内任何文件，也严禁直接复制粘贴未清洗的旧代码。
@@ -106,9 +107,9 @@ clang-format --dry-run --Werror -style=file:config/clang-format/.clang-format en
 6. 执行 `./gradlew verifyAll`。
 
 ### SOP-C：新增 Native IO 规则与 `PltHookBackend` 边界约束
-1. **严格隔离后端**：所有 POSIX IO 拦截回调与路径重定向 Trie 代码**只能 `#include "plt_hook_backend.h"`**，通过 `GetPltHookBackend()`、`PltCallScope` 与 `CallOriginal()` 交互，**严禁直接引入 `<bytehook.h>` 或 ByteHook 宏**。
-2. 路径映射规则采用不可变快照 + 原子共享指针（线程安全、零 `malloc` 泄漏），并在对应测试中覆盖最长前缀匹配与防递归重定向。
-3. 保持 `CMakeLists.txt` 的 `MODLAB_PLT_BACKEND`（`BYTEHOOK` / `LSPLT`）编译期开关、`-fvisibility=hidden` 与 `-Wl,-z,max-page-size=16384`，编译后使用 `llvm-readelf -l` 验证 `LOAD` 段 `Align` 为 `0x4000`。
+1. **严格隔离后端**：所有 POSIX IO 拦截回调、`/proc` 虚拟化与路径重定向 Trie 代码**只能 `#include "plt_hook_backend.h"`**，通过 `GetPltHookBackend()`、`PltCallScope` 与 `CallOriginal()` 交互，**严禁直接引入 `<bytehook.h>` 或 ByteHook 宏**。
+2. 路径映射规则采用不可变快照 + 原子共享指针（线程安全、零 `malloc` 泄漏），并在对应测试中覆盖最长前缀匹配与防递归重定向；虚拟 `/proc` fd 必须通过 `close` 钩子清理并经 `readlink` 前缀校验防整数 fd 复用误伤。
+3. 保持 `CMakeLists.txt` 的 `MODLAB_PLT_BACKEND`（默认 `LSPLT` / 回退 `BYTEHOOK`）编译期开关、`-fvisibility=hidden` 与 `-Wl,-z,max-page-size=16384`，编译后使用 `scripts/verify_16kb_and_smoke.ps1` 验证 `LOAD` 段 `Align` 为 `0x4000` 且默认构建不含 `libbytehook.so`。注意 `elf_got_patcher.cpp`（395 行）与 `dlopen_plt_monitor.cpp`（397 行）已贴近 400 行上限，后续扩展前须先按职责拆分。
 
 ### SOP-D：网络下载与 Git 拉取/推送代理规范
 1. 在执行外部文件下载（`curl` / `Invoke-WebRequest` / Gradle 依赖同步）或 `git fetch` / `git pull` / `git push` 时，**优先读取并使用当前系统代理**（Windows 下可通过 `HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings` 的 `ProxyEnable` / `ProxyServer` 或环境变量 `HTTP_PROXY` / `HTTPS_PROXY` 获取）。
