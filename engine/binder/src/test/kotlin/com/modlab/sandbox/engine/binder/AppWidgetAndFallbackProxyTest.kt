@@ -28,6 +28,13 @@ class AppWidgetAndFallbackProxyTest {
 
     interface FakeIClipboard : IInterface {
         fun hasPrimaryClip(callingPackage: String, userId: Int): Boolean
+
+        fun getPrimaryClipDescription(
+            callingPackage: String,
+            attributionTag: String?,
+            userId: Int,
+            deviceId: Int,
+        ): String
     }
 
     @Test
@@ -79,6 +86,13 @@ class AppWidgetAndFallbackProxyTest {
                 capturedPkg = callingPackage
                 return true
             }
+
+            override fun getPrimaryClipDescription(
+                callingPackage: String,
+                attributionTag: String?,
+                userId: Int,
+                deviceId: Int,
+            ): String = callingPackage
         }
         val proxy = GenericPackageRewriteProxy(
             serviceName = "clipboard",
@@ -120,6 +134,12 @@ class AppWidgetAndFallbackProxyTest {
         val fakeTarget = object : FakeIClipboard {
             override fun asBinder(): IBinder = rawBinder
             override fun hasPrimaryClip(callingPackage: String, userId: Int): Boolean = true
+            override fun getPrimaryClipDescription(
+                callingPackage: String,
+                attributionTag: String?,
+                userId: Int,
+                deviceId: Int,
+            ): String = callingPackage
         }
         val fakeHook = object : ServiceManagerHook {
             override fun getServiceBinder(serviceName: String): AppResult<IBinder> = AppResult.Success(rawBinder)
@@ -145,6 +165,55 @@ class AppWidgetAndFallbackProxyTest {
         assertSame(wrappedBinder, first)
         assertSame(first, second)
         assertEquals(1, fallback.wrappedServiceCount())
+    }
+
+    @Test
+    fun `ServiceManagerFallbackHook wraps unregistered clipboard service and rewrites guest package end-to-end`() {
+        val context = BinderContext("com.modlab.sandbox", "tv.danmaku.bili")
+        val rawBinder = mockk<IBinder>(relaxed = true)
+        every { rawBinder.interfaceDescriptor } returns "android.content.IClipboard"
+
+        var observedPkg: String? = null
+        val targetClipboard = object : FakeIClipboard {
+            override fun asBinder(): IBinder = rawBinder
+
+            override fun hasPrimaryClip(callingPackage: String, userId: Int): Boolean = true
+
+            override fun getPrimaryClipDescription(
+                callingPackage: String,
+                attributionTag: String?,
+                userId: Int,
+                deviceId: Int,
+            ): String {
+                observedPkg = callingPackage
+                return "desc:$callingPackage"
+            }
+        }
+        val realWrappingHook = object : ServiceManagerHook {
+            override fun getServiceBinder(serviceName: String): AppResult<IBinder> = AppResult.Success(rawBinder)
+            override fun asInterface(serviceName: String, stubClassName: String, binder: IBinder): AppResult<Any> =
+                AppResult.Success(targetClipboard)
+            override fun replaceService(serviceName: String, proxyBinder: IBinder): AppResult<IBinder?> =
+                AppResult.Success(null)
+            override fun wrapBinder(
+                serviceName: String,
+                originalBinder: IBinder,
+                proxyInterface: Any,
+            ): AppResult<IBinder> = DefaultServiceManagerHook().wrapBinder(serviceName, originalBinder, proxyInterface)
+        }
+        val fallback = ServiceManagerFallbackHook(
+            binderContext = context,
+            dedicatedServices = setOf("activity", "package"),
+            serviceManagerHook = realWrappingHook,
+            stubClassExists = { _, _ -> true },
+        )
+
+        val wrappedBinder = fallback.maybeWrapBinder("clipboard", rawBinder)
+        val localClipboard = wrappedBinder.queryLocalInterface("android.content.IClipboard") as FakeIClipboard
+        val result = localClipboard.getPrimaryClipDescription("tv.danmaku.bili", null, 0, 0)
+
+        assertEquals("com.modlab.sandbox", observedPkg)
+        assertEquals("desc:com.modlab.sandbox", result)
     }
 
     @Suppress("UNCHECKED_CAST")

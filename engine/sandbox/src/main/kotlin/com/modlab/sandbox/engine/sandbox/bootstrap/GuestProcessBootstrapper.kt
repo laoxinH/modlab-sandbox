@@ -40,6 +40,9 @@ class GuestProcessBootstrapper(
     private val xposedStep: XposedBootstrapStep,
     private val applicationLauncher: GuestApplicationLauncher,
     private val telemetrySink: BootstrapTelemetrySink = object : BootstrapTelemetrySink {},
+    private val contextClassLoaderSetter: (ClassLoader) -> Unit = { loader ->
+        Thread.currentThread().contextClassLoader = loader
+    },
     private val logger: ModLabLogger = NoOpModLabLogger,
 ) {
     fun bootstrap(request: GuestBootstrapRequest): AppResult<GuestBootstrapReport> {
@@ -115,6 +118,7 @@ class GuestProcessBootstrapper(
         }
 
         is AppResult.Success -> {
+            contextClassLoaderSetter(envResult.data.classLoader)
             completed.add(GuestBootstrapStep.GUEST_CLASSLOADER_AND_CONTEXT)
             runFromStep5(request, completed, ioStatus, binderReport, envResult.data)
         }

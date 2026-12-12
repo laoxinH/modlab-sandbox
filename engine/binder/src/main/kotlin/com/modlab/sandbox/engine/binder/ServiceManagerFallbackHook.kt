@@ -134,7 +134,7 @@ class ServiceManagerFallbackHook(
     }
 
     private fun installDynamicServiceManager(smClass: Class<*>, originalSm: Any): AppResult<Unit> {
-        val interfaces = originalSm.javaClass.interfaces
+        val interfaces = BinderReflection.collectAllInterfaces(originalSm.javaClass)
         if (interfaces.isEmpty()) {
             return AppResult.Failure(
                 binderContext.reportError(

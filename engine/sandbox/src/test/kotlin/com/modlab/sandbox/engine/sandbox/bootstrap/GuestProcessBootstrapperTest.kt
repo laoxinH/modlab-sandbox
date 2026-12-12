@@ -211,4 +211,38 @@ class GuestProcessBootstrapperTest {
         assertEquals("enable", calls[2])
         assertTrue(capturedSnapshot!!.rules.any { it.sourcePrefix == "/data/data/com.example.target" })
     }
+
+    @Test
+    fun `switches current thread contextClassLoader to guest ClassLoader before Xposed and Application startup`() {
+        val guestClassLoader = object : ClassLoader(javaClass.classLoader) {}
+        val guestEnv = okEnvironment.copy(classLoader = guestClassLoader)
+        val previousLoader = Thread.currentThread().contextClassLoader
+        var loaderDuringXposed: ClassLoader? = null
+        var loaderDuringAppLaunch: ClassLoader? = null
+
+        try {
+            val bootstrapper = GuestProcessBootstrapper(
+                hiddenApiStep = { AppResult.Success(Unit) },
+                nativeIoStep = { AppResult.Success(okIoStatus) },
+                binderStep = { AppResult.Success(okBinderReport) },
+                environmentBuilder = { AppResult.Success(guestEnv) },
+                xposedStep = { _, _ ->
+                    loaderDuringXposed = Thread.currentThread().contextClassLoader
+                    AppResult.Success(okXposedReport)
+                },
+                applicationLauncher = { _, _ ->
+                    loaderDuringAppLaunch = Thread.currentThread().contextClassLoader
+                    AppResult.Success(GuestApplicationSession(mockk<Application>(relaxed = true), 0))
+                },
+            )
+
+            val result = bootstrapper.bootstrap(sampleRequest)
+            assertInstanceOf(AppResult.Success::class.java, result)
+            assertEquals(guestClassLoader, loaderDuringXposed)
+            assertEquals(guestClassLoader, loaderDuringAppLaunch)
+            assertEquals(guestClassLoader, Thread.currentThread().contextClassLoader)
+        } finally {
+            Thread.currentThread().contextClassLoader = previousLoader
+        }
+    }
 }

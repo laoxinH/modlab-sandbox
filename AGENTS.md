@@ -7,16 +7,18 @@
 ## 1. 绝对架构红线（违反即拒绝合并）
 
 1. **系统与 ABI 红线**：仅支持 **Android 15–17+**（`minSdk = 35`、`compileSdk = 37`、`targetSdk = 35`），仅支持 **`arm64-v8a`**。严禁引入 `Build.VERSION.SDK_INT < 35` 的分支或 `armeabi-v7a` 兼容代码。
-2. **16KB Page Size 红线**：所有 Native `.so` 必须启用 `-Wl,-z,max-page-size=16384` 与 `-fvisibility=hidden`，禁止引入未对齐的预编译二进制库。
+2. **16KB Page Size 红线**：所有 Native `.so` 必须启用 `-Wl,-z,max-page-size=16384` 与 `-fvisibility=hidden`，禁止引入未对齐的预编译二进制库；LSPlant 固定使用 16KB 对齐版本 `org.lsposed.lsplant:lsplant-standalone:6.4-afa9007`，且 C++ STL 统一使用 `c++_static`。
 3. **Hook 技术栈红线**：
-   - **ART Hook / Xposed 层**：统一基于 **LSPlant** + **`libxposed API 102`（`102.0.0`）**（外加 `sdk:hook-dsl`）。
+   - **ART Hook / Xposed 层**：统一基于 **LSPlant（`6.4-afa9007`）+ ShadowHook** + `.gnu_debugdata` MiniDebugInfo 符号索引 + **`libxposed API 102`（`102.0.0`）**（外加 `sdk:hook-dsl`）。
      - **严禁引入旧版 Xposed API 82 (`de.robv.android.xposed.*`)、Pine 或 SandHook**；
      - 开发 `engine:xposed` 与 `sdk:hook-dsl` 时，**必须严格遵循 `libxposed API 102` 的拦截器链（`Chain`）签名**（如 `Hooker.intercept(chain: Chain)` / `chain.proceed(...)`），**禁止误用 API 100 的旧式分离 `before`/`after` 接口签名**。
-   - **Native IO 拦截**：统一通过 `engine/native-io/src/main/cpp/plt_hook_backend.h` 定义的 **`PltHookBackend`** 抽象接口访问（默认编译期后端 `MODLAB_PLT_BACKEND=BYTEHOOK`，基于 `ByteHook >= 1.1.2` `AUTOMATIC` 模式；预留 `LSPLT` 后端切换位）。**严禁在 POSIX IO 路径重定向规则与回调代码中直接 `#include <bytehook.h>` 或调用 ByteHook 宏**，也严禁手写 `ArtMethod` 偏移修改或引入预编译 Dobby 静态库。
+   - **Native IO 拦截**：统一通过 `engine/native-io/src/main/cpp/plt_hook_backend.h` 定义的 **`PltHookBackend`** 抽象接口访问（默认编译期后端 `MODLAB_PLT_BACKEND=BYTEHOOK`，基于 `ByteHook >= 1.1.2` `AUTOMATIC` 模式，内置页大小自适应的 `elf_got_fallback` 以兼容 Android 17 `linker64` `do_dlopen` `PKv` 签名变化；预留 `LSPLT` 后端切换位）。**严禁在 POSIX IO 路径重定向规则与回调代码中直接 `#include <bytehook.h>` 或调用 ByteHook 宏**，也严禁手写 `ArtMethod` 偏移修改或引入预编译 Dobby 静态库。
+   - **冲突 Native Hook 库防护**：`NativeLibExtractor` 禁止向客体独立 `lib/arm64-v8a` 解压与宿主共享进程冲突的 `libshadowhook.so`、`libshadowhook_nothing.so`、`libbytehook.so`（防止双份 Hook 库同时改写 `linker64` 触发 `SIGTRAP`）。
    - **隐藏 API 绕过**：统一使用 **`AndroidHiddenApiBypass`**（`6.2`）+ 轻量 Kotlin 反射封装；**严禁引入 APT 反射代码生成器**。
 4. **Binder Proxy 抗版本变更红线**：
-   - 每个系统服务代理必须独立成文件（1 Service = 1 File）。
+   - 每个核心系统服务代理必须独立成文件（1 Service = 1 File，当前已覆盖 23 个核心系统服务）；未单列的次级 Java AIDL 服务由 `ServiceManagerFallbackHook` + `GenericPackageRewriteProxy`（含 `ServiceManager.sCache` 清扫与底层 HAL/图形服务黑名单排除）统一兜底清洗包名与 `AttributionSource`。
    - 参数改写必须使用 `TypeBasedArgRewriter` 按**参数类型或语义特征**匹配，**严禁硬编码参数下标**（如 `args[2] = hostPkg`）。
+   - 客体 `ContextImpl` 归属身份统一由 `GuestContextIdentityPatcher` 对齐宿主 `mOpPackageName`/`mAttributionSource`（保留 `mBasePackageName` 为客体包名），覆盖 `AudioTrack`/`AudioFlinger`/`ClipboardManager` 等原生与框架调用。
 5. **模块单向依赖禁区**：
    - `feature:*` 之间**禁止**互相依赖。
    - `feature:*` 与 `core:*` **禁止**依赖 `engine:sandbox`、`engine:binder`、`engine:native-io`、`engine:xposed`；只能依赖 `engine:api`。
@@ -48,11 +50,11 @@
 | `core/designsystem/` | M3 Expressive Theme、Color/Typography/Shapes Tokens、Adaptive 导航壳、Segmented 列表项、ErrorBanner、TopAppBar | `core:error`, Compose Material 3 (`1.5.0+`) |
 | `core/testing/` | 测试调度器、Fake `engine:api` 实现、共享测试夹具 | `core:model`, `core:error`, `core:common`, `engine:api` |
 | `engine/api/` | 引擎对外稳定契约接口（`SandboxAppController`, `XposedModuleController`, `EngineDiagnosticsProvider`） | `core:model`, `core:error` |
-| `engine/binder/` | 抗版本变更 Binder Proxy 框架与 ~15 个核心系统服务代理 | `core:common`, `core:error` |
-| `engine/native-io/` | C++20 + `PltHookBackend`（默认 ByteHook / 预留 LSPlt）路径重定向引擎（16KB 页对齐） | `core:error` |
-| `engine/xposed/` | C++20 + LSPlant + `libxposed API 102` (`102.0.0`) 拦截器链运行时与双来源模块加载器 | `core:model`, `core:error`, `core:common` |
-| `engine/sandbox/` | 16 槽进程管理(`P0`–`P15`)、虚拟 PMS/AMS、客体进程启动管线编排 | `engine:api`, `engine:binder`, `engine:native-io`, `engine:xposed`, `core:common` |
-| `feature/apps/` | 沙盒应用列表、SAF APK 导入、启动/停止/卸载 | `core:designsystem`, `core:data`, `core:model`, `core:error`, `engine:api` |
+| `engine/binder/` | 抗版本变更 Binder Proxy 框架、23 个核心系统服务代理及 `ServiceManagerFallbackHook` + `GenericPackageRewriteProxy` | `core:common`, `core:error` |
+| `engine/native-io/` | C++20 + `PltHookBackend`（32 POSIX IO 符号，默认 ByteHook + Android 17 `elf_got_fallback` / 预留 LSPlt，16KB 页对齐） | `core:error` |
+| `engine/xposed/` | C++20 + LSPlant (`6.4-afa9007`) + ShadowHook + `.gnu_debugdata` 解析 + `libxposed API 102` 运行时与双来源加载器 | `core:model`, `core:error`, `core:common` |
+| `engine/sandbox/` | 16 槽进程管理(`P0`–`P15`)、`StubTranslucentActivity`、`VirtualActiveServices`、`GuestContextIdentityPatcher`、`CrashLoopCircuitBreaker` 与 6 步启动管线 | `engine:api`, `engine:binder`, `engine:native-io`, `engine:xposed`, `core:common` |
+| `feature/apps/` | 沙盒应用列表、宿主已安装应用克隆选择器、SAF APK 导入、启动/停止/卸载 | `core:designsystem`, `core:data`, `core:model`, `core:error`, `engine:api` |
 | `feature/modules/` | Xposed 模块列表（宿主扫描 + 本地导入）与作用域绑定 | 同上 |
 | `feature/diagnostics/` | 引擎健康状态、实时诊断日志、诊断包导出 | `core:designsystem`, `core:model`, `core:error`, `engine:api` |
 | `feature/settings/` | 主题/动态取色、进程槽监控、引擎配置 | `core:designsystem`, `core:data`, `engine:api` |
@@ -116,6 +118,7 @@ clang-format --dry-run --Werror -style=file:config/clang-format/.clang-format en
 
 ## 5. 延伸阅读
 - 架构与进程启动管线：`docs/ARCHITECTURE.md`
+- Phase 1 真机兼容性报告与 Phase 2 规划：`docs/COMPATIBILITY_REPORT.md`
 - 编码规模、M3 Expressive 风格与拆分规范：`docs/CODING_STANDARDS.md`
 - 统一错误层级与边界转换：`docs/ERROR_HANDLING.md`
 - 分层测试金字塔与真机烟测：`docs/TESTING.md`
