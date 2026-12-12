@@ -1,39 +1,91 @@
 package com.modlab.sandbox.engine.nativeio
 
 import com.modlab.sandbox.core.error.AppResult
-import com.modlab.sandbox.core.error.EngineError
 
+/**
+ * Public JNI bridge for `engine:native-io` (C++20 `PathRedirector` + `PltHookBackend`).
+ * All mutating operations return [AppResult] with structured [EngineError.NativeIo] failures.
+ */
 object NativeIoBridge {
-    private val isLoaded: Boolean by lazy {
-        runCatching { System.loadLibrary("modlab_io") }.isSuccess
+    private val loadResult: Result<Unit> by lazy {
+        runCatching { System.loadLibrary("modlab_io") }
     }
 
-    fun initialize(debug: Boolean): AppResult<Unit> {
-        if (!isLoaded) {
-            return AppResult.Failure(
-                EngineError.NativeIo(
-                    operation = "loadLibrary(modlab_io)",
-                    message = "Failed to load native IO library",
-                ),
-            )
-        }
-        val status = nativeInit(debug)
-        return if (status == 0) {
-            AppResult.Success(Unit)
-        } else {
-            AppResult.Failure(
-                EngineError.NativeIo(
-                    operation = "PltHookBackend.Initialize",
-                    nativeErrorCode = status,
-                    message = "PLT hook backend initialization failed with status=$status",
-                ),
-            )
-        }
+    private val controller: NativeIoController by lazy {
+        NativeIoController(JniGateway)
     }
 
-    fun activeBackendName(): String = if (isLoaded) nativeBackendName() else "UNAVAILABLE"
+    fun initialize(debug: Boolean = false): AppResult<Unit> = controller.initialize(debug)
+
+    fun syncRules(snapshot: IoRuleSnapshot): AppResult<Unit> = controller.syncRules(snapshot)
+
+    fun clearRules(): AppResult<Unit> = controller.clearRules()
+
+    fun enableInterception(): AppResult<Unit> = controller.setInterceptionEnabled(enabled = true)
+
+    fun disableInterception(): AppResult<Unit> = controller.setInterceptionEnabled(enabled = false)
+
+    fun refreshLoadedLibraries(): AppResult<Unit> = controller.refreshLoadedLibraries()
+
+    fun activeBackendName(): String = controller.activeBackendName()
+
+    fun status(): NativeIoStatus = controller.status()
+
+    private object JniGateway : NativeIoGateway {
+        override val isLibraryLoaded: Boolean
+            get() = loadResult.isSuccess
+
+        override val loadFailure: Throwable?
+            get() = loadResult.exceptionOrNull()
+
+        override fun init(debug: Boolean): Int = nativeInit(debug)
+
+        override fun syncRules(
+            sourcePrefixes: Array<String>,
+            targetPrefixes: Array<String>,
+            sandboxRoots: Array<String>,
+            exemptPrefixes: Array<String>,
+        ): Int = nativeSyncRules(sourcePrefixes, targetPrefixes, sandboxRoots, exemptPrefixes)
+
+        override fun clearRules(): Int = nativeClearRules()
+
+        override fun setInterceptionEnabled(enabled: Boolean): Int = nativeSetInterceptionEnabled(enabled)
+
+        override fun refreshLoadedLibraries(): Int = nativeRefreshLoadedLibraries()
+
+        override fun backendName(): String = nativeBackendName()
+
+        override fun isInitialized(): Boolean = nativeIsInitialized()
+
+        override fun isInterceptionEnabled(): Boolean = nativeIsInterceptionEnabled()
+
+        override fun activeHookCount(): Int = nativeActiveHookCount()
+
+        override fun ruleCount(): Int = nativeRuleCount()
+    }
 
     private external fun nativeInit(debug: Boolean): Int
 
+    private external fun nativeSyncRules(
+        sourcePrefixes: Array<String>,
+        targetPrefixes: Array<String>,
+        sandboxRoots: Array<String>,
+        exemptPrefixes: Array<String>,
+    ): Int
+
+    private external fun nativeClearRules(): Int
+
+    private external fun nativeSetInterceptionEnabled(enabled: Boolean): Int
+
+    private external fun nativeRefreshLoadedLibraries(): Int
+
     private external fun nativeBackendName(): String
+
+    private external fun nativeIsInitialized(): Boolean
+
+    private external fun nativeIsInterceptionEnabled(): Boolean
+
+    private external fun nativeActiveHookCount(): Int
+
+    private external fun nativeRuleCount(): Int
 }

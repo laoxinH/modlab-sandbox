@@ -9,6 +9,8 @@ set_property(CACHE MODLAB_PLT_BACKEND PROPERTY STRINGS BYTEHOOK LSPLT)
 
 set(MODLAB_IO_SOURCES
     native_io_bridge.cpp
+    path_redirector.cpp
+    posix_io_hooks.cpp
 )
 
 if(MODLAB_PLT_BACKEND STREQUAL "BYTEHOOK")

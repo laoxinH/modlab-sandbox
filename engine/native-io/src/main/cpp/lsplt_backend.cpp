@@ -7,7 +7,7 @@ namespace modlab::nativeio {
 
 namespace {
 constexpr const char* kLogTag = "ModLabPltLsplt";
-}
+}  // namespace
 
 /**
  * Phase 2 Anti-Detection PltHookBackend placeholder (LSPlt + custom linker dlopen observer).
@@ -23,7 +23,9 @@ constexpr const char* kLogTag = "ModLabPltLsplt";
  */
 PltCallScope::PltCallScope(void* return_address) noexcept : return_address_(return_address) {}
 
-PltCallScope::~PltCallScope() noexcept = default;
+PltCallScope::~PltCallScope() noexcept {
+    (void)return_address_;
+}
 
 class LspltBackend final : public PltHookBackend {
 public:
@@ -35,7 +37,8 @@ public:
         __android_log_print(
             ANDROID_LOG_WARN,
             kLogTag,
-            "LSPlt backend is reserved for Phase 2 anti-detection; build with -DMODLAB_PLT_BACKEND=BYTEHOOK for Phase 1.");
+            "LSPlt backend is reserved for Phase 2 anti-detection; build with -DMODLAB_PLT_BACKEND=BYTEHOOK for Phase "
+            "1.");
         return -ENOSYS;
     }
 
@@ -49,8 +52,8 @@ public:
         return nullptr;
     }
 
-    int UnregisterHook(PltHookHandle /*handle*/) noexcept override {
-        return -ENOSYS;
+    int UnregisterHook(PltHookHandle handle) noexcept override {
+        return handle == nullptr ? 0 : -ENOSYS;
     }
 
     int RefreshLoadedLibraries() noexcept override {
