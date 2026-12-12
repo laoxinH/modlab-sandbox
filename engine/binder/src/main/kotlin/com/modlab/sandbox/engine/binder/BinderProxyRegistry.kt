@@ -1,0 +1,225 @@
+package com.modlab.sandbox.engine.binder
+
+import com.modlab.sandbox.engine.binder.proxies.ActivityClientLifecycleListener
+import com.modlab.sandbox.engine.binder.proxies.ActivityClientProxy
+import com.modlab.sandbox.engine.binder.proxies.ActivityManagerProxy
+import com.modlab.sandbox.engine.binder.proxies.ActivityServiceIntentDelegate
+import com.modlab.sandbox.engine.binder.proxies.ActivityStartIntentDelegate
+import com.modlab.sandbox.engine.binder.proxies.ActivityTaskManagerProxy
+import com.modlab.sandbox.engine.binder.proxies.ActivityThreadHandlerProxy
+import com.modlab.sandbox.engine.binder.proxies.AppOpsManagerProxy
+import com.modlab.sandbox.engine.binder.proxies.ConnectivityManagerProxy
+import com.modlab.sandbox.engine.binder.proxies.ContentProviderProxy
+import com.modlab.sandbox.engine.binder.proxies.ContentServiceProxy
+import com.modlab.sandbox.engine.binder.proxies.JobInfoDelegate
+import com.modlab.sandbox.engine.binder.proxies.JobSchedulerProxy
+import com.modlab.sandbox.engine.binder.proxies.NotificationManagerProxy
+import com.modlab.sandbox.engine.binder.proxies.PackageManagerProxy
+import com.modlab.sandbox.engine.binder.proxies.PermissionManagerProxy
+import com.modlab.sandbox.engine.binder.proxies.StorageManagerProxy
+import com.modlab.sandbox.engine.binder.proxies.StorageVolumeDelegate
+import com.modlab.sandbox.engine.binder.proxies.UserManagerProxy
+import com.modlab.sandbox.engine.binder.proxies.VirtualPackageDelegate
+import com.modlab.sandbox.engine.binder.proxies.WindowManagerProxy
+import java.util.concurrent.ConcurrentHashMap
+
+/**
+ * Optional delegates supplied by `engine:sandbox` when wiring the default 15 core Binder proxies.
+ */
+data class BinderProxyDelegates(
+    val activityLaunchCallback: ActivityLaunchCallback = ActivityLaunchCallback.PASS_THROUGH,
+    val activityServiceIntentDelegate: ActivityServiceIntentDelegate? = null,
+    val activityStartIntentDelegate: ActivityStartIntentDelegate? = null,
+    val activityClientLifecycleListener: ActivityClientLifecycleListener? = null,
+    val virtualPackageDelegate: VirtualPackageDelegate? = null,
+    val storageVolumeDelegate: StorageVolumeDelegate? = null,
+    val jobInfoDelegate: JobInfoDelegate? = null,
+)
+
+/**
+ * Central registry managing installation, lookup, invocation counters, and health snapshots
+ * for all registered [AbstractBinderProxy] instances.
+ */
+class BinderProxyRegistry(private val binderContext: BinderContext) {
+    private val proxies = ConcurrentHashMap<String, AbstractBinderProxy>()
+    private val orderedNames = mutableListOf<String>()
+
+    @Synchronized
+    fun register(proxy: AbstractBinderProxy) {
+        if (!proxies.containsKey(proxy.serviceName)) {
+            orderedNames.add(proxy.serviceName)
+        }
+        proxies[proxy.serviceName] = proxy
+    }
+
+    fun registerAll(proxyList: Iterable<AbstractBinderProxy>) {
+        for (proxy in proxyList) {
+            register(proxy)
+        }
+    }
+
+    fun getProxy(serviceName: String): AbstractBinderProxy? = proxies[serviceName]
+
+    @Suppress("UNCHECKED_CAST")
+    fun <T : AbstractBinderProxy> getTypedProxy(serviceName: String, clazz: Class<T>): T? {
+        val proxy = proxies[serviceName]
+        return if (clazz.isInstance(proxy)) clazz.cast(proxy) else null
+    }
+
+    @Synchronized
+    fun registeredServiceNames(): List<String> = orderedNames.toList()
+
+    /**
+     * Installs a single registered proxy by [serviceName], converting missing registrations or
+     * unexpected exceptions into [BinderHookResult.Failed] with [com.modlab.sandbox.core.error.EngineError.Binder].
+     */
+    fun install(serviceName: String): BinderHookResult {
+        val proxy = proxies[serviceName] ?: return BinderHookResult.Failed(
+            serviceName = serviceName,
+            error = binderContext.reportError(
+                serviceName = serviceName,
+                methodName = "install",
+                code = BinderErrorCodes.SERVICE_NOT_FOUND,
+                message = "No Binder proxy registered for service '$serviceName'",
+            ),
+        )
+        return installSafely(proxy)
+    }
+
+    /**
+     * Installs every registered proxy in registration order, isolating individual service failures.
+     */
+    fun installAll(): BinderInstallReport {
+        val names = registeredServiceNames()
+        val results = LinkedHashMap<String, BinderHookResult>(names.size)
+        for (name in names) {
+            val proxy = proxies[name] ?: continue
+            results[name] = installSafely(proxy)
+        }
+        return BinderInstallReport(results = results, healthSnapshot = healthSnapshot())
+    }
+
+    /**
+     * Captures a point-in-time diagnostic health snapshot across all registered proxies.
+     */
+    fun healthSnapshot(): BinderHealthSnapshot {
+        val snapshots = registeredServiceNames().mapNotNull { proxies[it]?.snapshot() }
+        var installed = 0
+        var degraded = 0
+        var failed = 0
+        var totalInvocations = 0L
+        var totalErrors = 0L
+        for (item in snapshots) {
+            when (item.state) {
+                BinderProxyState.INSTALLED -> installed++
+                BinderProxyState.DEGRADED -> degraded++
+                BinderProxyState.FAILED -> failed++
+                BinderProxyState.PENDING -> Unit
+            }
+            totalInvocations += item.invocationCount
+            totalErrors += item.errorCount
+        }
+        return BinderHealthSnapshot(
+            totalCount = snapshots.size,
+            installedCount = installed,
+            degradedCount = degraded,
+            failedCount = failed,
+            totalInvocations = totalInvocations,
+            totalErrors = totalErrors,
+            services = snapshots,
+        )
+    }
+
+    private fun installSafely(proxy: AbstractBinderProxy): BinderHookResult = try {
+        proxy.install()
+    } catch (ex: Exception) {
+        val error = binderContext.reportError(
+            serviceName = proxy.serviceName,
+            methodName = "install",
+            code = BinderErrorCodes.PROXY_INSTALL_FAILED,
+            message = "Unexpected failure installing proxy ${proxy.serviceName}: ${ex.message}",
+            cause = ex,
+        )
+        BinderHookResult.Failed(proxy.serviceName, error)
+    }
+
+    companion object {
+        const val CORE_PROXY_COUNT = 15
+
+        /**
+         * Creates a [BinderProxyRegistry] pre-populated with all 15 Phase-1 core system service proxies.
+         */
+        fun createDefault(
+            binderContext: BinderContext,
+            serviceManagerHook: ServiceManagerHook = ServiceManagerHook.Default,
+            delegates: BinderProxyDelegates = BinderProxyDelegates(),
+        ): BinderProxyRegistry {
+            val registry = BinderProxyRegistry(binderContext)
+            val contentProviderProxy = ContentProviderProxy(binderContext, serviceManagerHook)
+            registry.register(contentProviderProxy)
+            registry.registerAll(
+                buildComponentProxies(binderContext, serviceManagerHook, contentProviderProxy, delegates),
+            )
+            registry.registerAll(buildSystemProxies(binderContext, serviceManagerHook, delegates))
+            return registry
+        }
+
+        private fun buildComponentProxies(
+            binderContext: BinderContext,
+            serviceManagerHook: ServiceManagerHook,
+            contentProviderProxy: ContentProviderProxy,
+            delegates: BinderProxyDelegates,
+        ): List<AbstractBinderProxy> = listOf(
+            ActivityManagerProxy(
+                binderContext = binderContext,
+                serviceManagerHook = serviceManagerHook,
+                contentProviderProxy = contentProviderProxy,
+                intentDelegate = delegates.activityServiceIntentDelegate,
+            ),
+            ActivityTaskManagerProxy(
+                binderContext = binderContext,
+                serviceManagerHook = serviceManagerHook,
+                startIntentDelegate = delegates.activityStartIntentDelegate,
+            ),
+            ActivityClientProxy(
+                binderContext = binderContext,
+                serviceManagerHook = serviceManagerHook,
+                lifecycleListener = delegates.activityClientLifecycleListener,
+            ),
+            PackageManagerProxy(
+                binderContext = binderContext,
+                serviceManagerHook = serviceManagerHook,
+                virtualPackageDelegate = delegates.virtualPackageDelegate,
+            ),
+            ActivityThreadHandlerProxy(
+                binderContext = binderContext,
+                serviceManagerHook = serviceManagerHook,
+                initialCallback = delegates.activityLaunchCallback,
+            ),
+        )
+
+        private fun buildSystemProxies(
+            binderContext: BinderContext,
+            serviceManagerHook: ServiceManagerHook,
+            delegates: BinderProxyDelegates,
+        ): List<AbstractBinderProxy> = listOf(
+            PermissionManagerProxy(binderContext, serviceManagerHook),
+            AppOpsManagerProxy(binderContext, serviceManagerHook),
+            StorageManagerProxy(
+                binderContext = binderContext,
+                serviceManagerHook = serviceManagerHook,
+                volumeDelegate = delegates.storageVolumeDelegate,
+            ),
+            ContentServiceProxy(binderContext, serviceManagerHook),
+            NotificationManagerProxy(binderContext, serviceManagerHook),
+            WindowManagerProxy(binderContext, serviceManagerHook),
+            JobSchedulerProxy(
+                binderContext = binderContext,
+                serviceManagerHook = serviceManagerHook,
+                jobInfoDelegate = delegates.jobInfoDelegate,
+            ),
+            UserManagerProxy(binderContext, serviceManagerHook),
+            ConnectivityManagerProxy(binderContext, serviceManagerHook),
+        )
+    }
+}
