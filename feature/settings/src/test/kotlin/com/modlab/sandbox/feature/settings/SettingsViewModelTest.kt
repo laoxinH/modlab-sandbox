@@ -1,0 +1,246 @@
+package com.modlab.sandbox.feature.settings
+
+import app.cash.turbine.test
+import com.modlab.sandbox.core.data.preferences.ThemeMode
+import com.modlab.sandbox.core.data.preferences.UserPreferences
+import com.modlab.sandbox.core.data.repository.UserPreferencesRepository
+import com.modlab.sandbox.core.designsystem.components.ModLabErrorFormatter
+import com.modlab.sandbox.core.error.AppError
+import com.modlab.sandbox.core.error.AppResult
+import com.modlab.sandbox.core.error.ModLabError
+import com.modlab.sandbox.core.testing.FakeEngineDiagnosticsProvider
+import com.modlab.sandbox.core.testing.TestDispatcherProvider
+import com.modlab.sandbox.engine.api.EngineHealthSnapshot
+import io.mockk.coEvery
+import io.mockk.coVerify
+import io.mockk.every
+import io.mockk.mockk
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class SettingsViewModelTest {
+    private val testDispatcher = StandardTestDispatcher()
+    private val dispatchers = TestDispatcherProvider(testDispatcher)
+    private lateinit var fakePreferencesRepository: InMemoryUserPreferencesRepository
+    private lateinit var fakeDiagnosticsProvider: FakeEngineDiagnosticsProvider
+
+    @BeforeEach
+    fun setUp() {
+        Dispatchers.setMain(testDispatcher)
+        fakePreferencesRepository = InMemoryUserPreferencesRepository()
+        fakeDiagnosticsProvider = FakeEngineDiagnosticsProvider()
+    }
+
+    @AfterEach
+    fun tearDown() {
+        Dispatchers.resetMain()
+    }
+
+    @Test
+    fun `initial observation loads user preferences, runtime specs, and engine health`() = runTest(testDispatcher) {
+        val viewModel = SettingsViewModel(fakePreferencesRepository, fakeDiagnosticsProvider, dispatchers)
+        advanceUntilIdle()
+
+        val state = viewModel.uiState.value
+        assertFalse(state.isLoading)
+        assertEquals(UserPreferences(), state.preferences)
+        assertEquals(4, state.runtimeSpecs.size)
+        assertEquals(FakeEngineDiagnosticsProvider.defaultHealthySnapshot(), state.engineHealth)
+        assertNull(state.bannerError)
+    }
+
+    @Test
+    fun `appearance events update theme mode and dynamic color`() = runTest(testDispatcher) {
+        val viewModel = SettingsViewModel(fakePreferencesRepository, fakeDiagnosticsProvider, dispatchers)
+        advanceUntilIdle()
+
+        viewModel.onEvent(SettingsUiEvent.SelectThemeMode(ThemeMode.DARK))
+        advanceUntilIdle()
+        assertEquals(ThemeMode.DARK, viewModel.uiState.value.preferences.themeMode)
+
+        viewModel.onEvent(SettingsUiEvent.SelectThemeMode(ThemeMode.LIGHT))
+        advanceUntilIdle()
+        assertEquals(ThemeMode.LIGHT, viewModel.uiState.value.preferences.themeMode)
+
+        viewModel.onEvent(SettingsUiEvent.SetDynamicColorEnabled(false))
+        advanceUntilIdle()
+        assertFalse(viewModel.uiState.value.preferences.dynamicColorEnabled)
+        assertFalse(viewModel.uiState.value.isUpdating)
+    }
+
+    @Test
+    fun `engine switch events persist xposed, native io, and debug log flags and reset restores defaults`() =
+        runTest(testDispatcher) {
+            val viewModel = SettingsViewModel(fakePreferencesRepository, fakeDiagnosticsProvider, dispatchers)
+            advanceUntilIdle()
+
+            viewModel.onEvent(SettingsUiEvent.SetXposedEnabled(false))
+            viewModel.onEvent(SettingsUiEvent.SetXposedDebugLogEnabled(true))
+            viewModel.onEvent(SettingsUiEvent.SetNativeIoEnabled(false))
+            viewModel.onEvent(SettingsUiEvent.SetNativeIoDebugLogEnabled(true))
+            advanceUntilIdle()
+
+            val updated = viewModel.uiState.value.preferences
+            assertFalse(updated.xposedEnabled)
+            assertTrue(updated.xposedDebugLogEnabled)
+            assertFalse(updated.nativeIoEnabled)
+            assertTrue(updated.nativeIoDebugLogEnabled)
+
+            viewModel.onEvent(SettingsUiEvent.ResetDefaults)
+            advanceUntilIdle()
+
+            assertEquals(UserPreferences(), viewModel.uiState.value.preferences)
+            assertEquals(SettingsViewModel.MSG_RESET_DEFAULTS, viewModel.uiState.value.snackbarMessage)
+        }
+
+    @Test
+    fun `storage read failure maps AppError Storage to banner and formatted snackbar`() = runTest(testDispatcher) {
+        val readError = AppError.Storage(
+            location = "datastore:user_preferences",
+            code = "APP_STORE_PREF_001",
+            message = "Failed to read DataStore preferences",
+        )
+        val mockRepo = mockk<UserPreferencesRepository>()
+        every { mockRepo.observePreferences() } returns flowOf(AppResult.Failure(readError))
+
+        val viewModel = SettingsViewModel(mockRepo, fakeDiagnosticsProvider, dispatchers)
+        advanceUntilIdle()
+
+        val state = viewModel.uiState.value
+        assertFalse(state.isLoading)
+        assertEquals(readError, state.bannerError)
+        assertEquals(ModLabErrorFormatter.toSnackbarMessage(readError), state.snackbarMessage)
+    }
+
+    @Test
+    fun `storage write failure maps AppError Storage and dismiss clears transient messages`() =
+        runTest(testDispatcher) {
+            val writeError = AppError.Storage(
+                location = "datastore:user_preferences",
+                code = "APP_STORE_PREF_002",
+                message = "Disk full while saving theme_mode",
+            )
+            val mockRepo = mockk<UserPreferencesRepository>()
+            every { mockRepo.observePreferences() } returns flowOf(AppResult.Success(UserPreferences()))
+            coEvery { mockRepo.setThemeMode(ThemeMode.DARK) } returns AppResult.Failure(writeError)
+
+            val viewModel = SettingsViewModel(mockRepo, fakeDiagnosticsProvider, dispatchers)
+            advanceUntilIdle()
+
+            viewModel.onEvent(SettingsUiEvent.SelectThemeMode(ThemeMode.DARK))
+            advanceUntilIdle()
+
+            coVerify(exactly = 1) { mockRepo.setThemeMode(ThemeMode.DARK) }
+            assertFalse(viewModel.uiState.value.isUpdating)
+            assertEquals(writeError, viewModel.uiState.value.bannerError)
+            assertEquals(ModLabErrorFormatter.toSnackbarMessage(writeError), viewModel.uiState.value.snackbarMessage)
+
+            viewModel.onEvent(SettingsUiEvent.DismissErrorBanner)
+            viewModel.onEvent(SettingsUiEvent.ConsumeSnackbar)
+            assertNull(viewModel.uiState.value.bannerError)
+            assertNull(viewModel.uiState.value.snackbarMessage)
+        }
+
+    @Test
+    fun `engine health updates stream into settings ui state`() = runTest(testDispatcher) {
+        val viewModel = SettingsViewModel(fakePreferencesRepository, fakeDiagnosticsProvider, dispatchers)
+        advanceUntilIdle()
+
+        viewModel.uiState.test {
+            val initial = awaitItem()
+            assertEquals(0, initial.engineHealth?.activeSlotCount)
+
+            val updatedSnapshot = EngineHealthSnapshot(
+                isHiddenApiExempted = true,
+                isNativeIoReady = true,
+                isXposedReady = false,
+                isPageSize16KbAligned = true,
+                activeBinderProxyCount = 12,
+                activeSlotCount = 4,
+            )
+            fakeDiagnosticsProvider.emitHealth(updatedSnapshot)
+
+            val updated = awaitItem()
+            assertEquals(updatedSnapshot, updated.engineHealth)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `engine toggle write failure preserves previous preference and surfaces storage error`() =
+        runTest(testDispatcher) {
+            val viewModel = SettingsViewModel(fakePreferencesRepository, fakeDiagnosticsProvider, dispatchers)
+            advanceUntilIdle()
+
+            val writeError = AppError.Storage(
+                location = "datastore:user_preferences",
+                code = "APP_STORE_PREF_002",
+                message = "Write failed for native_io_enabled",
+            )
+            fakePreferencesRepository.failNextWrite(writeError)
+
+            viewModel.onEvent(SettingsUiEvent.SetNativeIoEnabled(false))
+            advanceUntilIdle()
+
+            assertTrue(viewModel.uiState.value.preferences.nativeIoEnabled)
+            assertEquals(writeError, viewModel.uiState.value.bannerError)
+            assertEquals(ModLabErrorFormatter.toSnackbarMessage(writeError), viewModel.uiState.value.snackbarMessage)
+        }
+}
+
+private class InMemoryUserPreferencesRepository : UserPreferencesRepository {
+    private val state = MutableStateFlow<AppResult<UserPreferences>>(AppResult.Success(UserPreferences()))
+    private var current = UserPreferences()
+    private var nextWriteError: ModLabError? = null
+
+    fun failNextWrite(error: ModLabError) {
+        nextWriteError = error
+    }
+
+    override fun observePreferences(): Flow<AppResult<UserPreferences>> = state.asStateFlow()
+
+    override suspend fun setThemeMode(mode: ThemeMode): AppResult<Unit> = mutate { copy(themeMode = mode) }
+
+    override suspend fun setDynamicColorEnabled(enabled: Boolean): AppResult<Unit> =
+        mutate { copy(dynamicColorEnabled = enabled) }
+
+    override suspend fun setXposedEnabled(enabled: Boolean): AppResult<Unit> = mutate { copy(xposedEnabled = enabled) }
+
+    override suspend fun setXposedDebugLogEnabled(enabled: Boolean): AppResult<Unit> =
+        mutate { copy(xposedDebugLogEnabled = enabled) }
+
+    override suspend fun setNativeIoEnabled(enabled: Boolean): AppResult<Unit> =
+        mutate { copy(nativeIoEnabled = enabled) }
+
+    override suspend fun setNativeIoDebugLogEnabled(enabled: Boolean): AppResult<Unit> =
+        mutate { copy(nativeIoDebugLogEnabled = enabled) }
+
+    override suspend fun resetToDefaults(): AppResult<Unit> = mutate { UserPreferences() }
+
+    private fun mutate(transform: UserPreferences.() -> UserPreferences): AppResult<Unit> {
+        nextWriteError?.let { error ->
+            nextWriteError = null
+            return AppResult.Failure(error)
+        }
+        current = current.transform()
+        state.value = AppResult.Success(current)
+        return AppResult.Success(Unit)
+    }
+}

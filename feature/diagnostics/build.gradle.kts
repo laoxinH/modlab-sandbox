@@ -5,3 +5,7 @@ plugins {
 android {
     namespace = "com.modlab.sandbox.feature.diagnostics"
 }
+
+dependencies {
+    implementation(projects.core.common)
+}
