@@ -17,6 +17,16 @@ data class VirtualIntentFilter(
     val authorities: Set<String> = emptySet(),
 )
 
+data class VirtualMetaEntry(val key: String, val type: String, val value: String) {
+    companion object {
+        const val TYPE_STRING = "STRING"
+        const val TYPE_INT = "INT"
+        const val TYPE_BOOLEAN = "BOOLEAN"
+        const val TYPE_FLOAT = "FLOAT"
+        const val TYPE_LONG = "LONG"
+    }
+}
+
 data class VirtualComponentRecord(
     val packageName: String,
     val className: String,
@@ -26,7 +36,24 @@ data class VirtualComponentRecord(
     val permission: String? = null,
     val authorities: List<String> = emptyList(),
     val intentFilters: List<VirtualIntentFilter> = emptyList(),
-)
+    val theme: Int = 0,
+    val flags: Int = 0,
+    val launchMode: Int = 0,
+    val configChanges: Int = 0,
+    val softInputMode: Int = 0,
+    val screenOrientation: Int = SCREEN_ORIENTATION_UNSPECIFIED,
+    val taskAffinity: String? = null,
+    val icon: Int = 0,
+    val labelRes: Int = 0,
+    val grantUriPermissions: Boolean = false,
+    val initOrder: Int = 0,
+    val multiprocess: Boolean = false,
+    val metaData: List<VirtualMetaEntry> = emptyList(),
+) {
+    companion object {
+        const val SCREEN_ORIENTATION_UNSPECIFIED = -1
+    }
+}
 
 data class VirtualPackageRecord(
     val packageName: String,
@@ -40,6 +67,12 @@ data class VirtualPackageRecord(
     val applicationClassName: String? = null,
     val appComponentFactory: String? = null,
     val targetSdkVersion: Int = DEFAULT_TARGET_SDK,
+    val minSdkVersion: Int = DEFAULT_MIN_SDK,
+    val theme: Int = 0,
+    val flags: Int = 0,
+    val icon: Int = 0,
+    val labelRes: Int = 0,
+    val metaData: List<VirtualMetaEntry> = emptyList(),
     val components: List<VirtualComponentRecord> = emptyList(),
 ) {
     fun allApkPaths(): List<String> = buildList {
@@ -58,6 +91,7 @@ data class VirtualPackageRecord(
 
     companion object {
         const val DEFAULT_TARGET_SDK = 35
+        const val DEFAULT_MIN_SDK = 21
     }
 }
 

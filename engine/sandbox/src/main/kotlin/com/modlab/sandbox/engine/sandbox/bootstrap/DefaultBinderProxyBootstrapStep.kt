@@ -55,6 +55,7 @@ class DefaultBinderProxyBootstrapStep(
             resolver = componentResolver,
             pathLayout = SandboxPathLayout(request.sandboxRoot),
             userId = request.packageRecord.userId,
+            hostUid = request.hostUid,
         )
         val binderContext = createBinderContext(request)
         val delegates = BinderProxyDelegates(

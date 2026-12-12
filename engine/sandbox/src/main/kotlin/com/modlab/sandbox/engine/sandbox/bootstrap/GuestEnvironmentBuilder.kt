@@ -158,6 +158,7 @@ class DefaultGuestEnvironmentBuilder(
             resolver = componentResolver,
             pathLayout = pathLayout,
             userId = record.userId,
+            hostUid = request.hostUid,
         ).toApplicationInfo(record)
 
         val dexPath = record.allApkPaths().joinToString(separator = File.pathSeparator)

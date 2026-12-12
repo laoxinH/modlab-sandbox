@@ -1,9 +1,12 @@
 package com.modlab.sandbox.engine.sandbox.pkg
 
 import android.content.Context
-import android.content.pm.ComponentInfo
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
+import android.content.pm.ProviderInfo
+import android.content.pm.ServiceInfo
+import android.os.Bundle
 import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.core.error.EngineError
 import com.modlab.sandbox.core.error.runCatchingResult
@@ -97,51 +100,102 @@ class AndroidApkPackageParser(private val context: Context, private val pathLayo
             applicationClassName = appInfo.className,
             appComponentFactory = appInfo.appComponentFactory,
             targetSdkVersion = appInfo.targetSdkVersion,
+            minSdkVersion = appInfo.minSdkVersion,
+            theme = appInfo.theme,
+            flags = appInfo.flags,
+            icon = appInfo.icon,
+            labelRes = appInfo.labelRes,
+            metaData = extractMetaEntries(appInfo.metaData),
             components = components,
         )
     }
 
     private fun collectComponents(pkgInfo: PackageInfo, pkgName: String): List<VirtualComponentRecord> = buildList {
         pkgInfo.activities?.forEach { info ->
-            add(info.toRecord(pkgName, VirtualComponentKind.ACTIVITY, info.permission))
+            add(info.toActivityRecord(pkgName, VirtualComponentKind.ACTIVITY))
         }
         pkgInfo.services?.forEach { info ->
-            add(info.toRecord(pkgName, VirtualComponentKind.SERVICE, info.permission))
+            add(info.toServiceRecord(pkgName))
         }
         pkgInfo.receivers?.forEach { info ->
-            add(info.toRecord(pkgName, VirtualComponentKind.RECEIVER, info.permission))
+            add(info.toActivityRecord(pkgName, VirtualComponentKind.RECEIVER))
         }
         pkgInfo.providers?.forEach { info ->
-            val authorities = info.authority
-                ?.split(';')
-                ?.map { it.trim() }
-                ?.filter { it.isNotEmpty() }
-                .orEmpty()
-            add(
-                info.toRecord(
-                    pkgName = pkgName,
-                    kind = VirtualComponentKind.PROVIDER,
-                    permission = info.readPermission ?: info.writePermission,
-                    authorities = authorities,
-                ),
-            )
+            add(info.toProviderRecord(pkgName))
         }
     }
 
-    private fun ComponentInfo.toRecord(
-        pkgName: String,
-        kind: VirtualComponentKind,
-        permission: String?,
-        authorities: List<String> = emptyList(),
-    ): VirtualComponentRecord = VirtualComponentRecord(
+    private fun ActivityInfo.toActivityRecord(pkgName: String, kind: VirtualComponentKind): VirtualComponentRecord =
+        VirtualComponentRecord(
+            packageName = pkgName,
+            className = normalizeClassName(pkgName, name),
+            kind = kind,
+            processName = processName ?: pkgName,
+            exported = exported,
+            permission = permission,
+            theme = theme,
+            flags = flags,
+            launchMode = launchMode,
+            configChanges = configChanges,
+            softInputMode = softInputMode,
+            screenOrientation = screenOrientation,
+            taskAffinity = taskAffinity,
+            icon = icon,
+            labelRes = labelRes,
+            metaData = extractMetaEntries(metaData),
+        )
+
+    private fun ServiceInfo.toServiceRecord(pkgName: String): VirtualComponentRecord = VirtualComponentRecord(
         packageName = pkgName,
         className = normalizeClassName(pkgName, name),
-        kind = kind,
+        kind = VirtualComponentKind.SERVICE,
         processName = processName ?: pkgName,
         exported = exported,
         permission = permission,
-        authorities = authorities,
+        flags = flags,
+        icon = icon,
+        labelRes = labelRes,
+        metaData = extractMetaEntries(metaData),
     )
+
+    private fun ProviderInfo.toProviderRecord(pkgName: String): VirtualComponentRecord {
+        val authorities = authority
+            ?.split(';')
+            ?.map { it.trim() }
+            ?.filter { it.isNotEmpty() }
+            .orEmpty()
+        return VirtualComponentRecord(
+            packageName = pkgName,
+            className = normalizeClassName(pkgName, name),
+            kind = VirtualComponentKind.PROVIDER,
+            processName = processName ?: pkgName,
+            exported = exported,
+            permission = readPermission ?: writePermission,
+            authorities = authorities,
+            flags = flags,
+            icon = icon,
+            labelRes = labelRes,
+            grantUriPermissions = grantUriPermissions,
+            initOrder = initOrder,
+            multiprocess = multiprocess,
+            metaData = extractMetaEntries(metaData),
+        )
+    }
+
+    @Suppress("DEPRECATION")
+    private fun extractMetaEntries(bundle: Bundle?): List<VirtualMetaEntry> {
+        if (bundle == null || bundle.isEmpty) return emptyList()
+        return bundle.keySet().mapNotNull { key ->
+            when (val raw = bundle.get(key)) {
+                is String -> VirtualMetaEntry(key, VirtualMetaEntry.TYPE_STRING, raw)
+                is Int -> VirtualMetaEntry(key, VirtualMetaEntry.TYPE_INT, raw.toString())
+                is Boolean -> VirtualMetaEntry(key, VirtualMetaEntry.TYPE_BOOLEAN, raw.toString())
+                is Float -> VirtualMetaEntry(key, VirtualMetaEntry.TYPE_FLOAT, raw.toString())
+                is Long -> VirtualMetaEntry(key, VirtualMetaEntry.TYPE_LONG, raw.toString())
+                else -> null
+            }
+        }
+    }
 
     companion object {
         const val CODE_APK_MISSING = "ENG_PKG_MISSING"

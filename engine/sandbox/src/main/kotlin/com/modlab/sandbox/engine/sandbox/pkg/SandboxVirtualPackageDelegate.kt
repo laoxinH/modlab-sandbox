@@ -1,5 +1,6 @@
 package com.modlab.sandbox.engine.sandbox.pkg
 
+import android.annotation.SuppressLint
 import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.ActivityInfo
@@ -8,6 +9,7 @@ import android.content.pm.PackageInfo
 import android.content.pm.ProviderInfo
 import android.content.pm.ResolveInfo
 import android.content.pm.ServiceInfo
+import android.os.Bundle
 import com.modlab.sandbox.core.model.VirtualApp
 import com.modlab.sandbox.engine.binder.proxies.VirtualPackageDelegate
 import com.modlab.sandbox.engine.sandbox.path.SandboxPathLayout
@@ -20,6 +22,7 @@ class SandboxVirtualPackageDelegate(
     private val resolver: VirtualComponentResolver,
     private val pathLayout: SandboxPathLayout? = null,
     private val userId: Int = VirtualApp.DEFAULT_USER_ID,
+    private val hostUid: Int = 0,
 ) : VirtualPackageDelegate {
     override fun resolvePackageQuery(methodName: String, packageName: String, args: Array<Any?>): Any? {
         val record = packageStore.get(packageName, userId) ?: return null
@@ -87,6 +90,15 @@ class SandboxVirtualPackageDelegate(
         dataDir = pathLayout?.dataDir(record.userId, record.packageName) ?: record.nativeLibDir
         deviceProtectedDataDir = pathLayout?.deDataDir(record.userId, record.packageName) ?: dataDir
         targetSdkVersion = record.targetSdkVersion
+        minSdkVersion = record.minSdkVersion
+        theme = record.theme
+        flags = record.flags
+        icon = record.icon
+        labelRes = record.labelRes
+        metaData = record.metaData.toAndroidBundle()
+        if (hostUid > 0) {
+            uid = hostUid
+        }
         enabled = true
     }
 
@@ -114,6 +126,7 @@ class SandboxVirtualPackageDelegate(
             .toTypedArray()
     }
 
+    @SuppressLint("WrongConstant")
     fun toActivityInfo(component: VirtualComponentRecord, appInfo: ApplicationInfo): ActivityInfo =
         ActivityInfo().apply {
             packageName = component.packageName
@@ -121,6 +134,16 @@ class SandboxVirtualPackageDelegate(
             processName = component.processName
             exported = component.exported
             permission = component.permission
+            theme = component.theme
+            flags = component.flags
+            launchMode = component.launchMode
+            configChanges = component.configChanges
+            softInputMode = component.softInputMode
+            screenOrientation = component.screenOrientation
+            taskAffinity = component.taskAffinity
+            icon = component.icon
+            labelRes = component.labelRes
+            metaData = component.metaData.toAndroidBundle()
             applicationInfo = appInfo
             enabled = true
         }
@@ -131,6 +154,10 @@ class SandboxVirtualPackageDelegate(
         processName = component.processName
         exported = component.exported
         permission = component.permission
+        flags = component.flags
+        icon = component.icon
+        labelRes = component.labelRes
+        metaData = component.metaData.toAndroidBundle()
         applicationInfo = appInfo
         enabled = true
     }
@@ -142,9 +169,31 @@ class SandboxVirtualPackageDelegate(
             processName = component.processName
             exported = component.exported
             authority = component.authorities.joinToString(separator = ";")
+            flags = component.flags
+            icon = component.icon
+            labelRes = component.labelRes
+            grantUriPermissions = component.grantUriPermissions
+            initOrder = component.initOrder
+            multiprocess = component.multiprocess
+            metaData = component.metaData.toAndroidBundle()
             applicationInfo = appInfo
             enabled = true
         }
+
+    private fun List<VirtualMetaEntry>.toAndroidBundle(): Bundle? {
+        if (isEmpty()) return null
+        val bundle = Bundle()
+        for (entry in this) {
+            when (entry.type) {
+                VirtualMetaEntry.TYPE_STRING -> bundle.putString(entry.key, entry.value)
+                VirtualMetaEntry.TYPE_INT -> entry.value.toIntOrNull()?.let { bundle.putInt(entry.key, it) }
+                VirtualMetaEntry.TYPE_BOOLEAN -> bundle.putBoolean(entry.key, entry.value.toBoolean())
+                VirtualMetaEntry.TYPE_FLOAT -> entry.value.toFloatOrNull()?.let { bundle.putFloat(entry.key, it) }
+                VirtualMetaEntry.TYPE_LONG -> entry.value.toLongOrNull()?.let { bundle.putLong(entry.key, it) }
+            }
+        }
+        return bundle
+    }
 
     private fun toResolveInfo(component: VirtualComponentRecord, appInfo: ApplicationInfo): ResolveInfo =
         ResolveInfo().apply {

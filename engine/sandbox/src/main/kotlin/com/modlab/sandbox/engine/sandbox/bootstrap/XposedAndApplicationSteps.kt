@@ -3,11 +3,13 @@ package com.modlab.sandbox.engine.sandbox.bootstrap
 import android.app.Application
 import android.content.Context
 import android.content.pm.ProviderInfo
+import android.os.Bundle
 import com.modlab.sandbox.core.common.reflection.HiddenApiReflector
 import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.core.error.EngineError
 import com.modlab.sandbox.core.error.runCatchingResult
 import com.modlab.sandbox.engine.sandbox.pkg.VirtualComponentKind
+import com.modlab.sandbox.engine.sandbox.pkg.VirtualMetaEntry
 import com.modlab.sandbox.engine.xposed.GuestModuleLoadRequest
 import com.modlab.sandbox.engine.xposed.ModuleLoadReport
 import com.modlab.sandbox.engine.xposed.XposedRuntimeEngine
@@ -122,6 +124,7 @@ class DefaultGuestApplicationLauncher(
     private fun buildProviderInfos(environment: GuestEnvironment): List<ProviderInfo> =
         environment.packageRecord.components
             .filter { it.kind == VirtualComponentKind.PROVIDER }
+            .sortedByDescending { it.initOrder }
             .map { component ->
                 ProviderInfo().apply {
                     packageName = component.packageName
@@ -129,10 +132,32 @@ class DefaultGuestApplicationLauncher(
                     processName = component.processName
                     exported = component.exported
                     authority = component.authorities.joinToString(separator = ";")
+                    flags = component.flags
+                    icon = component.icon
+                    labelRes = component.labelRes
+                    grantUriPermissions = component.grantUriPermissions
+                    initOrder = component.initOrder
+                    multiprocess = component.multiprocess
+                    metaData = component.metaData.toProviderMetaBundle()
                     applicationInfo = environment.applicationInfo
                     enabled = true
                 }
             }
+
+    private fun List<VirtualMetaEntry>.toProviderMetaBundle(): Bundle? {
+        if (isEmpty()) return null
+        val bundle = Bundle()
+        for (entry in this) {
+            when (entry.type) {
+                VirtualMetaEntry.TYPE_STRING -> bundle.putString(entry.key, entry.value)
+                VirtualMetaEntry.TYPE_INT -> entry.value.toIntOrNull()?.let { bundle.putInt(entry.key, it) }
+                VirtualMetaEntry.TYPE_BOOLEAN -> bundle.putBoolean(entry.key, entry.value.toBoolean())
+                VirtualMetaEntry.TYPE_FLOAT -> entry.value.toFloatOrNull()?.let { bundle.putFloat(entry.key, it) }
+                VirtualMetaEntry.TYPE_LONG -> entry.value.toLongOrNull()?.let { bundle.putLong(entry.key, it) }
+            }
+        }
+        return bundle
+    }
 
     private fun invokeInstallContentProviders(application: Application, providers: List<ProviderInfo>): Int {
         val atClass = (reflector.findClass(ACTIVITY_THREAD_CLASS) as? AppResult.Success)?.data

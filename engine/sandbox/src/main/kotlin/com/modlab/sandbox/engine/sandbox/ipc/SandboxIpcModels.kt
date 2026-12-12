@@ -1,12 +1,7 @@
 package com.modlab.sandbox.engine.sandbox.ipc
 
-import com.modlab.sandbox.core.model.ModuleScope
-import com.modlab.sandbox.core.model.ModuleSource
 import com.modlab.sandbox.core.model.VirtualApp
-import com.modlab.sandbox.core.model.XposedModule
-import com.modlab.sandbox.engine.sandbox.pkg.VirtualComponentKind
 import com.modlab.sandbox.engine.sandbox.pkg.VirtualComponentRecord
-import com.modlab.sandbox.engine.sandbox.pkg.VirtualIntentFilter
 import com.modlab.sandbox.engine.sandbox.pkg.VirtualPackageRecord
 import com.modlab.sandbox.engine.sandbox.process.StubComponentNames
 import kotlinx.serialization.Serializable
@@ -56,6 +51,9 @@ object SandboxIpcContract {
 }
 
 @Serializable
+data class VirtualMetaEntryDto(val key: String, val type: String, val value: String)
+
+@Serializable
 data class IntentFilterDto(
     val actions: List<String> = emptyList(),
     val categories: List<String> = emptyList(),
@@ -74,6 +72,19 @@ data class VirtualComponentDto(
     val permission: String? = null,
     val authorities: List<String> = emptyList(),
     val intentFilters: List<IntentFilterDto> = emptyList(),
+    val theme: Int = 0,
+    val flags: Int = 0,
+    val launchMode: Int = 0,
+    val configChanges: Int = 0,
+    val softInputMode: Int = 0,
+    val screenOrientation: Int = VirtualComponentRecord.SCREEN_ORIENTATION_UNSPECIFIED,
+    val taskAffinity: String? = null,
+    val icon: Int = 0,
+    val labelRes: Int = 0,
+    val grantUriPermissions: Boolean = false,
+    val initOrder: Int = 0,
+    val multiprocess: Boolean = false,
+    val metaData: List<VirtualMetaEntryDto> = emptyList(),
 )
 
 @Serializable
@@ -89,6 +100,12 @@ data class VirtualPackageDto(
     val applicationClassName: String? = null,
     val appComponentFactory: String? = null,
     val targetSdkVersion: Int = VirtualPackageRecord.DEFAULT_TARGET_SDK,
+    val minSdkVersion: Int = VirtualPackageRecord.DEFAULT_MIN_SDK,
+    val theme: Int = 0,
+    val flags: Int = 0,
+    val icon: Int = 0,
+    val labelRes: Int = 0,
+    val metaData: List<VirtualMetaEntryDto> = emptyList(),
     val components: List<VirtualComponentDto> = emptyList(),
 )
 
@@ -142,104 +159,4 @@ data class GuestTelemetryPayload(
     val activeBinderProxyCount: Int,
     val xposedReady: Boolean,
     val loadedModulePackages: List<String> = emptyList(),
-)
-
-fun VirtualPackageRecord.toDto(): VirtualPackageDto = VirtualPackageDto(
-    packageName = packageName,
-    label = label,
-    versionName = versionName,
-    versionCode = versionCode,
-    userId = userId,
-    baseApkPath = baseApkPath,
-    splitApkPaths = splitApkPaths,
-    nativeLibDir = nativeLibDir,
-    applicationClassName = applicationClassName,
-    appComponentFactory = appComponentFactory,
-    targetSdkVersion = targetSdkVersion,
-    components = components.map { c ->
-        VirtualComponentDto(
-            packageName = c.packageName,
-            className = c.className,
-            kind = c.kind.name,
-            processName = c.processName,
-            exported = c.exported,
-            permission = c.permission,
-            authorities = c.authorities,
-            intentFilters = c.intentFilters.map { f ->
-                IntentFilterDto(
-                    actions = f.actions.toList(),
-                    categories = f.categories.toList(),
-                    schemes = f.schemes.toList(),
-                    mimeTypes = f.mimeTypes.toList(),
-                    authorities = f.authorities.toList(),
-                )
-            },
-        )
-    },
-)
-
-fun VirtualPackageDto.toDomain(): VirtualPackageRecord = VirtualPackageRecord(
-    packageName = packageName,
-    label = label,
-    versionName = versionName,
-    versionCode = versionCode,
-    userId = userId,
-    baseApkPath = baseApkPath,
-    splitApkPaths = splitApkPaths,
-    nativeLibDir = nativeLibDir,
-    applicationClassName = applicationClassName,
-    appComponentFactory = appComponentFactory,
-    targetSdkVersion = targetSdkVersion,
-    components = components.map { c ->
-        VirtualComponentRecord(
-            packageName = c.packageName,
-            className = c.className,
-            kind = VirtualComponentKind.entries.firstOrNull { it.name == c.kind } ?: VirtualComponentKind.ACTIVITY,
-            processName = c.processName,
-            exported = c.exported,
-            permission = c.permission,
-            authorities = c.authorities,
-            intentFilters = c.intentFilters.map { f ->
-                VirtualIntentFilter(
-                    actions = f.actions.toSet(),
-                    categories = f.categories.toSet(),
-                    schemes = f.schemes.toSet(),
-                    mimeTypes = f.mimeTypes.toSet(),
-                    authorities = f.authorities.toSet(),
-                )
-            },
-        )
-    },
-)
-
-fun XposedModule.toDto(): XposedModuleDto = XposedModuleDto(
-    packageName = packageName,
-    name = name,
-    versionName = versionName,
-    apiVersion = apiVersion,
-    source = source.name,
-    apkPath = apkPath,
-    isEnabled = isEnabled,
-)
-
-fun XposedModuleDto.toDomain(): XposedModule = XposedModule(
-    packageName = packageName,
-    name = name,
-    versionName = versionName,
-    apiVersion = apiVersion,
-    source = ModuleSource.entries.firstOrNull { it.name == source } ?: ModuleSource.LOCAL_IMPORTED,
-    apkPath = apkPath,
-    isEnabled = isEnabled,
-)
-
-fun ModuleScope.toDto(): ModuleScopeDto = ModuleScopeDto(
-    modulePackageName = modulePackageName,
-    targetPackageName = targetPackageName,
-    userId = userId,
-)
-
-fun ModuleScopeDto.toDomain(): ModuleScope = ModuleScope(
-    modulePackageName = modulePackageName,
-    targetPackageName = targetPackageName,
-    userId = userId,
 )
