@@ -43,25 +43,32 @@ fun interface PageAlignmentProbe {
 
 class AndroidPageAlignmentProbe(
     private val nativeLibDirsProvider: () -> List<File>,
+    private val apkFilesProvider: () -> List<File> = { emptyList() },
     private val extractor: NativeLibExtractor = NativeLibExtractor(),
+    private val pageSizeProvider: () -> Long = {
+        runCatchingResult { Os.sysconf(OsConstants._SC_PAGESIZE) }
+            .let { result -> (result as? AppResult.Success)?.data ?: NativeLibExtractor.PAGE_SIZE_16KB }
+    },
 ) : PageAlignmentProbe {
     override fun inspect(): PageAlignmentProbeResult {
-        val pageSize = readSystemPageSize()
-        val report: PageAlignmentReport = extractor.inspectDirectoryAlignment(nativeLibDirsProvider())
-        val aligned =
-            report.all16KbAligned && (pageSize >= NativeLibExtractor.PAGE_SIZE_16KB || report.checkedLibraryCount > 0)
+        val pageSize = pageSizeProvider()
+        val dirReport: PageAlignmentReport = extractor.inspectDirectoryAlignment(nativeLibDirsProvider())
+        val report = if (dirReport.checkedLibraryCount > 0) {
+            dirReport
+        } else {
+            extractor.inspectApkArchiveAlignment(apkFilesProvider())
+        }
+        val aligned = if (report.checkedLibraryCount > 0) {
+            report.all16KbAligned
+        } else {
+            pageSize >= NativeLibExtractor.PAGE_SIZE_16KB
+        }
         return PageAlignmentProbeResult(
             systemPageSizeBytes = pageSize,
             is16KbAligned = aligned,
             checkedLibraryCount = report.checkedLibraryCount,
             unalignedLibraries = report.unalignedLibraries,
         )
-    }
-
-    private fun readSystemPageSize(): Long = runCatchingResult {
-        Os.sysconf(OsConstants._SC_PAGESIZE)
-    }.let { result ->
-        (result as? AppResult.Success)?.data ?: NativeLibExtractor.PAGE_SIZE_16KB
     }
 }
 

@@ -50,9 +50,9 @@ internal fun EngineHealthSnapshot.toDiagnosticMetrics(): List<DiagnosticMetricIt
     ),
     DiagnosticMetricItem(
         id = DiagnosticMetricId.PAGE_SIZE_16KB,
-        title = "16KB Page Size 对齐",
+        title = "APK 16KB 对齐状态",
         valueLabel = if (isPageSize16KbAligned) "已对齐" else "未对齐",
-        supportingText = "Android 15–17+ arm64-v8a ELF LOAD 段对齐校验",
+        supportingText = "校验 APK 内 arm64-v8a ELF LOAD 段对齐（设备当前系统页大小 4KB / 16KB 见诊断 JSON）",
         isHealthy = isPageSize16KbAligned,
     ),
     DiagnosticMetricItem(

@@ -125,6 +125,13 @@ object SandboxEngineModule {
         nativeLibDirsProvider = {
             listOfNotNull(context.applicationInfo.nativeLibraryDir?.let(::File))
         },
+        apkFilesProvider = {
+            val appInfo = context.applicationInfo
+            buildList {
+                appInfo.sourceDir?.let { add(File(it)) }
+                appInfo.splitSourceDirs?.forEach { add(File(it)) }
+            }
+        },
         extractor = extractor,
     )
 

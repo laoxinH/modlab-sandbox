@@ -16,6 +16,12 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 class ModLabEngineDiagnosticsProviderTest {
     private val json = Json { ignoreUnknownKeys = false }
@@ -128,6 +134,77 @@ class ModLabEngineDiagnosticsProviderTest {
         assertEquals(1, decoded.activeSlotCount)
         assertEquals("com.example.active", decoded.activeSlots.single().packageName)
         assertEquals(8842, decoded.activeSlots.single().pid)
+    }
+
+    @Test
+    fun `AndroidPageAlignmentProbe falls back to APK ZIP when nativeLibraryDir is empty on 4KB kernel`(
+        @TempDir tempDir: File,
+    ) {
+        val emptyLibDir = File(tempDir, "empty_lib").apply { mkdirs() }
+        val alignedApk = File(tempDir, "host-aligned.apk")
+        createApkZip(
+            alignedApk,
+            mapOf(
+                "lib/arm64-v8a/libmodlab_io.so" to buildArm64Elf(16_384L),
+                "lib/arm64-v8a/libmodlab_xposed.so" to buildArm64Elf(16_384L),
+            ),
+        )
+        val okProbe = AndroidPageAlignmentProbe(
+            nativeLibDirsProvider = { listOf(emptyLibDir) },
+            apkFilesProvider = { listOf(alignedApk) },
+            pageSizeProvider = { 4_096L },
+        )
+        val okResult = okProbe.inspect()
+        assertEquals(4_096L, okResult.systemPageSizeBytes)
+        assertTrue(okResult.is16KbAligned)
+        assertEquals(2, okResult.checkedLibraryCount)
+        assertTrue(okResult.unalignedLibraries.isEmpty())
+
+        val unalignedApk = File(tempDir, "host-4k.apk")
+        createApkZip(
+            unalignedApk,
+            mapOf(
+                "lib/arm64-v8a/libmodlab_io.so" to buildArm64Elf(16_384L),
+                "lib/arm64-v8a/lib4k.so" to buildArm64Elf(4_096L),
+            ),
+        )
+        val badProbe = AndroidPageAlignmentProbe(
+            nativeLibDirsProvider = { listOf(emptyLibDir) },
+            apkFilesProvider = { listOf(unalignedApk) },
+            pageSizeProvider = { 4_096L },
+        )
+        val badResult = badProbe.inspect()
+        assertEquals(4_096L, badResult.systemPageSizeBytes)
+        assertFalse(badResult.is16KbAligned)
+        assertEquals(2, badResult.checkedLibraryCount)
+        assertEquals(listOf("lib4k.so"), badResult.unalignedLibraries)
+    }
+
+    private fun createApkZip(dest: File, entries: Map<String, ByteArray>) {
+        ZipOutputStream(dest.outputStream()).use { zos ->
+            entries.forEach { (name, bytes) ->
+                zos.putNextEntry(ZipEntry(name))
+                zos.write(bytes)
+                zos.closeEntry()
+            }
+        }
+    }
+
+    private fun buildArm64Elf(pageAlign: Long): ByteArray {
+        val buf = ByteBuffer.allocate(64 + 56).order(ByteOrder.LITTLE_ENDIAN)
+        buf.put(0, 0x7F)
+        buf.put(1, 'E'.code.toByte())
+        buf.put(2, 'L'.code.toByte())
+        buf.put(3, 'F'.code.toByte())
+        buf.put(4, 2)
+        buf.put(5, 1)
+        buf.putShort(18, 183)
+        buf.putLong(32, 64L)
+        buf.putShort(54, 56)
+        buf.putShort(56, 1)
+        buf.putInt(64, 1)
+        buf.putLong(64 + 48, pageAlign)
+        return buf.array()
     }
 
     private fun fakeIoClient(status: NativeIoStatus): NativeIoEngineClient = object : NativeIoEngineClient {

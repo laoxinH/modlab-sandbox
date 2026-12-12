@@ -5,6 +5,7 @@ import com.modlab.sandbox.core.error.EngineError
 import com.modlab.sandbox.engine.sandbox.path.SandboxPathLayout
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -66,6 +67,23 @@ class NativeLibExtractor {
         )
     }
 
+    /**
+     * Streams ELF64 `PT_LOAD` program headers directly from arm64-v8a `.so` entries inside
+     * installed base/split APK ZIP archives without extracting libraries to disk (`extractNativeLibs=false`).
+     */
+    fun inspectApkArchiveAlignment(apkFiles: List<File>): PageAlignmentReport {
+        val checkedNames = LinkedHashSet<String>()
+        val unaligned = LinkedHashSet<String>()
+        apkFiles.filter { it.isFile && it.canRead() }.forEach { apk ->
+            inspectSingleApkArchive(apk, checkedNames, unaligned)
+        }
+        return PageAlignmentReport(
+            checkedLibraryCount = checkedNames.size,
+            all16KbAligned = unaligned.isEmpty(),
+            unalignedLibraries = unaligned.sorted(),
+        )
+    }
+
     fun isElf16KbAligned(file: File): Boolean {
         if (!file.isFile || file.length() < ELF64_HEADER_SIZE) return false
         return try {
@@ -75,6 +93,12 @@ class NativeLibExtractor {
         } catch (_: IOException) {
             false
         }
+    }
+
+    internal fun isElf16KbAligned(stream: InputStream): Boolean = try {
+        checkElf64LoadSegmentsStream(stream)
+    } catch (_: IOException) {
+        false
     }
 
     private fun performExtraction(
@@ -166,6 +190,85 @@ class NativeLibExtractor {
         val unaligned = mutableListOf<String>()
     }
 
+    private fun inspectSingleApkArchive(apk: File, checkedNames: MutableSet<String>, unaligned: MutableSet<String>) {
+        try {
+            ZipFile(apk).use { zip ->
+                val entries = zip.entries()
+                while (entries.hasMoreElements()) {
+                    val entry = entries.nextElement()
+                    val soName = arm64LibraryNameOrNull(entry) ?: continue
+                    checkedNames.add(soName)
+                    val aligned = zip.getInputStream(entry).use { input -> isElf16KbAligned(input) }
+                    if (!aligned) unaligned.add(soName)
+                }
+            }
+        } catch (_: IOException) {
+            // Skip unreadable or non-ZIP inputs without crashing diagnostics probes.
+        }
+    }
+
+    private fun arm64LibraryNameOrNull(entry: java.util.zip.ZipEntry): String? {
+        if (entry.isDirectory || !entry.name.startsWith(ARM64_LIB_PREFIX) || !entry.name.endsWith(".so")) {
+            return null
+        }
+        val soName = entry.name.removePrefix(ARM64_LIB_PREFIX)
+        return soName.takeIf { it.isNotEmpty() && !it.contains('/') && !it.contains("..") }
+    }
+
+    private fun checkElf64LoadSegmentsStream(stream: InputStream): Boolean {
+        val headerBytes = ByteArray(ELF64_HEADER_SIZE)
+        if (!readFullyOrFalse(stream, headerBytes) || !isArm64Elf64Header(headerBytes)) return false
+
+        val header = ByteBuffer.wrap(headerBytes).order(ByteOrder.LITTLE_ENDIAN)
+        val phOff = header.getLong(ELF_PHOFF_OFFSET)
+        val phEntSize = header.getShort(ELF_PHENTSIZE_OFFSET).toInt() and USHORT_MASK
+        val phNum = header.getShort(ELF_PHNUM_OFFSET).toInt() and USHORT_MASK
+        val tableBytes = phEntSize.toLong() * phNum
+        val validLayout = phNum > 0 &&
+            phEntSize >= ELF64_PHDR_MIN_SIZE &&
+            phOff >= ELF64_HEADER_SIZE &&
+            tableBytes <= MAX_PHDR_TABLE_BYTES
+        return validLayout &&
+            skipExact(stream, phOff - ELF64_HEADER_SIZE) &&
+            verifyProgramHeadersFromStream(stream, phEntSize, phNum)
+    }
+
+    private fun verifyProgramHeadersFromStream(stream: InputStream, phEntSize: Int, phNum: Int): Boolean {
+        val phBytes = ByteArray(phEntSize)
+        var loadCount = 0
+        for (index in 0 until phNum) {
+            if (!readFullyOrFalse(stream, phBytes)) return false
+            val buf = ByteBuffer.wrap(phBytes).order(ByteOrder.LITTLE_ENDIAN)
+            if (buf.getInt(0) == PT_LOAD) {
+                loadCount++
+                if (buf.getLong(ELF64_PHDR_ALIGN_OFFSET) < PAGE_SIZE_16KB) return false
+            }
+        }
+        return loadCount > 0
+    }
+
+    private fun readFullyOrFalse(stream: InputStream, buffer: ByteArray): Boolean {
+        var offset = 0
+        while (offset < buffer.size) {
+            val read = stream.read(buffer, offset, buffer.size - offset)
+            if (read < 0) return false
+            offset += read
+        }
+        return true
+    }
+
+    private fun skipExact(stream: InputStream, byteCount: Long): Boolean {
+        var remaining = byteCount
+        val scratch = ByteArray(SKIP_BUFFER_SIZE)
+        while (remaining > 0L) {
+            val chunk = minOf(remaining, scratch.size.toLong()).toInt()
+            val read = stream.read(scratch, 0, chunk)
+            if (read < 0) return false
+            remaining -= read
+        }
+        return true
+    }
+
     private fun checkElf64LoadSegments(raf: RandomAccessFile): Boolean {
         val headerBytes = ByteArray(ELF64_HEADER_SIZE)
         raf.readFully(headerBytes)
@@ -237,5 +340,7 @@ class NativeLibExtractor {
         private const val EM_AARCH64 = 183
         private const val PT_LOAD = 1
         private const val USHORT_MASK = 0xFFFF
+        private const val MAX_PHDR_TABLE_BYTES = 1_048_576L
+        private const val SKIP_BUFFER_SIZE = 4096
     }
 }

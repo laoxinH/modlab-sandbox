@@ -66,6 +66,36 @@ class NativeLibExtractorTest {
         assertTrue(extraction.all16KbAligned)
     }
 
+    @Test
+    fun `inspectApkArchiveAlignment streams ELF LOAD alignment directly from APK ZIP`(@TempDir tempDir: File) {
+        val alignedApk = File(tempDir, "aligned.apk")
+        createZip(
+            alignedApk,
+            mapOf(
+                "lib/arm64-v8a/libmodlab_io.so" to buildMinimalArm64Elf(pageAlign = 16_384L),
+                "lib/arm64-v8a/libmodlab_xposed.so" to buildMinimalArm64Elf(pageAlign = 16_384L),
+                "classes.dex" to byteArrayOf(1, 2, 3),
+            ),
+        )
+        val okReport = extractor.inspectApkArchiveAlignment(listOf(alignedApk))
+        assertEquals(2, okReport.checkedLibraryCount)
+        assertTrue(okReport.all16KbAligned)
+        assertTrue(okReport.unalignedLibraries.isEmpty())
+
+        val mixedApk = File(tempDir, "mixed.apk")
+        createZip(
+            mixedApk,
+            mapOf(
+                "lib/arm64-v8a/libok.so" to buildMinimalArm64Elf(pageAlign = 16_384L),
+                "lib/arm64-v8a/lib4k.so" to buildMinimalArm64Elf(pageAlign = 4_096L),
+            ),
+        )
+        val badReport = extractor.inspectApkArchiveAlignment(listOf(mixedApk))
+        assertEquals(2, badReport.checkedLibraryCount)
+        assertFalse(badReport.all16KbAligned)
+        assertEquals(listOf("lib4k.so"), badReport.unalignedLibraries)
+    }
+
     private fun createZip(dest: File, entries: Map<String, ByteArray>) {
         ZipOutputStream(dest.outputStream()).use { zos ->
             entries.forEach { (name, bytes) ->
