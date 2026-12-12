@@ -1,0 +1,64 @@
+package com.modlab.sandbox.engine.binder
+
+import android.os.LocaleList
+import com.modlab.sandbox.engine.binder.proxies.LocaleManagerProxy
+import io.mockk.mockk
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertSame
+import org.junit.jupiter.api.Test
+
+class LocaleManagerProxyTest {
+    interface FakeILocaleManager {
+        fun setApplicationLocales(appPackageName: String, userId: Int, locales: LocaleList?, fromDelegate: Boolean)
+
+        fun getApplicationLocales(appPackageName: String, userId: Int): LocaleList?
+    }
+
+    @Test
+    fun `LocaleManagerProxy isolates guest per-app locales without invoking system CHANGE_CONFIGURATION`() {
+        val context = BinderContext(
+            hostPackageName = "com.modlab.sandbox",
+            guestPackageName = "tv.danmaku.bili",
+        )
+        var setForwarded = false
+        var queriedPkg: String? = null
+        val fallbackLocales = mockk<LocaleList>(relaxed = true)
+        val guestLocales = mockk<LocaleList>(relaxed = true)
+
+        val target = object : FakeILocaleManager {
+            override fun setApplicationLocales(
+                appPackageName: String,
+                userId: Int,
+                locales: LocaleList?,
+                fromDelegate: Boolean,
+            ) {
+                setForwarded = true
+            }
+
+            override fun getApplicationLocales(appPackageName: String, userId: Int): LocaleList {
+                queriedPkg = appPackageName
+                return fallbackLocales
+            }
+        }
+        val proxy = LocaleManagerProxy(context, ServiceManagerHook.Default)
+        val invoke = AbstractBinderProxy::class.java.getDeclaredMethod(
+            "invokeOnTarget",
+            Any::class.java,
+            Any::class.java,
+            java.lang.reflect.Method::class.java,
+            Array<Any?>::class.java,
+        ).apply { isAccessible = true }
+        val rawProxy = java.lang.reflect.Proxy.newProxyInstance(
+            javaClass.classLoader,
+            arrayOf(FakeILocaleManager::class.java),
+        ) { p, m, args -> invoke.invoke(proxy, target, p, m, args) } as FakeILocaleManager
+
+        assertSame(fallbackLocales, rawProxy.getApplicationLocales("tv.danmaku.bili", 0))
+        assertEquals("com.modlab.sandbox", queriedPkg)
+
+        rawProxy.setApplicationLocales("tv.danmaku.bili", 0, guestLocales, false)
+        assertFalse(setForwarded)
+        assertSame(guestLocales, rawProxy.getApplicationLocales("tv.danmaku.bili", 0))
+    }
+}

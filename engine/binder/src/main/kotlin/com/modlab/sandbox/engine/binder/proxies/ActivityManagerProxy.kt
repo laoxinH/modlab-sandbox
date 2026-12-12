@@ -11,6 +11,7 @@ import com.modlab.sandbox.engine.binder.BinderReflection
 import com.modlab.sandbox.engine.binder.InvocationContext
 import com.modlab.sandbox.engine.binder.MethodInterceptor
 import com.modlab.sandbox.engine.binder.RewriteArgsInterceptor
+import com.modlab.sandbox.engine.binder.RewriteOptions
 import com.modlab.sandbox.engine.binder.ServiceManagerHook
 
 /**
@@ -69,17 +70,24 @@ class ActivityManagerProxy(
     }
 
     private fun interceptIntentDispatch(invocation: InvocationContext): Any? {
-        invocation.rewriteArgs()
         val delegate = intentDelegate
+        var anyIntentRewrittenByDelegate = false
         if (delegate != null) {
             for (index in invocation.args.indices) {
                 val intent = invocation.args[index] as? Intent ?: continue
                 val mapped = delegate.rewriteIntent(invocation.method.name, intent)
                 if (mapped != null) {
                     invocation.args[index] = mapped
+                    anyIntentRewrittenByDelegate = true
                 }
             }
         }
+        val options = if (anyIntentRewrittenByDelegate) {
+            RewriteOptions.PACKAGE_AND_ATTRIBUTION_ONLY
+        } else {
+            RewriteOptions.DEFAULT
+        }
+        invocation.rewriteArgs(options)
         return invocation.proceed()
     }
 

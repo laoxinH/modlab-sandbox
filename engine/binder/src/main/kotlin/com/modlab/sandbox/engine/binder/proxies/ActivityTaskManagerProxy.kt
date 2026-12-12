@@ -11,6 +11,7 @@ import com.modlab.sandbox.engine.binder.BinderReflection
 import com.modlab.sandbox.engine.binder.InvocationContext
 import com.modlab.sandbox.engine.binder.MethodInterceptor
 import com.modlab.sandbox.engine.binder.RewriteArgsInterceptor
+import com.modlab.sandbox.engine.binder.RewriteOptions
 import com.modlab.sandbox.engine.binder.ServiceManagerHook
 
 /**
@@ -57,11 +58,11 @@ class ActivityTaskManagerProxy(
     }
 
     private fun interceptStartActivity(invocation: InvocationContext): Any? {
-        invocation.rewriteArgs()
         val delegate = startIntentDelegate
         if (delegate != null) {
             applyIntentDelegate(invocation.args, invocation.method.name, delegate)
         }
+        invocation.rewriteArgs(RewriteOptions.PACKAGE_AND_ATTRIBUTION_ONLY)
         return invocation.proceed()
     }
 

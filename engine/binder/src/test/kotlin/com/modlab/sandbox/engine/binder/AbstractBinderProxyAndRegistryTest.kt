@@ -13,6 +13,7 @@ import com.modlab.sandbox.engine.binder.proxies.ConnectivityManagerProxy
 import com.modlab.sandbox.engine.binder.proxies.ContentProviderProxy
 import com.modlab.sandbox.engine.binder.proxies.ContentServiceProxy
 import com.modlab.sandbox.engine.binder.proxies.JobSchedulerProxy
+import com.modlab.sandbox.engine.binder.proxies.LocaleManagerProxy
 import com.modlab.sandbox.engine.binder.proxies.NotificationManagerProxy
 import com.modlab.sandbox.engine.binder.proxies.PackageManagerProxy
 import com.modlab.sandbox.engine.binder.proxies.PermissionManagerProxy
@@ -199,6 +200,7 @@ class AbstractBinderProxyAndRegistryTest {
             ConnectivityManagerProxy.SERVICE_NAME,
             UriGrantsManagerProxy.SERVICE_NAME,
             ShortcutManagerProxy.SERVICE_NAME,
+            LocaleManagerProxy.SERVICE_NAME,
             ActivityThreadHandlerProxy.SERVICE_NAME,
         )
 
