@@ -1,0 +1,186 @@
+package com.modlab.sandbox.engine.binder.proxies
+
+import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.os.Handler
+import android.os.IBinder
+import android.os.Message
+import com.modlab.sandbox.core.error.AppResult
+import com.modlab.sandbox.core.error.EngineError
+import com.modlab.sandbox.engine.binder.ActivityLaunchCallback
+import com.modlab.sandbox.engine.binder.BinderContext
+import com.modlab.sandbox.engine.binder.BinderErrorCodes
+import com.modlab.sandbox.engine.binder.BinderHookResult
+import com.modlab.sandbox.engine.binder.BinderProxyState
+import com.modlab.sandbox.engine.binder.LaunchActivityEvent
+import com.modlab.sandbox.engine.binder.LaunchActivityResolution
+import io.mockk.mockk
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertInstanceOf
+import org.junit.jupiter.api.Assertions.assertSame
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+
+class ActivityThreadHandlerProxyTest {
+    private val diagnostics = mutableListOf<EngineError.Binder>()
+    private val context = BinderContext(
+        hostPackageName = "com.modlab.sandbox",
+        guestPackageName = "com.example.guest",
+        onDiagnostic = diagnostics::add,
+    )
+
+    private class FakeLaunchItem(var intent: Intent?, var info: ActivityInfo?, val token: IBinder?)
+
+    private class FakeClientTransaction(val launchItem: FakeLaunchItem?)
+
+    private class FakeHandlerAdapter(
+        private val handlerResult: AppResult<Handler>,
+        var installedCallback: Handler.Callback? = null,
+        private val executeWhat: Int = 159,
+    ) : ActivityThreadHandlerAdapter {
+        val requeuedMessages = mutableListOf<Message>()
+
+        override fun resolveMainHandler(): AppResult<Handler> = handlerResult
+
+        override fun resolveExecuteTransactionWhat(): Int = executeWhat
+
+        override fun getHandlerCallback(handler: Handler): AppResult<Handler.Callback?> =
+            AppResult.Success(installedCallback)
+
+        override fun setHandlerCallback(handler: Handler, callback: Handler.Callback?): AppResult<Unit> {
+            installedCallback = callback
+            return AppResult.Success(Unit)
+        }
+
+        override fun extractLaunchActivityItem(clientTransaction: Any): Any? =
+            (clientTransaction as? FakeClientTransaction)?.launchItem
+
+        override fun readLaunchEvent(clientTransaction: Any, launchItem: Any): LaunchActivityEvent {
+            val item = launchItem as FakeLaunchItem
+            return LaunchActivityEvent(item.intent, item.info, item.token)
+        }
+
+        override fun applyRewrite(launchItem: Any, intent: Intent?, activityInfo: ActivityInfo?): AppResult<Unit> {
+            val item = launchItem as FakeLaunchItem
+            if (intent != null) item.intent = intent
+            if (activityInfo != null) item.info = activityInfo
+            return AppResult.Success(Unit)
+        }
+
+        override fun requeueMessage(handler: Handler, message: Message): Boolean {
+            requeuedMessages += message
+            return true
+        }
+    }
+
+    @Test
+    fun `install hooks ActivityThread mH callback and handles Rewrite resolution`() {
+        val handler = mockk<Handler>()
+        val adapter = FakeHandlerAdapter(AppResult.Success(handler))
+        val stubIntent = mockk<Intent>()
+        val realIntent = mockk<Intent>()
+        val realInfo = mockk<ActivityInfo>()
+        val token = mockk<IBinder>()
+        val launchItem = FakeLaunchItem(stubIntent, null, token)
+
+        val proxy = ActivityThreadHandlerProxy(
+            binderContext = context,
+            handlerAdapter = adapter,
+            initialCallback = ActivityLaunchCallback { event ->
+                assertSame(stubIntent, event.intent)
+                assertSame(token, event.activityToken)
+                LaunchActivityResolution.Rewrite(realIntent, realInfo)
+            },
+        )
+
+        assertInstanceOf(BinderHookResult.Installed::class.java, proxy.install())
+        assertSame(proxy, adapter.installedCallback)
+
+        val message = mockMessage(what = 159, obj = FakeClientTransaction(launchItem))
+        assertFalse(proxy.handleMessage(message))
+        assertSame(realIntent, launchItem.intent)
+        assertSame(realInfo, launchItem.info)
+        assertTrue(adapter.requeuedMessages.isEmpty())
+    }
+
+    @Test
+    fun `DeferAndRequeue updates launch item requeues message and consumes current dispatch`() {
+        val handler = mockk<Handler>()
+        val adapter = FakeHandlerAdapter(AppResult.Success(handler))
+        val updatedIntent = mockk<Intent>()
+        val launchItem = FakeLaunchItem(mockk(), null, mockk())
+        val proxy = ActivityThreadHandlerProxy(
+            binderContext = context,
+            handlerAdapter = adapter,
+            initialCallback = ActivityLaunchCallback {
+                LaunchActivityResolution.DeferAndRequeue(updatedIntent = updatedIntent)
+            },
+        )
+        proxy.install()
+
+        val message = mockMessage(what = 159, obj = FakeClientTransaction(launchItem))
+        assertTrue(proxy.handleMessage(message))
+        assertSame(updatedIntent, launchItem.intent)
+        assertEquals(listOf(message), adapter.requeuedMessages)
+    }
+
+    @Test
+    fun `non transaction messages and PassThrough forward to previous Handler Callback`() {
+        val handler = mockk<Handler>()
+        val seenWhats = mutableListOf<Int>()
+        val previous = Handler.Callback { msg ->
+            seenWhats += msg.what
+            msg.what == 114
+        }
+        val adapter = FakeHandlerAdapter(AppResult.Success(handler), installedCallback = previous)
+        val proxy = ActivityThreadHandlerProxy(binderContext = context, handlerAdapter = adapter)
+        proxy.install()
+
+        val createServiceMsg = mockMessage(what = 114, obj = "service-data")
+        val launchMsg = mockMessage(what = 159, obj = FakeClientTransaction(FakeLaunchItem(mockk(), null, null)))
+
+        assertTrue(proxy.handleMessage(createServiceMsg))
+        assertFalse(proxy.handleMessage(launchMsg))
+        assertEquals(listOf(114, 159), seenWhats)
+    }
+
+    @Test
+    fun `callback exception and install failure report EngineError Binder without crashing`() {
+        val handler = mockk<Handler>()
+        val adapter = FakeHandlerAdapter(AppResult.Success(handler))
+        val proxy = ActivityThreadHandlerProxy(
+            binderContext = context,
+            handlerAdapter = adapter,
+            initialCallback = ActivityLaunchCallback { throw IllegalStateException("sandbox not ready") },
+        )
+        proxy.install()
+
+        val launchMsg = mockMessage(what = 159, obj = FakeClientTransaction(FakeLaunchItem(mockk(), null, null)))
+        assertFalse(proxy.handleMessage(launchMsg))
+        assertEquals(1, diagnostics.size)
+        assertEquals(BinderErrorCodes.LAUNCH_CALLBACK_FAILED, diagnostics.single().code)
+
+        val brokenError = EngineError.Binder(
+            serviceName = ActivityThreadHandlerProxy.SERVICE_NAME,
+            methodName = "mH",
+            code = BinderErrorCodes.HANDLER_HOOK_FAILED,
+            message = "mH missing",
+        )
+        val failingProxy = ActivityThreadHandlerProxy(
+            binderContext = context,
+            handlerAdapter = FakeHandlerAdapter(AppResult.Failure(brokenError)),
+        )
+        val result = failingProxy.install()
+        assertInstanceOf(BinderHookResult.Failed::class.java, result)
+        assertEquals(BinderProxyState.FAILED, failingProxy.state)
+        assertEquals(2, diagnostics.size)
+    }
+
+    private fun mockMessage(what: Int, obj: Any?): Message {
+        val msg = mockk<Message>(relaxed = true)
+        msg.what = what
+        msg.obj = obj
+        return msg
+    }
+}
