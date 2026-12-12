@@ -1,0 +1,73 @@
+package com.modlab.sandbox.core.data.local.entity
+
+import androidx.room.ColumnInfo
+import androidx.room.Entity
+import androidx.room.ForeignKey
+import androidx.room.Index
+import androidx.room.PrimaryKey
+import com.modlab.sandbox.core.model.VirtualApp
+
+@Entity(
+    tableName = "virtual_apps",
+    primaryKeys = ["package_name", "user_id"],
+)
+data class VirtualAppEntity(
+    @ColumnInfo(name = "package_name")
+    val packageName: String,
+    @ColumnInfo(name = "user_id")
+    val userId: Int = VirtualApp.DEFAULT_USER_ID,
+    @ColumnInfo(name = "label")
+    val label: String,
+    @ColumnInfo(name = "version_name")
+    val versionName: String,
+    @ColumnInfo(name = "version_code")
+    val versionCode: Long,
+    @ColumnInfo(name = "installed_at_ms")
+    val installedAtMs: Long = 0L,
+)
+
+@Entity(tableName = "xposed_modules")
+data class XposedModuleEntity(
+    @PrimaryKey
+    @ColumnInfo(name = "package_name")
+    val packageName: String,
+    @ColumnInfo(name = "name")
+    val name: String,
+    @ColumnInfo(name = "version_name")
+    val versionName: String,
+    @ColumnInfo(name = "api_version")
+    val apiVersion: Int,
+    @ColumnInfo(name = "source")
+    val source: String,
+    @ColumnInfo(name = "apk_path")
+    val apkPath: String,
+    @ColumnInfo(name = "is_enabled")
+    val isEnabled: Boolean = false,
+    @ColumnInfo(name = "updated_at_ms")
+    val updatedAtMs: Long = 0L,
+)
+
+@Entity(
+    tableName = "module_scopes",
+    primaryKeys = ["module_package_name", "target_package_name", "user_id"],
+    foreignKeys = [
+        ForeignKey(
+            entity = XposedModuleEntity::class,
+            parentColumns = ["package_name"],
+            childColumns = ["module_package_name"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+    ],
+    indices = [
+        Index(value = ["module_package_name"]),
+        Index(value = ["target_package_name", "user_id"]),
+    ],
+)
+data class ModuleScopeEntity(
+    @ColumnInfo(name = "module_package_name")
+    val modulePackageName: String,
+    @ColumnInfo(name = "target_package_name")
+    val targetPackageName: String,
+    @ColumnInfo(name = "user_id")
+    val userId: Int = VirtualApp.DEFAULT_USER_ID,
+)

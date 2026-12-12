@@ -1,5 +1,6 @@
 plugins {
     alias(libs.plugins.modlab.android.library)
+    alias(libs.plugins.modlab.android.hilt)
 }
 
 android {

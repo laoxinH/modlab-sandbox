@@ -1,0 +1,104 @@
+package com.modlab.sandbox.core.data.repository
+
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.MutablePreferences
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.edit
+import com.modlab.sandbox.core.common.DispatcherProvider
+import com.modlab.sandbox.core.data.preferences.ThemeMode
+import com.modlab.sandbox.core.data.preferences.UserPreferenceKeys
+import com.modlab.sandbox.core.data.preferences.UserPreferences
+import com.modlab.sandbox.core.data.preferences.toUserPreferences
+import com.modlab.sandbox.core.error.AppResult
+import kotlinx.coroutines.flow.Flow
+import javax.inject.Inject
+import javax.inject.Singleton
+
+interface UserPreferencesRepository {
+    fun observePreferences(): Flow<AppResult<UserPreferences>>
+
+    suspend fun setThemeMode(mode: ThemeMode): AppResult<Unit>
+
+    suspend fun setDynamicColorEnabled(enabled: Boolean): AppResult<Unit>
+
+    suspend fun setXposedEnabled(enabled: Boolean): AppResult<Unit>
+
+    suspend fun setXposedDebugLogEnabled(enabled: Boolean): AppResult<Unit>
+
+    suspend fun setNativeIoEnabled(enabled: Boolean): AppResult<Unit>
+
+    suspend fun setNativeIoDebugLogEnabled(enabled: Boolean): AppResult<Unit>
+
+    suspend fun resetToDefaults(): AppResult<Unit>
+}
+
+@Singleton
+class DefaultUserPreferencesRepository @Inject constructor(
+    private val dataStore: DataStore<Preferences>,
+    private val dispatchers: DispatcherProvider,
+) : UserPreferencesRepository {
+    override fun observePreferences(): Flow<AppResult<UserPreferences>> = dataStore.data
+        .toSafeStorageFlow(
+            dispatcher = dispatchers.io,
+            location = STORAGE_LOCATION,
+            code = CODE_PREF_READ_FAILED,
+        ) { preferences ->
+            preferences.toUserPreferences()
+        }
+
+    override suspend fun setThemeMode(mode: ThemeMode): AppResult<Unit> = editPreferences(
+        keyName = UserPreferenceKeys.THEME_MODE.name,
+    ) { prefs ->
+        prefs[UserPreferenceKeys.THEME_MODE] = mode.name
+    }
+
+    override suspend fun setDynamicColorEnabled(enabled: Boolean): AppResult<Unit> = editPreferences(
+        keyName = UserPreferenceKeys.DYNAMIC_COLOR_ENABLED.name,
+    ) { prefs ->
+        prefs[UserPreferenceKeys.DYNAMIC_COLOR_ENABLED] = enabled
+    }
+
+    override suspend fun setXposedEnabled(enabled: Boolean): AppResult<Unit> = editPreferences(
+        keyName = UserPreferenceKeys.XPOSED_ENABLED.name,
+    ) { prefs ->
+        prefs[UserPreferenceKeys.XPOSED_ENABLED] = enabled
+    }
+
+    override suspend fun setXposedDebugLogEnabled(enabled: Boolean): AppResult<Unit> = editPreferences(
+        keyName = UserPreferenceKeys.XPOSED_DEBUG_LOG_ENABLED.name,
+    ) { prefs ->
+        prefs[UserPreferenceKeys.XPOSED_DEBUG_LOG_ENABLED] = enabled
+    }
+
+    override suspend fun setNativeIoEnabled(enabled: Boolean): AppResult<Unit> = editPreferences(
+        keyName = UserPreferenceKeys.NATIVE_IO_ENABLED.name,
+    ) { prefs ->
+        prefs[UserPreferenceKeys.NATIVE_IO_ENABLED] = enabled
+    }
+
+    override suspend fun setNativeIoDebugLogEnabled(enabled: Boolean): AppResult<Unit> = editPreferences(
+        keyName = UserPreferenceKeys.NATIVE_IO_DEBUG_LOG_ENABLED.name,
+    ) { prefs ->
+        prefs[UserPreferenceKeys.NATIVE_IO_DEBUG_LOG_ENABLED] = enabled
+    }
+
+    override suspend fun resetToDefaults(): AppResult<Unit> = editPreferences(keyName = "reset") { prefs ->
+        prefs.clear()
+    }
+
+    private suspend fun editPreferences(keyName: String, transform: (MutablePreferences) -> Unit): AppResult<Unit> =
+        safeStorageCall(
+            dispatcher = dispatchers.io,
+            location = STORAGE_LOCATION,
+            code = CODE_PREF_WRITE_FAILED,
+            context = mapOf("key" to keyName),
+        ) {
+            dataStore.edit { prefs -> transform(prefs) }
+        }
+
+    companion object {
+        private const val STORAGE_LOCATION = "datastore:user_preferences"
+        const val CODE_PREF_READ_FAILED = "APP_STORE_PREF_001"
+        const val CODE_PREF_WRITE_FAILED = "APP_STORE_PREF_002"
+    }
+}
