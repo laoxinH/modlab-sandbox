@@ -96,6 +96,53 @@ class NativeLibExtractorTest {
         assertEquals(listOf("lib4k.so"), badReport.unalignedLibraries)
     }
 
+    @Test
+    fun `skips conflicting host hook libraries while extracting normal business libraries`(@TempDir tempDir: File) {
+        val apk = File(tempDir, "bili.apk")
+        createZip(
+            apk,
+            mapOf(
+                "lib/arm64-v8a/libbili_core.so" to buildMinimalArm64Elf(pageAlign = 16_384L),
+                "lib/arm64-v8a/libijk.so" to buildMinimalArm64Elf(pageAlign = 16_384L),
+                "lib/arm64-v8a/libshadowhook.so" to buildMinimalArm64Elf(pageAlign = 16_384L),
+                "lib/arm64-v8a/libshadowhook_nothing.so" to buildMinimalArm64Elf(pageAlign = 16_384L),
+                "lib/arm64-v8a/libbytehook.so" to buildMinimalArm64Elf(pageAlign = 16_384L),
+            ),
+        )
+        val outDir = File(tempDir, "lib/arm64-v8a")
+        outDir.mkdirs()
+        File(outDir, "libshadowhook.so").writeBytes(byteArrayOf(1, 2, 3))
+
+        val result = extractor.extractArm64Libraries(listOf(apk), outDir, "tv.danmaku.bili")
+        val extraction = assertInstanceOf(AppResult.Success::class.java, result).data as NativeLibExtractionResult
+
+        assertEquals(listOf("libbili_core.so", "libijk.so"), extraction.extractedFiles.map { it.name }.sorted())
+        assertEquals(
+            listOf("libbytehook.so", "libshadowhook.so", "libshadowhook_nothing.so"),
+            extraction.skippedConflictingLibraries,
+        )
+        assertFalse(File(outDir, "libshadowhook.so").exists())
+        assertFalse(File(outDir, "libbytehook.so").exists())
+        assertTrue(File(outDir, "libbili_core.so").isFile)
+    }
+
+    @Test
+    fun `purgeConflictingLibraries removes stale hook libraries without touching business libraries`(
+        @TempDir tempDir: File,
+    ) {
+        val libDir = File(tempDir, "lib/arm64-v8a").apply { mkdirs() }
+        File(libDir, "libshadowhook.so").writeBytes(byteArrayOf(1))
+        File(libDir, "libbytehook.so").writeBytes(byteArrayOf(2))
+        File(libDir, "libijk.so").writeBytes(byteArrayOf(3))
+
+        val purged = extractor.purgeConflictingLibraries(libDir)
+
+        assertEquals(listOf("libbytehook.so", "libshadowhook.so"), purged)
+        assertFalse(File(libDir, "libshadowhook.so").exists())
+        assertFalse(File(libDir, "libbytehook.so").exists())
+        assertTrue(File(libDir, "libijk.so").isFile)
+    }
+
     private fun createZip(dest: File, entries: Map<String, ByteArray>) {
         ZipOutputStream(dest.outputStream()).use { zos ->
             entries.forEach { (name, bytes) ->

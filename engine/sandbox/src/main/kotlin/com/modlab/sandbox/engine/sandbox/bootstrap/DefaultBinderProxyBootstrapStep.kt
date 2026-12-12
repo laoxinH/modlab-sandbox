@@ -13,6 +13,7 @@ import com.modlab.sandbox.engine.binder.BinderProxyDelegates
 import com.modlab.sandbox.engine.binder.BinderProxyRegistry
 import com.modlab.sandbox.engine.binder.LaunchActivityEvent
 import com.modlab.sandbox.engine.binder.LaunchActivityResolution
+import com.modlab.sandbox.engine.binder.ServiceManagerFallbackHook
 import com.modlab.sandbox.engine.binder.ServiceManagerHook
 import com.modlab.sandbox.engine.binder.proxies.ActivityServiceIntentDelegate
 import com.modlab.sandbox.engine.binder.proxies.ActivityStartIntentDelegate
@@ -76,7 +77,25 @@ class DefaultBinderProxyBootstrapStep(
         )?.let(handlerHolder::rememberIfAbsent)
         val report = registry.installAll()
         activeRegistry = registry
+        installSecondaryServiceFallback(binderContext, registry)
         return evaluateInstallReport(request.packageRecord.packageName, report)
+    }
+
+    private fun installSecondaryServiceFallback(binderContext: BinderContext, registry: BinderProxyRegistry) {
+        val fallback = ServiceManagerFallbackHook(
+            binderContext = binderContext,
+            dedicatedServices = registry.registeredServiceNames().toSet(),
+            serviceManagerHook = serviceManagerHook,
+        )
+        val result = fallback.install()
+        if (result is AppResult.Failure) {
+            logger.w(
+                TAG,
+                "Secondary ServiceManager fallback hook unavailable; continuing with core proxies",
+                mapOf("code" to result.error.code),
+                result.error.cause,
+            )
+        }
     }
 
     private fun createBinderContext(request: GuestBootstrapRequest): BinderContext = BinderContext(

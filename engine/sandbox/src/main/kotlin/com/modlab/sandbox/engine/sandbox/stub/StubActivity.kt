@@ -2,6 +2,7 @@ package com.modlab.sandbox.engine.sandbox.stub
 
 import android.app.Activity
 import android.os.Bundle
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Runtime hook invoked when a pre-declared stub component (`P0`..`P15`) is created by Android AMS/PMS.
@@ -13,6 +14,21 @@ fun interface StubLifecycleHook {
 object StubRuntimeHooks {
     @Volatile
     var lifecycleHook: StubLifecycleHook? = null
+
+    private val circuitBreakerCallbacks = ConcurrentHashMap<Int, () -> Unit>()
+
+    fun markCircuitBreakerTripped(slotIndex: Int, onActivityFinished: () -> Unit = {}) {
+        circuitBreakerCallbacks[slotIndex] = onActivityFinished
+    }
+
+    fun consumeCircuitBreakerTrip(slotIndex: Int): Boolean = circuitBreakerCallbacks.remove(slotIndex) != null
+
+    internal fun consumeCircuitBreakerCallback(slotIndex: Int): (() -> Unit)? =
+        circuitBreakerCallbacks.remove(slotIndex)
+
+    fun clearCircuitBreakerTrips() {
+        circuitBreakerCallbacks.clear()
+    }
 }
 
 open class StubActivity : Activity() {
@@ -20,6 +36,12 @@ open class StubActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val breakerCallback = StubRuntimeHooks.consumeCircuitBreakerCallback(slotIndex)
+        if (breakerCallback != null) {
+            finishAndRemoveTask()
+            breakerCallback()
+            return
+        }
         StubRuntimeHooks.lifecycleHook?.onStubComponentCreated(KIND_ACTIVITY, slotIndex, this)
     }
 

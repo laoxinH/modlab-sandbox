@@ -38,6 +38,7 @@ object SandboxIpcContract {
     const val METHOD_FETCH_LAUNCH_CONFIG = "fetch_launch_config"
     const val METHOD_REPORT_SLOT_HEARTBEAT = "report_slot_heartbeat"
     const val METHOD_REPORT_TELEMETRY = "report_telemetry"
+    const val METHOD_REPORT_CRASH_LOOP = "report_crash_loop"
 
     const val KEY_PACKAGE_NAME = "package_name"
     const val KEY_USER_ID = "user_id"
@@ -159,4 +160,14 @@ data class GuestTelemetryPayload(
     val activeBinderProxyCount: Int,
     val xposedReady: Boolean,
     val loadedModulePackages: List<String> = emptyList(),
+)
+
+@Serializable
+data class CrashLoopPayload(
+    val slotIndex: Int,
+    val packageName: String,
+    val userId: Int = VirtualApp.DEFAULT_USER_ID,
+    val attemptCount: Int,
+    val windowMs: Long,
+    val message: String,
 )

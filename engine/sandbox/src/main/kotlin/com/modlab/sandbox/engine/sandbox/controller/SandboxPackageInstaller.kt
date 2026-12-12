@@ -43,6 +43,7 @@ class SandboxPackageInstaller(
         packageName: String,
         userId: Int = VirtualApp.DEFAULT_USER_ID,
     ): AppResult<VirtualPackageRecord> {
+        nativeLibExtractor.purgeConflictingLibraries(File(pathLayout.nativeLibDir(userId, packageName)))
         val baseApk = pathLayout.baseApkPath(userId, packageName)
         val splits = AndroidApkPackageParser.discoverSplitApks(baseApk)
         return apkPackageParser.parseArchive(baseApk, splits, userId)

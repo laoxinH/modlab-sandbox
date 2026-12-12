@@ -15,6 +15,7 @@ data class NativeLibExtractionResult(
     val extractedFiles: List<File>,
     val all16KbAligned: Boolean,
     val unalignedLibraries: List<String>,
+    val skippedConflictingLibraries: List<String> = emptyList(),
 )
 
 data class PageAlignmentReport(
@@ -126,9 +127,28 @@ class NativeLibExtractor {
                     extractedFiles = state.extracted,
                     all16KbAligned = state.unaligned.isEmpty(),
                     unalignedLibraries = state.unaligned.sorted(),
+                    skippedConflictingLibraries = state.skippedConflicting.sorted(),
                 ),
             )
         }
+    }
+
+    /**
+     * Purges any previously extracted host-conflicting native hook libraries from [libDir]
+     * (e.g. `libshadowhook.so`, `libbytehook.so`) so guests cannot load a duplicate hook engine
+     * and trigger `SIGTRAP` by double-hooking `linker64`.
+     */
+    fun purgeConflictingLibraries(libDir: File): List<String> {
+        if (!libDir.isDirectory) return emptyList()
+        return CONFLICTING_HOST_HOOK_LIBS.mapNotNull { soName ->
+            val file = File(libDir, soName)
+            if (file.isFile) {
+                file.setWritable(true)
+                if (file.delete()) soName else null
+            } else {
+                null
+            }
+        }.sorted()
     }
 
     private fun extractFromSingleApk(
@@ -170,6 +190,15 @@ class NativeLibExtractor {
         if (soName.isEmpty() || soName.contains('/') || soName.contains("..")) return
 
         state.foundArm64 = true
+        if (soName in CONFLICTING_HOST_HOOK_LIBS) {
+            state.skippedConflicting.add(soName)
+            val existing = File(outputDir, soName)
+            if (existing.isFile) {
+                existing.setWritable(true)
+                existing.delete()
+            }
+            return
+        }
         outputDir.mkdirs()
         val outFile = File(outputDir, soName)
         zip.getInputStream(entry).use { input ->
@@ -188,6 +217,7 @@ class NativeLibExtractor {
         var foundUnsupportedAbi: Boolean = false
         val extracted = mutableListOf<File>()
         val unaligned = mutableListOf<String>()
+        val skippedConflicting = LinkedHashSet<String>()
     }
 
     private fun inspectSingleApkArchive(apk: File, checkedNames: MutableSet<String>, unaligned: MutableSet<String>) {
@@ -320,6 +350,12 @@ class NativeLibExtractor {
         const val CODE_APK_UNREADABLE = "ENG_PKG_APK_UNREADABLE"
         const val CODE_EXTRACT_IO_FAILED = "ENG_PKG_LIB_EXTRACT"
         const val CODE_ABI_UNSUPPORTED = "ENG_PKG_ABI_UNSUPPORTED"
+
+        val CONFLICTING_HOST_HOOK_LIBS: Set<String> = setOf(
+            "libshadowhook.so",
+            "libshadowhook_nothing.so",
+            "libbytehook.so",
+        )
 
         private const val ARM64_LIB_PREFIX = "lib/${SandboxPathLayout.PRIMARY_ABI}/"
         private const val ELF64_HEADER_SIZE = 64

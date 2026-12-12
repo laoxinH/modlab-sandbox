@@ -12,6 +12,9 @@ import com.modlab.sandbox.engine.binder.BinderHookResult
 import com.modlab.sandbox.engine.binder.LaunchActivityEvent
 import com.modlab.sandbox.engine.binder.LaunchActivityResolution
 import com.modlab.sandbox.engine.binder.proxies.ActivityThreadHandlerProxy
+import com.modlab.sandbox.engine.sandbox.ipc.CrashLoopCircuitBreaker
+import com.modlab.sandbox.engine.sandbox.ipc.CrashLoopDecision
+import com.modlab.sandbox.engine.sandbox.ipc.CrashLoopPayload
 import com.modlab.sandbox.engine.sandbox.ipc.GuestControlChannel
 import com.modlab.sandbox.engine.sandbox.ipc.GuestLaunchBundle
 import com.modlab.sandbox.engine.sandbox.ipc.GuestTelemetryPayload
@@ -51,6 +54,7 @@ class GuestSlotRuntimeCoordinator(
     private val handlerHolder: SharedActivityThreadHandlerHolder = SharedActivityThreadHandlerHolder(),
     private val earlyHandlerFactory: (BinderContext, ActivityLaunchCallback) -> ActivityThreadHandlerProxy =
         { ctx, cb -> ActivityThreadHandlerProxy(binderContext = ctx, initialCallback = cb) },
+    private val crashLoopBreaker: CrashLoopCircuitBreaker? = null,
     private val pidProvider: () -> Int = { Process.myPid() },
     private val logger: ModLabLogger = NoOpModLabLogger,
 ) {
@@ -109,6 +113,11 @@ class GuestSlotRuntimeCoordinator(
 
         val envelope = unwrapped.envelope
         val resolvedSlot = if (envelope.slotIndex >= 0) envelope.slotIndex else slotIndex
+        val tripDecision = evaluateCrashLoopGuard(resolvedSlot, envelope.targetPackageName)
+        if (tripDecision != null) {
+            handleCrashLoopTripped(resolvedSlot, envelope.targetPackageName, envelope.userId, tripDecision)
+            return LaunchActivityResolution.PassThrough
+        }
         val bootstrapResult = ensureBootstrapped(
             slotIndex = resolvedSlot,
             targetPackageName = envelope.targetPackageName,
@@ -279,8 +288,44 @@ class GuestSlotRuntimeCoordinator(
         }
     }
 
+    private fun evaluateCrashLoopGuard(slotIndex: Int, packageName: String): CrashLoopDecision.Trip? {
+        if (bootstrappedReport != null) return null
+        return crashLoopBreaker?.recordAndEvaluate(slotIndex, packageName) as? CrashLoopDecision.Trip
+    }
+
+    private fun handleCrashLoopTripped(
+        slotIndex: Int,
+        packageName: String,
+        userId: Int,
+        trip: CrashLoopDecision.Trip,
+    ) {
+        val message = "客体进程连续异常退出（${trip.windowMs / MS_PER_SECOND}s 内重启 ${trip.attemptCount} 次），" +
+            "可能触发应用加固/反虚拟化保护"
+        logger.e(
+            TAG,
+            message,
+            mapOf(
+                "slot" to slotIndex.toString(),
+                "packageName" to packageName,
+                "code" to CrashLoopCircuitBreaker.CODE_CRASH_LOOP_TRIPPED,
+            ),
+        )
+        val payload = CrashLoopPayload(
+            slotIndex = slotIndex,
+            packageName = packageName,
+            userId = userId,
+            attemptCount = trip.attemptCount,
+            windowMs = trip.windowMs,
+            message = message,
+        )
+        StubRuntimeHooks.markCircuitBreakerTripped(slotIndex) {
+            controlChannel.reportCrashLoop(payload)
+        }
+    }
+
     companion object {
         private const val TAG = "GuestSlotRuntime"
         private const val UNASSIGNED_SLOT = -1
+        private const val MS_PER_SECOND = 1000L
     }
 }

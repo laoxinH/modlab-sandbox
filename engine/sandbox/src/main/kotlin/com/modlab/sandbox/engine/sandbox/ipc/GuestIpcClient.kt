@@ -20,6 +20,8 @@ interface GuestControlChannel {
     fun reportSlotHeartbeat(payload: SlotHeartbeatPayload): AppResult<Unit>
 
     fun reportTelemetry(payload: GuestTelemetryPayload): AppResult<Unit>
+
+    fun reportCrashLoop(payload: CrashLoopPayload): AppResult<Unit> = AppResult.Success(Unit)
 }
 
 /**
@@ -57,6 +59,9 @@ class AndroidGuestIpcClient(
 
     override fun reportTelemetry(payload: GuestTelemetryPayload): AppResult<Unit> =
         sendJsonCommand(SandboxIpcContract.METHOD_REPORT_TELEMETRY, json.encodeToString(payload))
+
+    override fun reportCrashLoop(payload: CrashLoopPayload): AppResult<Unit> =
+        sendJsonCommand(SandboxIpcContract.METHOD_REPORT_CRASH_LOOP, json.encodeToString(payload))
 
     private fun fetchViaContentProvider(
         targetPackageName: String,

@@ -24,6 +24,7 @@ class SandboxIpcProvider : ContentProvider() {
             SandboxIpcContract.METHOD_FETCH_LAUNCH_CONFIG -> handleFetchConfig(bridge, extras)
             SandboxIpcContract.METHOD_REPORT_SLOT_HEARTBEAT -> handleHeartbeat(bridge, extras)
             SandboxIpcContract.METHOD_REPORT_TELEMETRY -> handleTelemetry(bridge, extras)
+            SandboxIpcContract.METHOD_REPORT_CRASH_LOOP -> handleCrashLoop(bridge, extras)
             else -> errorBundle(CODE_UNKNOWN_METHOD, "Unsupported SandboxIpcProvider method: $method")
         }
     }
@@ -67,6 +68,19 @@ class SandboxIpcProvider : ContentProvider() {
             is AppResult.Failure -> errorBundle(decoded.error.code, decoded.error.message)
 
             is AppResult.Success -> when (val result = bridge.handleGuestTelemetry(decoded.data)) {
+                is AppResult.Success -> okBundle()
+                is AppResult.Failure -> errorBundle(result.error.code, result.error.message)
+            }
+        }
+    }
+
+    private fun handleCrashLoop(bridge: SandboxHostIpcBridge, extras: Bundle?): Bundle {
+        val payloadJson = extras?.getString(SandboxIpcContract.KEY_PAYLOAD_JSON)
+            ?: return errorBundle(CODE_INVALID_ARGS, "Missing crash_loop payload_json")
+        return when (val decoded = bridge.decodeCrashLoop(payloadJson)) {
+            is AppResult.Failure -> errorBundle(decoded.error.code, decoded.error.message)
+
+            is AppResult.Success -> when (val result = runBlocking { bridge.handleCrashLoop(decoded.data) }) {
                 is AppResult.Success -> okBundle()
                 is AppResult.Failure -> errorBundle(result.error.code, result.error.message)
             }

@@ -9,6 +9,7 @@ import com.modlab.sandbox.engine.binder.proxies.ActivityManagerProxy
 import com.modlab.sandbox.engine.binder.proxies.ActivityTaskManagerProxy
 import com.modlab.sandbox.engine.binder.proxies.ActivityThreadHandlerProxy
 import com.modlab.sandbox.engine.binder.proxies.AppOpsManagerProxy
+import com.modlab.sandbox.engine.binder.proxies.AppWidgetManagerProxy
 import com.modlab.sandbox.engine.binder.proxies.ConnectivityManagerProxy
 import com.modlab.sandbox.engine.binder.proxies.ContentProviderProxy
 import com.modlab.sandbox.engine.binder.proxies.ContentServiceProxy
@@ -203,6 +204,7 @@ class AbstractBinderProxyAndRegistryTest {
             ShortcutManagerProxy.SERVICE_NAME,
             LocaleManagerProxy.SERVICE_NAME,
             WifiManagerProxy.SERVICE_NAME,
+            AppWidgetManagerProxy.SERVICE_NAME,
             ActivityThreadHandlerProxy.SERVICE_NAME,
         )
 

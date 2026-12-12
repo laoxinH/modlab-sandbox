@@ -43,10 +43,13 @@ class SandboxHostIpcBridge(
     private val coreCoordinator: SandboxCoreCoordinator,
     private val telemetrySink: BootstrapTelemetrySink,
     private val snapshotStore: SandboxLaunchSnapshotStore,
+    private val crashLoopBreaker: CrashLoopCircuitBreaker = CrashLoopCircuitBreaker(pathLayout),
+    private val onCrashLoopDetected: (EngineError.Process) -> Unit = {},
     private val logger: ModLabLogger = NoOpModLabLogger,
     private val json: Json = Json { ignoreUnknownKeys = true },
 ) : SandboxLaunchSnapshotPublisher {
     override suspend fun publishLaunchSnapshot(packageName: String, userId: Int, slotIndex: Int) {
+        crashLoopBreaker.reset(slotIndex)
         prepareAndFetchLaunchBundle(packageName, userId, slotIndex)
     }
     suspend fun prepareAndFetchLaunchBundle(
@@ -172,11 +175,40 @@ class SandboxHostIpcBridge(
             }
         }
 
+    suspend fun handleCrashLoop(payload: CrashLoopPayload): AppResult<Unit> {
+        val error = EngineError.Process(
+            slotIndex = payload.slotIndex,
+            packageName = payload.packageName,
+            code = CrashLoopCircuitBreaker.CODE_CRASH_LOOP_TRIPPED,
+            message = payload.message,
+            context = mapOf(
+                "attemptCount" to payload.attemptCount.toString(),
+                "windowMs" to payload.windowMs.toString(),
+            ),
+        )
+        logger.e(
+            TAG,
+            "Guest crash-loop circuit breaker tripped; releasing slot",
+            mapOf(
+                "slot" to payload.slotIndex.toString(),
+                "packageName" to payload.packageName,
+                "attempts" to payload.attemptCount.toString(),
+                "code" to error.code,
+            ),
+        )
+        val stopResult = coreCoordinator.stopPackage(payload.packageName, payload.userId)
+        onCrashLoopDetected(error)
+        return stopResult
+    }
+
     fun decodeHeartbeat(payloadJson: String): AppResult<SlotHeartbeatPayload> =
         decodeJson(payloadJson, SandboxIpcContract.METHOD_REPORT_SLOT_HEARTBEAT)
 
     fun decodeTelemetry(payloadJson: String): AppResult<GuestTelemetryPayload> =
         decodeJson(payloadJson, SandboxIpcContract.METHOD_REPORT_TELEMETRY)
+
+    fun decodeCrashLoop(payloadJson: String): AppResult<CrashLoopPayload> =
+        decodeJson(payloadJson, SandboxIpcContract.METHOD_REPORT_CRASH_LOOP)
 
     private inline fun <reified T> decodeJson(raw: String, methodName: String): AppResult<T> =
         com.modlab.sandbox.core.error.runCatchingResult(

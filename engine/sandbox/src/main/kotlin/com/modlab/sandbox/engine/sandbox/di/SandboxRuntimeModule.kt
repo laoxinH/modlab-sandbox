@@ -1,7 +1,10 @@
 package com.modlab.sandbox.engine.sandbox.di
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import android.os.Process
+import android.widget.Toast
 import com.modlab.sandbox.core.common.logging.ModLabLogger
 import com.modlab.sandbox.core.common.reflection.HiddenApiReflector
 import com.modlab.sandbox.engine.sandbox.bootstrap.ActivityThreadStateBinder
@@ -13,6 +16,7 @@ import com.modlab.sandbox.engine.sandbox.bootstrap.GuestSlotRuntimeCoordinator
 import com.modlab.sandbox.engine.sandbox.bootstrap.SharedActivityThreadHandlerHolder
 import com.modlab.sandbox.engine.sandbox.controller.SandboxPackageInstaller
 import com.modlab.sandbox.engine.sandbox.ipc.AndroidGuestIpcClient
+import com.modlab.sandbox.engine.sandbox.ipc.CrashLoopCircuitBreaker
 import com.modlab.sandbox.engine.sandbox.ipc.GuestControlChannel
 import com.modlab.sandbox.engine.sandbox.ipc.SandboxHostIpcBridge
 import com.modlab.sandbox.engine.sandbox.ipc.SandboxLaunchSnapshotPublisher
@@ -48,6 +52,11 @@ object SandboxRuntimeModule {
 
     @Provides
     @Singleton
+    fun provideCrashLoopCircuitBreaker(pathLayout: SandboxPathLayout): CrashLoopCircuitBreaker =
+        CrashLoopCircuitBreaker(pathLayout)
+
+    @Provides
+    @Singleton
     fun provideGuestControlChannel(
         @ApplicationContext context: Context,
         snapshotStore: SandboxLaunchSnapshotStore,
@@ -69,6 +78,7 @@ object SandboxRuntimeModule {
         coreCoordinator: SandboxCoreCoordinator,
         telemetrySink: BootstrapTelemetrySink,
         snapshotStore: SandboxLaunchSnapshotStore,
+        crashLoopBreaker: CrashLoopCircuitBreaker,
         logger: ModLabLogger,
     ): SandboxHostIpcBridge = SandboxHostIpcBridge(
         hostPackageName = context.packageName,
@@ -80,6 +90,12 @@ object SandboxRuntimeModule {
         coreCoordinator = coreCoordinator,
         telemetrySink = telemetrySink,
         snapshotStore = snapshotStore,
+        crashLoopBreaker = crashLoopBreaker,
+        onCrashLoopDetected = { error ->
+            Handler(Looper.getMainLooper()).post {
+                Toast.makeText(context, error.message, Toast.LENGTH_LONG).show()
+            }
+        },
         logger = logger,
     )
 
@@ -97,6 +113,7 @@ object SandboxRuntimeModule {
         bootstrapper: GuestProcessBootstrapper,
         controlChannel: GuestControlChannel,
         handlerHolder: SharedActivityThreadHandlerHolder,
+        crashLoopBreaker: CrashLoopCircuitBreaker,
         logger: ModLabLogger,
     ): GuestSlotRuntimeCoordinator = GuestSlotRuntimeCoordinator(
         hostPackageName = context.packageName,
@@ -107,6 +124,7 @@ object SandboxRuntimeModule {
         bootstrapper = bootstrapper,
         controlChannel = controlChannel,
         handlerHolder = handlerHolder,
+        crashLoopBreaker = crashLoopBreaker,
         logger = logger,
     )
 }
