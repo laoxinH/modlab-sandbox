@@ -16,6 +16,7 @@ import com.modlab.sandbox.engine.binder.proxies.JobSchedulerProxy
 import com.modlab.sandbox.engine.binder.proxies.NotificationManagerProxy
 import com.modlab.sandbox.engine.binder.proxies.PackageManagerProxy
 import com.modlab.sandbox.engine.binder.proxies.PermissionManagerProxy
+import com.modlab.sandbox.engine.binder.proxies.ShortcutManagerProxy
 import com.modlab.sandbox.engine.binder.proxies.StorageManagerProxy
 import com.modlab.sandbox.engine.binder.proxies.StorageVolumeDelegate
 import com.modlab.sandbox.engine.binder.proxies.UriGrantsManagerProxy
@@ -146,7 +147,7 @@ class BinderProxyRegistry(private val binderContext: BinderContext) {
     }
 
     companion object {
-        const val CORE_PROXY_COUNT = 16
+        const val CORE_PROXY_COUNT = 17
 
         /**
          * Creates a [BinderProxyRegistry] pre-populated with all 15 Phase-1 core system service proxies.
@@ -225,6 +226,7 @@ class BinderProxyRegistry(private val binderContext: BinderContext) {
             UserManagerProxy(binderContext, serviceManagerHook),
             ConnectivityManagerProxy(binderContext, serviceManagerHook),
             UriGrantsManagerProxy(binderContext, serviceManagerHook),
+            ShortcutManagerProxy(binderContext, serviceManagerHook),
         )
     }
 }

@@ -16,6 +16,7 @@ import com.modlab.sandbox.engine.binder.proxies.JobSchedulerProxy
 import com.modlab.sandbox.engine.binder.proxies.NotificationManagerProxy
 import com.modlab.sandbox.engine.binder.proxies.PackageManagerProxy
 import com.modlab.sandbox.engine.binder.proxies.PermissionManagerProxy
+import com.modlab.sandbox.engine.binder.proxies.ShortcutManagerProxy
 import com.modlab.sandbox.engine.binder.proxies.StorageManagerProxy
 import com.modlab.sandbox.engine.binder.proxies.UriGrantsManagerProxy
 import com.modlab.sandbox.engine.binder.proxies.UserManagerProxy
@@ -197,6 +198,7 @@ class AbstractBinderProxyAndRegistryTest {
             UserManagerProxy.SERVICE_NAME,
             ConnectivityManagerProxy.SERVICE_NAME,
             UriGrantsManagerProxy.SERVICE_NAME,
+            ShortcutManagerProxy.SERVICE_NAME,
             ActivityThreadHandlerProxy.SERVICE_NAME,
         )
 
