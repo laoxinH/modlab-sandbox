@@ -10,12 +10,13 @@ set_property(CACHE MODLAB_PLT_BACKEND PROPERTY STRINGS BYTEHOOK LSPLT)
 set(MODLAB_IO_SOURCES
     native_io_bridge.cpp
     path_redirector.cpp
+    posix_io_callbacks.cpp
     posix_io_hooks.cpp
 )
 
 if(MODLAB_PLT_BACKEND STREQUAL "BYTEHOOK")
     find_package(bytehook REQUIRED CONFIG)
-    list(APPEND MODLAB_IO_SOURCES bytehook_backend.cpp)
+    list(APPEND MODLAB_IO_SOURCES bytehook_backend.cpp elf_got_fallback.cpp)
 elseif(MODLAB_PLT_BACKEND STREQUAL "LSPLT")
     list(APPEND MODLAB_IO_SOURCES lsplt_backend.cpp)
 else()

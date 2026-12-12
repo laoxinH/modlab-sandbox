@@ -1,6 +1,7 @@
 #pragma once
 
 #include "plt_hook_backend.h"
+#include "posix_io_callbacks.h"
 
 #include <array>
 #include <atomic>
@@ -10,14 +11,14 @@
 namespace modlab::nativeio {
 
 /**
- * Coordinates lifecycle of the 10 core POSIX IO PLT hooks strictly through PltHookBackend.
+ * Coordinates lifecycle of the core POSIX IO PLT hooks strictly through PltHookBackend.
  *
  * Hook callbacks never lock the lifecycle mutex on the IO hot path; they read immutable
  * snapshots from PathRedirector and delegate original calls through CallOriginal().
  */
 class PosixIoHookManager final {
 public:
-    static constexpr std::size_t kCoreSymbolCount = 10;
+    static constexpr std::size_t kCoreSymbolCount = kPosixHookSpecCount;
 
     PosixIoHookManager() noexcept = default;
     PosixIoHookManager(const PosixIoHookManager&) = delete;

@@ -35,6 +35,12 @@ abstract class GenerateStubManifestTask : DefaultTask() {
                         """android:configChanges="mcc|mnc|locale|touchscreen|keyboard|keyboardHidden|navigation|orientation|screenLayout|uiMode|screenSize|smallestScreenSize|fontScale|layoutDirection|density" />""",
                 )
                 appendLine(
+                    """        <activity android:name="com.modlab.sandbox.engine.sandbox.stub.StubTranslucentActivity${'$'}P$slot" """ +
+                        """android:exported="false" android:process="$proc" """ +
+                        """android:theme="@android:style/Theme.Translucent.NoTitleBar" """ +
+                        """android:configChanges="mcc|mnc|locale|touchscreen|keyboard|keyboardHidden|navigation|orientation|screenLayout|uiMode|screenSize|smallestScreenSize|fontScale|layoutDirection|density" />""",
+                )
+                appendLine(
                     """        <service android:name="com.modlab.sandbox.engine.sandbox.stub.StubService${'$'}P$slot" """ +
                         """android:exported="false" android:process="$proc" />""",
                 )

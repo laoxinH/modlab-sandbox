@@ -26,6 +26,7 @@ import com.modlab.sandbox.engine.sandbox.pkg.VirtualComponentKind
 import com.modlab.sandbox.engine.sandbox.pkg.VirtualComponentResolver
 import com.modlab.sandbox.engine.sandbox.pkg.VirtualPackageStore
 import com.modlab.sandbox.engine.sandbox.process.StubIntentRewriter
+import com.modlab.sandbox.engine.sandbox.runtime.VirtualActiveServices
 import com.modlab.sandbox.engine.sandbox.stub.StubRuntimeHooks
 import com.modlab.sandbox.engine.xposed.DiscoveredXposedModule
 import com.modlab.sandbox.engine.xposed.XposedModuleMetadata
@@ -102,6 +103,11 @@ class GuestSlotRuntimeCoordinator(
         StubRuntimeHooks.lifecycleHook = { kind, stubSlot, _ ->
             onStubComponentCreated(kind, if (stubSlot >= 0) stubSlot else slotIndex)
         }
+        StubRuntimeHooks.serviceDispatcher = VirtualActiveServices(
+            intentRewriter = intentRewriter,
+            ensureBootstrapped = ::ensureBootstrapped,
+            logger = logger,
+        )
         logger.i(TAG, "Early guest slot hooks installed", mapOf("slot" to slotIndex.toString()))
         return AppResult.Success(Unit)
     }

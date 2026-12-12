@@ -158,3 +158,32 @@ class SandboxPathLayout(rawSandboxRoot: String) {
         }
     }
 }
+
+fun SandboxPathLayout.externalFilesDir(userId: Int = VirtualApp.DEFAULT_USER_ID, packageName: String): String =
+    "${externalDataDir(userId, packageName)}/files"
+
+fun SandboxPathLayout.externalCacheDir(userId: Int = VirtualApp.DEFAULT_USER_ID, packageName: String): String =
+    "${externalDataDir(userId, packageName)}/cache"
+
+fun SandboxPathLayout.externalObbDir(userId: Int = VirtualApp.DEFAULT_USER_ID, packageName: String): String {
+    require(SandboxPathLayout.validateUserId(userId) == null) { "userId must be non-negative, got $userId" }
+    require(SandboxPathLayout.validatePackageName(packageName) == null) {
+        "Invalid Android package name: '$packageName'"
+    }
+    return "${externalStorageDir(userId)}/Android/obb/$packageName"
+}
+
+fun SandboxPathLayout.guestDirectoriesToProvision(
+    userId: Int = VirtualApp.DEFAULT_USER_ID,
+    packageName: String,
+): List<String> = listOf(
+    appDir(userId, packageName),
+    dataDir(userId, packageName),
+    deDataDir(userId, packageName),
+    cacheDir(userId, packageName),
+    nativeLibDir(userId, packageName),
+    externalDataDir(userId, packageName),
+    externalFilesDir(userId, packageName),
+    externalCacheDir(userId, packageName),
+    externalObbDir(userId, packageName),
+)

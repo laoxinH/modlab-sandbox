@@ -12,7 +12,23 @@ open class StubService : Service() {
         StubRuntimeHooks.lifecycleHook?.onStubComponentCreated(KIND_SERVICE, slotIndex, this)
     }
 
-    override fun onBind(intent: Intent?): IBinder? = null
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int =
+        StubRuntimeHooks.serviceDispatcher?.onStartCommand(slotIndex, this, intent, flags, startId)
+            ?: START_NOT_STICKY
+
+    override fun onBind(intent: Intent?): IBinder? = StubRuntimeHooks.serviceDispatcher?.onBind(slotIndex, this, intent)
+
+    override fun onRebind(intent: Intent?) {
+        StubRuntimeHooks.serviceDispatcher?.onRebind(slotIndex, this, intent)
+    }
+
+    override fun onUnbind(intent: Intent?): Boolean =
+        StubRuntimeHooks.serviceDispatcher?.onUnbind(slotIndex, this, intent) ?: false
+
+    override fun onDestroy() {
+        StubRuntimeHooks.serviceDispatcher?.onStubDestroyed(slotIndex, this)
+        super.onDestroy()
+    }
 
     class P0 : StubService() {
         override val slotIndex: Int = 0

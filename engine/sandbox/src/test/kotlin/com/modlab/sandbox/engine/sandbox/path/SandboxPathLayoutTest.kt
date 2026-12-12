@@ -99,5 +99,22 @@ class SandboxPathLayoutTest {
         assertTrue(matcher.isRedirected("/proc/4321/cmdline"))
         assertFalse(matcher.isRedirected("${layout.dataDir(0, "com.example.guest")}/files/db"))
         assertFalse(matcher.isRedirected("/sdcard/DCIM/photo.jpg"))
+        assertEquals(
+            "${layout.externalCacheDir(0, "com.example.guest")}/image",
+            matcher.resolve("/storage/emulated/0/Android/data/com.example.guest/cache/image"),
+        )
+        assertEquals(
+            "${layout.externalFilesDir(0, "com.example.guest")}/video",
+            matcher.resolve("/storage/self/primary/Android/data/com.example.guest/files/video"),
+        )
+    }
+
+    @Test
+    fun `guestDirectoriesToProvision includes external files cache and obb directories`() {
+        val dirs = layout.guestDirectoriesToProvision(0, "tv.danmaku.bili")
+        assertTrue(dirs.contains(layout.externalDataDir(0, "tv.danmaku.bili")))
+        assertTrue(dirs.contains(layout.externalFilesDir(0, "tv.danmaku.bili")))
+        assertTrue(dirs.contains(layout.externalCacheDir(0, "tv.danmaku.bili")))
+        assertTrue(dirs.contains(layout.externalObbDir(0, "tv.danmaku.bili")))
     }
 }

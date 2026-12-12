@@ -1,6 +1,5 @@
 package com.modlab.sandbox.engine.sandbox.process
 
-import android.content.ComponentName
 import android.content.Intent
 import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.core.error.EngineError
@@ -51,77 +50,10 @@ interface IntentCarrierBridge {
     fun readFlags(intent: Intent): Int
 }
 
-object AndroidIntentCarrierBridge : IntentCarrierBridge {
-    override fun wrapIntoStubIntent(targetIntent: Intent, envelope: StubIntentEnvelope): Intent = Intent().apply {
-        component = ComponentName(envelope.hostPackageName, envelope.stubClassName)
-        flags = envelope.flags
-        putExtra(StubIntentRewriter.EXTRA_TARGET_INTENT, Intent(targetIntent))
-        putExtra(StubIntentRewriter.EXTRA_SLOT_INDEX, envelope.slotIndex)
-        putExtra(StubIntentRewriter.EXTRA_COMPONENT_TYPE, envelope.componentType.name)
-        putExtra(StubIntentRewriter.EXTRA_HOST_PACKAGE, envelope.hostPackageName)
-        putExtra(StubIntentRewriter.EXTRA_STUB_CLASS, envelope.stubClassName)
-        putExtra(StubIntentRewriter.EXTRA_TARGET_PACKAGE, envelope.targetPackageName)
-        putExtra(StubIntentRewriter.EXTRA_TARGET_CLASS, envelope.targetClassName)
-        putExtra(StubIntentRewriter.EXTRA_USER_ID, envelope.userId)
-    }
-
-    override fun unwrapFromStubIntent(stubIntent: Intent): UnwrappedStubIntent? {
-        val targetIntent = stubIntent.getParcelableExtra(StubIntentRewriter.EXTRA_TARGET_INTENT, Intent::class.java)
-        val type = stubIntent.getStringExtra(StubIntentRewriter.EXTRA_COMPONENT_TYPE)
-            ?.let { raw -> StubComponentType.entries.firstOrNull { it.name == raw } }
-        val meta = readStubMetadata(stubIntent)
-        return if (targetIntent == null || type == null || meta == null) {
-            null
-        } else {
-            UnwrappedStubIntent(
-                targetIntent = targetIntent,
-                envelope = StubIntentEnvelope(
-                    slotIndex = stubIntent.getIntExtra(StubIntentRewriter.EXTRA_SLOT_INDEX, -1),
-                    componentType = type,
-                    hostPackageName = meta.hostPkg,
-                    stubClassName = meta.stubClass,
-                    targetPackageName = meta.targetPkg,
-                    targetClassName = meta.targetClass,
-                    userId = stubIntent.getIntExtra(StubIntentRewriter.EXTRA_USER_ID, VirtualApp.DEFAULT_USER_ID),
-                    action = targetIntent.action,
-                    flags = targetIntent.flags,
-                ),
-            )
-        }
-    }
-
-    private fun readStubMetadata(stubIntent: Intent): StubMetadataStrings? {
-        val hostPkg = stubIntent.getStringExtra(StubIntentRewriter.EXTRA_HOST_PACKAGE) ?: return null
-        val stubClass = stubIntent.getStringExtra(StubIntentRewriter.EXTRA_STUB_CLASS) ?: return null
-        val targetPkg = stubIntent.getStringExtra(StubIntentRewriter.EXTRA_TARGET_PACKAGE)
-        val targetClass = stubIntent.getStringExtra(StubIntentRewriter.EXTRA_TARGET_CLASS)
-        return if (targetPkg == null || targetClass == null) {
-            null
-        } else {
-            StubMetadataStrings(hostPkg, stubClass, targetPkg, targetClass)
-        }
-    }
-
-    private data class StubMetadataStrings(
-        val hostPkg: String,
-        val stubClass: String,
-        val targetPkg: String,
-        val targetClass: String,
-    )
-
-    override fun readTargetComponent(intent: Intent): Pair<String, String>? {
-        val component = intent.component ?: return null
-        return component.packageName to component.className
-    }
-
-    override fun readAction(intent: Intent): String? = intent.action
-
-    override fun readFlags(intent: Intent): Int = intent.flags
-}
-
 /**
  * Safely rewrites guest Activity / Service [Intent]s and ContentProvider authorities to and from
- * the 16 pre-declared stub components (`StubActivity$PN`, `StubService$PN`, `StubContentProvider$PN`).
+ * the 16 pre-declared stub components (`StubActivity$PN`, `StubTranslucentActivity$PN`,
+ * `StubService$PN`, `StubContentProvider$PN`).
  */
 class StubIntentRewriter(
     private val hostPackageName: String,
@@ -136,6 +68,7 @@ class StubIntentRewriter(
         targetPackageName: String? = null,
         targetClassName: String? = null,
         userId: Int = VirtualApp.DEFAULT_USER_ID,
+        isTranslucent: Boolean = false,
     ): AppResult<Intent> = rewriteComponentIntent(
         targetIntent = targetIntent,
         slotIndex = slotIndex,
@@ -143,6 +76,7 @@ class StubIntentRewriter(
         targetPackageName = targetPackageName,
         targetClassName = targetClassName,
         userId = userId,
+        isTranslucent = isTranslucent,
     )
 
     fun rewriteServiceIntent(
@@ -158,6 +92,7 @@ class StubIntentRewriter(
         targetPackageName = targetPackageName,
         targetClassName = targetClassName,
         userId = userId,
+        isTranslucent = false,
     )
 
     fun unwrapStubIntent(stubIntent: Intent): AppResult<UnwrappedStubIntent> = runCatchingResult(
@@ -225,6 +160,7 @@ class StubIntentRewriter(
         targetPackageName: String?,
         targetClassName: String?,
         userId: Int,
+        isTranslucent: Boolean,
     ): AppResult<Intent> {
         val componentPair = carrier.readTargetComponent(targetIntent)
         val resolvedPkg = targetPackageName ?: componentPair?.first.orEmpty()
@@ -232,11 +168,7 @@ class StubIntentRewriter(
         val validationError = validateRewriteInputs(slotIndex, resolvedPkg, resolvedClass, userId)
         if (validationError != null) return AppResult.Failure(validationError)
 
-        val stubClass = when (componentType) {
-            StubComponentType.ACTIVITY -> StubComponentNames.stubActivityClassName(slotIndex)
-            StubComponentType.SERVICE -> StubComponentNames.stubServiceClassName(slotIndex)
-            StubComponentType.PROVIDER -> StubComponentNames.stubProviderClassName(slotIndex)
-        }
+        val stubClass = resolveStubClassName(componentType, slotIndex, isTranslucent)
         val envelope = StubIntentEnvelope(
             slotIndex = slotIndex,
             componentType = componentType,
@@ -262,6 +194,19 @@ class StubIntentRewriter(
             carrier.wrapIntoStubIntent(targetIntent, envelope)
         }
     }
+
+    private fun resolveStubClassName(componentType: StubComponentType, slotIndex: Int, isTranslucent: Boolean): String =
+        when (componentType) {
+            StubComponentType.ACTIVITY -> if (isTranslucent) {
+                StubComponentNames.stubTranslucentActivityClassName(slotIndex)
+            } else {
+                StubComponentNames.stubActivityClassName(slotIndex)
+            }
+
+            StubComponentType.SERVICE -> StubComponentNames.stubServiceClassName(slotIndex)
+
+            StubComponentType.PROVIDER -> StubComponentNames.stubProviderClassName(slotIndex)
+        }
 
     private fun validateRewriteInputs(
         slotIndex: Int,
@@ -292,7 +237,6 @@ class StubIntentRewriter(
     }
 
     companion object {
-        const val EXTRA_TARGET_INTENT = "com.modlab.sandbox.extra.TARGET_INTENT"
         const val EXTRA_SLOT_INDEX = "com.modlab.sandbox.extra.SLOT_INDEX"
         const val EXTRA_COMPONENT_TYPE = "com.modlab.sandbox.extra.COMPONENT_TYPE"
         const val EXTRA_HOST_PACKAGE = "com.modlab.sandbox.extra.HOST_PACKAGE"
@@ -300,6 +244,13 @@ class StubIntentRewriter(
         const val EXTRA_TARGET_PACKAGE = "com.modlab.sandbox.extra.TARGET_PACKAGE"
         const val EXTRA_TARGET_CLASS = "com.modlab.sandbox.extra.TARGET_CLASS"
         const val EXTRA_USER_ID = "com.modlab.sandbox.extra.USER_ID"
+        const val EXTRA_TARGET_ACTION = "com.modlab.sandbox.extra.TARGET_ACTION"
+        const val EXTRA_TARGET_DATA_URI = "com.modlab.sandbox.extra.TARGET_DATA_URI"
+        const val EXTRA_TARGET_MIME_TYPE = "com.modlab.sandbox.extra.TARGET_MIME_TYPE"
+        const val EXTRA_TARGET_CATEGORIES = "com.modlab.sandbox.extra.TARGET_CATEGORIES"
+        const val EXTRA_TARGET_FLAGS = "com.modlab.sandbox.extra.TARGET_FLAGS"
+        const val EXTRA_TARGET_EXTRAS_BYTES = "com.modlab.sandbox.extra.TARGET_EXTRAS_BYTES"
+        const val EXTRA_TARGET_EXTRAS_BUNDLE = "com.modlab.sandbox.extra.TARGET_EXTRAS_BUNDLE"
 
         const val CODE_REWRITE_FAILED = "ENG_BINDER_STUB_REWRITE"
         const val CODE_UNWRAP_FAILED = "ENG_BINDER_STUB_UNWRAP"

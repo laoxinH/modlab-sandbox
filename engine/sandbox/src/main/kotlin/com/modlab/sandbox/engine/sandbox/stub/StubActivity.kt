@@ -1,7 +1,10 @@
 package com.modlab.sandbox.engine.sandbox.stub
 
 import android.app.Activity
+import android.app.Service
+import android.content.Intent
 import android.os.Bundle
+import android.os.IBinder
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -11,9 +14,29 @@ fun interface StubLifecycleHook {
     fun onStubComponentCreated(componentKind: String, slotIndex: Int, component: Any)
 }
 
+/**
+ * Runtime dispatcher forwarding `StubService$P0..P15` lifecycle calls to instantiated guest [Service]s.
+ */
+interface StubServiceDispatcher {
+    fun onStartCommand(slotIndex: Int, hostService: Service, intent: Intent?, flags: Int, startId: Int): Int
+
+    fun onBind(slotIndex: Int, hostService: Service, intent: Intent?): IBinder?
+
+    fun onRebind(slotIndex: Int, hostService: Service, intent: Intent?)
+
+    fun onUnbind(slotIndex: Int, hostService: Service, intent: Intent?): Boolean
+
+    fun onStubDestroyed(slotIndex: Int, hostService: Service)
+
+    fun stopVirtualService(packageName: String, className: String): Boolean
+}
+
 object StubRuntimeHooks {
     @Volatile
     var lifecycleHook: StubLifecycleHook? = null
+
+    @Volatile
+    var serviceDispatcher: StubServiceDispatcher? = null
 
     private val circuitBreakerCallbacks = ConcurrentHashMap<Int, () -> Unit>()
 

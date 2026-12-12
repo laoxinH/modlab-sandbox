@@ -5,6 +5,8 @@ import com.modlab.sandbox.core.error.EngineError
 import com.modlab.sandbox.core.error.runCatchingResult
 import com.modlab.sandbox.core.model.VirtualApp
 import com.modlab.sandbox.engine.sandbox.path.SandboxPathLayout
+import com.modlab.sandbox.engine.sandbox.path.externalObbDir
+import com.modlab.sandbox.engine.sandbox.path.guestDirectoriesToProvision
 import com.modlab.sandbox.engine.sandbox.pkg.AndroidApkPackageParser
 import com.modlab.sandbox.engine.sandbox.pkg.ApkPackageParser
 import com.modlab.sandbox.engine.sandbox.pkg.NativeLibExtractor
@@ -43,6 +45,7 @@ class SandboxPackageInstaller(
         packageName: String,
         userId: Int = VirtualApp.DEFAULT_USER_ID,
     ): AppResult<VirtualPackageRecord> {
+        provisionGuestDirectories(packageName, userId)
         nativeLibExtractor.purgeConflictingLibraries(File(pathLayout.nativeLibDir(userId, packageName)))
         val baseApk = pathLayout.baseApkPath(userId, packageName)
         val splits = AndroidApkPackageParser.discoverSplitApks(baseApk)
@@ -66,6 +69,8 @@ class SandboxPackageInstaller(
                 File(pathLayout.deDataDir(userId, packageName)),
                 File(pathLayout.cacheDir(userId, packageName)),
                 File(pathLayout.nativeLibDir(userId, packageName)),
+                File(pathLayout.externalDataDir(userId, packageName)),
+                File(pathLayout.externalObbDir(userId, packageName)),
             ).forEach { dir ->
                 if (dir.exists()) {
                     dir.walkBottomUp().forEach { entry -> entry.setWritable(true) }
@@ -146,14 +151,10 @@ class SandboxPackageInstaller(
         dest.setReadOnly()
     }
 
-    private fun provisionGuestDirectories(packageName: String, userId: Int) {
-        listOf(
-            pathLayout.appDir(userId, packageName),
-            pathLayout.dataDir(userId, packageName),
-            pathLayout.deDataDir(userId, packageName),
-            pathLayout.cacheDir(userId, packageName),
-            pathLayout.nativeLibDir(userId, packageName),
-        ).forEach { path -> File(path).mkdirs() }
+    internal fun provisionGuestDirectories(packageName: String, userId: Int) {
+        pathLayout.guestDirectoriesToProvision(userId, packageName).forEach { path ->
+            File(path).mkdirs()
+        }
     }
 
     companion object {

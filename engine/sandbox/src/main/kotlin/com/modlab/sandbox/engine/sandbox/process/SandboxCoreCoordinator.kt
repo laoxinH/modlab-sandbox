@@ -162,6 +162,7 @@ class SandboxCoreCoordinator(
             targetPackageName = pkgRecord.packageName,
             targetClassName = targetComponent.className,
             userId = pkgRecord.userId,
+            isTranslucent = targetComponent.isTranslucent,
         )
         if (rewriteResult is AppResult.Failure) {
             rollbackAllocation(allocation)

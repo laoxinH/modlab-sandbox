@@ -7,6 +7,8 @@ import com.modlab.sandbox.engine.nativeio.NativeIoBridge
 import com.modlab.sandbox.engine.nativeio.NativeIoStatus
 import com.modlab.sandbox.engine.nativeio.SandboxIoRuleBuilder
 import com.modlab.sandbox.engine.sandbox.path.SandboxPathLayout
+import com.modlab.sandbox.engine.sandbox.path.guestDirectoriesToProvision
+import java.io.File
 
 /**
  * Thin facade over [NativeIoBridge] enabling pure JVM unit tests without loading `libmodlab_io.so`.
@@ -46,6 +48,7 @@ class DefaultNativeIoBootstrapStep(private val nativeIoClient: NativeIoEngineCli
     NativeIoBootstrapStep {
     override fun initializeAndActivate(request: GuestBootstrapRequest): AppResult<NativeIoStatus> {
         val layout = SandboxPathLayout(request.sandboxRoot)
+        ensureGuestDirectoriesExist(layout, request.packageRecord.userId, request.packageRecord.packageName)
         val configResult = layout.toSandboxIoConfig(
             packageName = request.packageRecord.packageName,
             userId = request.packageRecord.userId,
@@ -55,6 +58,14 @@ class DefaultNativeIoBootstrapStep(private val nativeIoClient: NativeIoEngineCli
         return when (configResult) {
             is AppResult.Failure -> configResult
             is AppResult.Success -> buildAndApplyRules(configResult.data, request.debugNativeIo)
+        }
+    }
+
+    private fun ensureGuestDirectoriesExist(layout: SandboxPathLayout, userId: Int, packageName: String) {
+        runCatching {
+            layout.guestDirectoriesToProvision(userId, packageName).forEach { dir ->
+                File(dir).mkdirs()
+            }
         }
     }
 

@@ -1,5 +1,6 @@
 package com.modlab.sandbox.engine.binder.proxies
 
+import android.net.Uri
 import com.modlab.sandbox.engine.binder.AbstractBinderProxy
 import com.modlab.sandbox.engine.binder.BinderContext
 import com.modlab.sandbox.engine.binder.BinderErrorCodes
@@ -43,6 +44,9 @@ class ContentServiceProxy(
 
     private fun interceptContentNotification(invocation: InvocationContext): Any? {
         invocation.rewriteArgs(CONTENT_REWRITE_OPTIONS)
+        if (hasUnmappedGuestPrivateUri(invocation.args)) {
+            return invocation.defaultReturnValue()
+        }
         return try {
             invocation.proceed()
         } catch (ex: SecurityException) {
@@ -54,6 +58,51 @@ class ContentServiceProxy(
             )
             invocation.defaultReturnValue()
         }
+    }
+
+    private fun hasUnmappedGuestPrivateUri(args: Array<Any?>): Boolean {
+        val fallbackAuthority = binderContext.authorityMappings.values.firstOrNull()
+        var foundUnmappedPrivateUri = false
+        for (index in args.indices) {
+            when (val arg = args[index]) {
+                is Uri -> if (isGuestPrivateAuthority(arg.authority)) {
+                    if (fallbackAuthority != null) {
+                        args[index] = arg.buildUpon().authority(fallbackAuthority).build()
+                    } else {
+                        foundUnmappedPrivateUri = true
+                    }
+                }
+
+                is Array<*> -> if (rewriteOrFlagPrivateUriArray(arg, fallbackAuthority)) {
+                    foundUnmappedPrivateUri = true
+                }
+            }
+        }
+        return foundUnmappedPrivateUri
+    }
+
+    private fun rewriteOrFlagPrivateUriArray(array: Array<*>, fallbackAuthority: String?): Boolean {
+        if (!array.isArrayOf<Uri>()) return false
+        @Suppress("UNCHECKED_CAST")
+        val uris = array as Array<Uri?>
+        var foundUnmapped = false
+        for (index in uris.indices) {
+            val uri = uris[index]
+            if (uri != null && isGuestPrivateAuthority(uri.authority)) {
+                if (fallbackAuthority != null) {
+                    uris[index] = uri.buildUpon().authority(fallbackAuthority).build()
+                } else {
+                    foundUnmapped = true
+                }
+            }
+        }
+        return foundUnmapped
+    }
+
+    private fun isGuestPrivateAuthority(authority: String?): Boolean {
+        if (authority.isNullOrBlank()) return false
+        val guestPkg = binderContext.guestPackageName
+        return authority == guestPkg || authority.startsWith("$guestPkg.")
     }
 
     companion object {

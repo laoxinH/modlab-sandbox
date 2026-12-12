@@ -10,6 +10,8 @@ import android.content.pm.ProviderInfo
 import android.content.pm.ResolveInfo
 import android.content.pm.ServiceInfo
 import android.os.Bundle
+import com.modlab.sandbox.core.common.reflection.HiddenApiReflector
+import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.core.model.VirtualApp
 import com.modlab.sandbox.engine.binder.proxies.VirtualPackageDelegate
 import com.modlab.sandbox.engine.sandbox.path.SandboxPathLayout
@@ -23,6 +25,7 @@ class SandboxVirtualPackageDelegate(
     private val pathLayout: SandboxPathLayout? = null,
     private val userId: Int = VirtualApp.DEFAULT_USER_ID,
     private val hostUid: Int = 0,
+    private val reflector: HiddenApiReflector = HiddenApiReflector(),
 ) : VirtualPackageDelegate {
     override fun resolvePackageQuery(methodName: String, packageName: String, args: Array<Any?>): Any? {
         val record = packageStore.get(packageName, userId) ?: return null
@@ -89,6 +92,7 @@ class SandboxVirtualPackageDelegate(
         nativeLibraryDir = record.nativeLibDir
         dataDir = pathLayout?.dataDir(record.userId, record.packageName) ?: record.nativeLibDir
         deviceProtectedDataDir = pathLayout?.deDataDir(record.userId, record.packageName) ?: dataDir
+        assignCredentialProtectedDataDir(this, dataDir)
         targetSdkVersion = record.targetSdkVersion
         minSdkVersion = record.minSdkVersion
         theme = record.theme
@@ -206,6 +210,14 @@ class SandboxVirtualPackageDelegate(
                 VirtualComponentKind.PROVIDER -> providerInfo = toProviderInfo(component, appInfo)
             }
         }
+
+    private fun assignCredentialProtectedDataDir(appInfo: ApplicationInfo, resolvedDataDir: String?) {
+        if (resolvedDataDir.isNullOrBlank()) return
+        val field =
+            (reflector.findField(ApplicationInfo::class.java, "credentialProtectedDataDir") as? AppResult.Success)
+                ?.data ?: return
+        reflector.setFieldValue(field, appInfo, resolvedDataDir)
+    }
 
     private fun methodToComponentKind(methodName: String): VirtualComponentKind? = when (methodName) {
         "getActivityInfo" -> VirtualComponentKind.ACTIVITY

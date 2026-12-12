@@ -49,7 +49,11 @@ class ServiceManagerFallbackHook(
 
             is AppResult.Success -> when (val rawSmResult = resolveOriginalServiceManager(smClassResult.data)) {
                 is AppResult.Failure -> rawSmResult
-                is AppResult.Success -> installDynamicServiceManager(smClassResult.data, rawSmResult.data)
+
+                is AppResult.Success -> {
+                    sweepCachedServices(smClassResult.data)
+                    installDynamicServiceManager(smClassResult.data, rawSmResult.data)
+                }
             }
         }
 
@@ -72,6 +76,25 @@ class ServiceManagerFallbackHook(
         return when (val wrapped = proxy.wrapExistingBinder(originalBinder)) {
             is AppResult.Success -> wrappedBinders.putIfAbsent(serviceName, wrapped.data) ?: wrapped.data
             is AppResult.Failure -> originalBinder
+        }
+    }
+
+    private fun sweepCachedServices(smClass: Class<*>) {
+        val cacheRes = BinderReflection.getFieldValue(null, smClass, "sCache", HOOK_SERVICE_NAME)
+        val cache = (cacheRes as? AppResult.Success)?.data as? MutableMap<*, *> ?: return
+
+        @Suppress("UNCHECKED_CAST")
+        val typedCache = cache as MutableMap<String, IBinder>
+        val serviceNames = mutableListOf<String>()
+        for (name in typedCache.keys) {
+            serviceNames.add(name)
+        }
+        for (name in serviceNames) {
+            val binder = typedCache[name] ?: continue
+            val wrapped = maybeWrapBinder(name, binder)
+            if (wrapped !== binder) {
+                typedCache[name] = wrapped
+            }
         }
     }
 

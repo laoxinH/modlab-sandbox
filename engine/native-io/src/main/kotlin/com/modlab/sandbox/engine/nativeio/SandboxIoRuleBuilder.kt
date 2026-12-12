@@ -154,10 +154,12 @@ class SandboxIoRuleBuilder {
                 config.guestExternalStorageDir?.let { extRoot ->
                     addRule("/sdcard", extRoot)
                     addRule("/storage/emulated/$userId", extRoot)
+                    addRule("/storage/self/primary", extRoot)
                 }
                 config.guestExternalDataDir?.let { extData ->
                     addRule("/sdcard/Android/data/$pkg", extData)
                     addRule("/storage/emulated/$userId/Android/data/$pkg", extData)
+                    addRule("/storage/self/primary/Android/data/$pkg", extData)
                 }
             }
 

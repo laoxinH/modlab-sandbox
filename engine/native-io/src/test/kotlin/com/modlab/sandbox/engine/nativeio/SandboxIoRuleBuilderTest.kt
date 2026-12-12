@@ -50,6 +50,10 @@ class SandboxIoRuleBuilderTest {
             "/data/user/0/com.modlab.sandbox/sandbox/proc/1234/cmdline",
             matcher.resolve("/proc/1234/cmdline"),
         )
+        assertEquals(
+            "/data/user/0/com.modlab.sandbox/sandbox/external/0/Android/data/com.example.game/cache/img",
+            matcher.resolve("/storage/self/primary/Android/data/com.example.game/cache/img"),
+        )
         assertFalse(matcher.isRedirected("/sdcard/Pictures/screenshot.png"))
         assertTrue(snapshot.sandboxRoots.contains("/data/user/0/com.modlab.sandbox/sandbox"))
         assertFalse(

@@ -85,6 +85,7 @@ data class VirtualComponentDto(
     val grantUriPermissions: Boolean = false,
     val initOrder: Int = 0,
     val multiprocess: Boolean = false,
+    val isTranslucent: Boolean = false,
     val metaData: List<VirtualMetaEntryDto> = emptyList(),
 )
 

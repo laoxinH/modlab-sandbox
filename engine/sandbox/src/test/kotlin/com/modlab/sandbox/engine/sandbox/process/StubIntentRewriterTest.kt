@@ -121,4 +121,43 @@ class StubIntentRewriterTest {
         val unwrapError = assertInstanceOf(EngineError.Binder::class.java, (unwrapPlain as AppResult.Failure).error)
         assertEquals(StubIntentRewriter.CODE_UNWRAP_FAILED, unwrapError.code)
     }
+
+    @Test
+    fun `routes translucent activities to StubTranslucentActivity and builds unique service actions`() {
+        val carrier = FakeIntentCarrierBridge()
+        val rewriter = StubIntentRewriter(hostPackageName = "com.modlab.sandbox", carrier = carrier)
+        val loginIntent = mockk<Intent>(relaxed = true)
+
+        val translucentResult = rewriter.rewriteActivityIntent(
+            targetIntent = loginIntent,
+            slotIndex = 4,
+            targetPackageName = "tv.danmaku.bili",
+            targetClassName = "com.bilibili.lib.accounts.LoginDialogActivity",
+            isTranslucent = true,
+        )
+        val stubIntent = assertInstanceOf(AppResult.Success::class.java, translucentResult).data as Intent
+        val unwrapped = (rewriter.unwrapStubIntent(stubIntent) as AppResult.Success).data
+        assertEquals(
+            "com.modlab.sandbox.engine.sandbox.stub.StubTranslucentActivity\$P4",
+            unwrapped.envelope.stubClassName,
+        )
+        assertEquals(4, StubComponentNames.parseSlotIndexFromClassName(unwrapped.envelope.stubClassName))
+
+        val envA = StubIntentEnvelope(
+            slotIndex = 0,
+            componentType = StubComponentType.SERVICE,
+            hostPackageName = "com.modlab.sandbox",
+            stubClassName = StubComponentNames.stubServiceClassName(0),
+            targetPackageName = "tv.danmaku.bili",
+            targetClassName = "com.bilibili.lib.download.VideoDownloadService",
+        )
+        val envB = envA.copy(targetClassName = "com.bilibili.player.PlayerCoreServiceV2")
+        val actionA = AndroidIntentCarrierBridge.buildServiceFilterAction(envA)
+        val actionB = AndroidIntentCarrierBridge.buildServiceFilterAction(envB)
+        assertEquals(
+            "com.modlab.sandbox.stub.SERVICE:tv.danmaku.bili/com.bilibili.lib.download.VideoDownloadService",
+            actionA,
+        )
+        assertEquals("com.modlab.sandbox.stub.SERVICE:tv.danmaku.bili/com.bilibili.player.PlayerCoreServiceV2", actionB)
+    }
 }

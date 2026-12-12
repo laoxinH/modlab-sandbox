@@ -1,11 +1,13 @@
 package com.modlab.sandbox.engine.sandbox.pkg
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.content.pm.ProviderInfo
 import android.content.pm.ServiceInfo
+import android.content.res.Resources
 import android.os.Bundle
 import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.core.error.EngineError
@@ -87,7 +89,8 @@ class AndroidApkPackageParser(private val context: Context, private val pathLayo
         val pkgName = pkgInfo.packageName
         val label = appInfo.loadLabel(pm).toString().ifBlank { pkgName }
         val intentFiltersByClass = ManifestIntentFilterParser.parseFromArchive(pm, appInfo, pkgName)
-        val components = collectComponents(pkgInfo, pkgName, intentFiltersByClass)
+        val appResources = runCatching { pm.getResourcesForApplication(appInfo) }.getOrNull()
+        val components = collectComponents(pkgInfo, pkgName, appInfo.theme, appResources, intentFiltersByClass)
 
         return VirtualPackageRecord(
             packageName = pkgName,
@@ -114,26 +117,59 @@ class AndroidApkPackageParser(private val context: Context, private val pathLayo
     private fun collectComponents(
         pkgInfo: PackageInfo,
         pkgName: String,
+        appTheme: Int,
+        appResources: Resources?,
         intentFiltersByClass: Map<String, List<VirtualIntentFilter>>,
     ): List<VirtualComponentRecord> = buildList {
         pkgInfo.activities?.forEach { info ->
-            add(info.toActivityRecord(pkgName, VirtualComponentKind.ACTIVITY, intentFiltersByClass))
+            add(
+                info.toActivityRecord(
+                    pkgName = pkgName,
+                    kind = VirtualComponentKind.ACTIVITY,
+                    intentFiltersByClass = intentFiltersByClass,
+                    isTranslucent = resolveActivityTranslucent(info.theme, appTheme, appResources),
+                ),
+            )
         }
         pkgInfo.services?.forEach { info ->
             add(info.toServiceRecord(pkgName, intentFiltersByClass))
         }
         pkgInfo.receivers?.forEach { info ->
-            add(info.toActivityRecord(pkgName, VirtualComponentKind.RECEIVER, intentFiltersByClass))
+            add(info.toActivityRecord(pkgName, VirtualComponentKind.RECEIVER, intentFiltersByClass, false))
         }
         pkgInfo.providers?.forEach { info ->
             add(info.toProviderRecord(pkgName))
         }
     }
 
+    private fun resolveActivityTranslucent(activityTheme: Int, appTheme: Int, appResources: Resources?): Boolean {
+        val effectiveTheme = if (activityTheme != 0) activityTheme else appTheme
+        val resources = appResources ?: context.resources
+        return when {
+            effectiveTheme == 0 -> false
+            effectiveTheme in KNOWN_TRANSLUCENT_PLATFORM_THEMES -> true
+            resources == null -> false
+            else -> queryTranslucentAttributes(resources, effectiveTheme)
+        }
+    }
+
+    @SuppressLint("ResourceType")
+    private fun queryTranslucentAttributes(resources: Resources, themeResId: Int): Boolean = runCatching {
+        val theme = resources.newTheme()
+        theme.applyStyle(themeResId, true)
+        val attrs = theme.obtainStyledAttributes(TRANSLUCENT_WINDOW_ATTRS)
+        try {
+            TRANSLUCENT_WINDOW_ATTRS.indices.any { idx -> attrs.getBoolean(idx, false) }
+        } finally {
+            attrs.recycle()
+        }
+    }.getOrDefault(false)
+
     private fun ActivityInfo.toActivityRecord(
         pkgName: String,
         kind: VirtualComponentKind,
         intentFiltersByClass: Map<String, List<VirtualIntentFilter>>,
+        isTranslucent: Boolean,
     ): VirtualComponentRecord {
         val normalized = normalizeClassName(pkgName, name)
         return VirtualComponentRecord(
@@ -153,6 +189,7 @@ class AndroidApkPackageParser(private val context: Context, private val pathLayo
             taskAffinity = taskAffinity,
             icon = icon,
             labelRes = labelRes,
+            isTranslucent = isTranslucent,
             metaData = extractMetaEntries(metaData),
         )
     }
@@ -227,6 +264,25 @@ class AndroidApkPackageParser(private val context: Context, private val pathLayo
                 PackageManager.GET_RECEIVERS.toLong() or
                 PackageManager.GET_PROVIDERS.toLong() or
                 PackageManager.GET_META_DATA.toLong()
+
+        private val TRANSLUCENT_WINDOW_ATTRS = intArrayOf(
+            android.R.attr.windowIsTranslucent,
+            android.R.attr.windowIsFloating,
+            android.R.attr.windowShowWallpaper,
+        )
+
+        private val KNOWN_TRANSLUCENT_PLATFORM_THEMES = setOf(
+            android.R.style.Theme_Translucent,
+            android.R.style.Theme_Translucent_NoTitleBar,
+            android.R.style.Theme_Translucent_NoTitleBar_Fullscreen,
+            android.R.style.Theme_Dialog,
+            android.R.style.Theme_DeviceDefault_Dialog,
+            android.R.style.Theme_DeviceDefault_Dialog_NoActionBar,
+            android.R.style.Theme_Material_Dialog,
+            android.R.style.Theme_Material_Dialog_NoActionBar,
+            android.R.style.Theme_Material_Light_Dialog,
+            android.R.style.Theme_Material_Light_Dialog_NoActionBar,
+        )
 
         fun normalizeClassName(packageName: String, rawClassName: String): String = when {
             rawClassName.startsWith(".") -> "$packageName$rawClassName"

@@ -188,6 +188,11 @@ class DefaultGuestEnvironmentBuilder(
             is AppResult.Failure -> ctxResult
 
             is AppResult.Success -> {
+                GuestContextIdentityPatcher.patchContext(
+                    context = ctxResult.data,
+                    hostPackageName = hostContext.packageName,
+                    hostUid = appInfo.uid,
+                )
                 val factory = instantiateAppComponentFactory(record.appComponentFactory, classLoader)
                 AppResult.Success(
                     GuestEnvironment(

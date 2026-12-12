@@ -80,6 +80,7 @@ private fun VirtualComponentRecord.toDto(): VirtualComponentDto = VirtualCompone
     grantUriPermissions = grantUriPermissions,
     initOrder = initOrder,
     multiprocess = multiprocess,
+    isTranslucent = isTranslucent,
     metaData = metaData.map { it.toDto() },
 )
 
@@ -112,6 +113,7 @@ private fun VirtualComponentDto.toDomain(): VirtualComponentRecord = VirtualComp
     grantUriPermissions = grantUriPermissions,
     initOrder = initOrder,
     multiprocess = multiprocess,
+    isTranslucent = isTranslucent,
     metaData = metaData.map { it.toDomain() },
 )
 

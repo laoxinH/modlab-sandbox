@@ -67,6 +67,12 @@ class DefaultGuestApplicationLauncher(
     ) {
         val application = createGuestApplication(environment)
         attachBaseContext(application, environment.guestContext)
+        GuestContextIdentityPatcher.installActivityContextPatcher(
+            application = application,
+            hostPackageName = request.hostPackageName,
+            hostUid = request.hostUid,
+            reflector = reflector,
+        )
         val bindResult = stateBinder.bindApplicationState(
             loadedApk = environment.loadedApk,
             application = application,

@@ -112,6 +112,7 @@ class SandboxVirtualPackageMetadataTest {
                     theme = 0x7f130022,
                     launchMode = 1,
                     configChanges = 0x0080,
+                    isTranslucent = true,
                     metaData = listOf(
                         VirtualMetaEntry("androidx.startup", VirtualMetaEntry.TYPE_BOOLEAN, "true"),
                     ),
