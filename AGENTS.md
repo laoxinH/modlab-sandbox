@@ -1,0 +1,117 @@
+# AGENTS.md — ModLab Sandbox 协同开发指南
+
+本文件是面向所有人类开发者与 Coding Agents（含 `/swarm` 并行 Worker）的权威入口规范。开始任何开发前必须阅读本文件及 `docs/` 下对应文档。
+
+---
+
+## 1. 绝对架构红线（违反即拒绝合并）
+
+1. **系统与 ABI 红线**：仅支持 **Android 15–17+**（`minSdk = 35`、`compileSdk = 37`、`targetSdk = 35`），仅支持 **`arm64-v8a`**。严禁引入 `Build.VERSION.SDK_INT < 35` 的分支或 `armeabi-v7a` 兼容代码。
+2. **16KB Page Size 红线**：所有 Native `.so` 必须启用 `-Wl,-z,max-page-size=16384` 与 `-fvisibility=hidden`，禁止引入未对齐的预编译二进制库。
+3. **Hook 技术栈红线**：
+   - **ART Hook / Xposed 层**：统一基于 **LSPlant** + **`libxposed API 102`（`102.0.0`）**（外加 `sdk:hook-dsl`）。
+     - **严禁引入旧版 Xposed API 82 (`de.robv.android.xposed.*`)、Pine 或 SandHook**；
+     - 开发 `engine:xposed` 与 `sdk:hook-dsl` 时，**必须严格遵循 `libxposed API 102` 的拦截器链（`Chain`）签名**（如 `Hooker.intercept(chain: Chain)` / `chain.proceed(...)`），**禁止误用 API 100 的旧式分离 `before`/`after` 接口签名**。
+   - **Native IO 拦截**：统一通过 `engine/native-io/src/main/cpp/plt_hook_backend.h` 定义的 **`PltHookBackend`** 抽象接口访问（默认编译期后端 `MODLAB_PLT_BACKEND=BYTEHOOK`，基于 `ByteHook >= 1.1.2` `AUTOMATIC` 模式；预留 `LSPLT` 后端切换位）。**严禁在 POSIX IO 路径重定向规则与回调代码中直接 `#include <bytehook.h>` 或调用 ByteHook 宏**，也严禁手写 `ArtMethod` 偏移修改或引入预编译 Dobby 静态库。
+   - **隐藏 API 绕过**：统一使用 **`AndroidHiddenApiBypass`**（`6.2`）+ 轻量 Kotlin 反射封装；**严禁引入 APT 反射代码生成器**。
+4. **Binder Proxy 抗版本变更红线**：
+   - 每个系统服务代理必须独立成文件（1 Service = 1 File）。
+   - 参数改写必须使用 `TypeBasedArgRewriter` 按**参数类型或语义特征**匹配，**严禁硬编码参数下标**（如 `args[2] = hostPkg`）。
+5. **模块单向依赖禁区**：
+   - `feature:*` 之间**禁止**互相依赖。
+   - `feature:*` 与 `core:*` **禁止**依赖 `engine:sandbox`、`engine:binder`、`engine:native-io`、`engine:xposed`；只能依赖 `engine:api`。
+   - `engine:binder`、`engine:native-io`、`engine:xposed` 三者平级隔离，禁止互相依赖，仅由 `engine:sandbox` 统一编排。
+   - `core:model` 与 `core:error` 必须保持为纯 JVM Kotlin 模块，禁止依赖 Android SDK。
+6. **UI 规范红线（Material 3 Expressive `1.5.0+`）**：
+   - 100% Jetpack Compose + Material 3 Expressive（`MaterialExpressiveTheme` + `MotionScheme.expressive()`）。
+   - `feature/*` 中禁止硬编码 `Color(...)`、`sp`、`dp` 魔法值，必须使用 `core:designsystem` 提供的 Token 与组件。
+   - **动效红线**：统一使用 `MaterialTheme.motionScheme`（明确区分 **Spatial** 空间位移/尺寸弹簧与 **Effects** 透明/颜色效果弹簧），**严禁硬编码 `tween(300)` 等魔法毫秒数**。
+   - **组件形态红线**：列表优先使用 `ModLabSegmentedListItem`（Segmented List Items）；页面主操作优先使用 **Floating Toolbar / Split Button**；选中或开关状态切换优先使用 **Shape-morphing** 交互反馈；顶栏与区块标题优先使用 `*Emphasized` 强调排版。
+7. **代码规模红线**（详见 `docs/CODING_STANDARDS.md`，由 Detekt 强制拦截）：
+   - Kotlin 单文件推荐 ≤ 300 行，**硬上限 450 行**；
+   - 单函数 ≤ 50 行；圈复杂度 ≤ 12；参数 ≤ 6；
+   - 单个 `@Composable` ≤ 80 行；C/C++ 单文件 ≤ 400 行。
+8. **错误处理红线**（详见 `docs/ERROR_HANDLING.md`）：跨模块公开 API 必须返回 `AppResult<T>` 或 `Flow<AppResult<T>>`，禁止跨层裸抛 `RuntimeException` 或空 `catch {}` 吞异常。
+
+---
+
+## 2. 仓库地图与模块所有权
+
+| 模块路径 | 职责边界 | 允许依赖 |
+| :--- | :--- | :--- |
+| `build-logic/` | Gradle Convention Plugins、质量门禁、`StubManifestGeneratorPlugin` | 仅 Gradle / AGP 9 插件 API |
+| `app/` | 壳工程、`Application`、Hilt 根 DI 装配、Type-Safe `NavHost`、SplashScreen 冷启动 | `feature:*`, `core:*`, `engine:api`, `engine:sandbox` |
+| `core/model/` | 纯领域模型（`VirtualApp`, `XposedModule`, `ModuleScope`, `DiagnosticEvent`） | 无（纯 JVM Kotlin） |
+| `core/error/` | `ModLabError` 密封错误树与 `AppResult<T>` | 无（纯 JVM Kotlin） |
+| `core/common/` | 协程 `DispatcherProvider`、`HiddenApi` 轻量封装、日志抽象 | `core:error` |
+| `core/data/` | DataStore 偏好设置 + Room 应用/模块/作用域持久化 | `core:model`, `core:error`, `core:common` |
+| `core/designsystem/` | M3 Expressive Theme、Color/Typography/Shapes Tokens、Adaptive 导航壳、Segmented 列表项、ErrorBanner、TopAppBar | `core:error`, Compose Material 3 (`1.5.0+`) |
+| `core/testing/` | 测试调度器、Fake `engine:api` 实现、共享测试夹具 | `core:model`, `core:error`, `core:common`, `engine:api` |
+| `engine/api/` | 引擎对外稳定契约接口（`SandboxAppController`, `XposedModuleController`, `EngineDiagnosticsProvider`） | `core:model`, `core:error` |
+| `engine/binder/` | 抗版本变更 Binder Proxy 框架与 ~15 个核心系统服务代理 | `core:common`, `core:error` |
+| `engine/native-io/` | C++20 + `PltHookBackend`（默认 ByteHook / 预留 LSPlt）路径重定向引擎（16KB 页对齐） | `core:error` |
+| `engine/xposed/` | C++20 + LSPlant + `libxposed API 102` (`102.0.0`) 拦截器链运行时与双来源模块加载器 | `core:model`, `core:error`, `core:common` |
+| `engine/sandbox/` | 16 槽进程管理(`P0`–`P15`)、虚拟 PMS/AMS、客体进程启动管线编排 | `engine:api`, `engine:binder`, `engine:native-io`, `engine:xposed`, `core:common` |
+| `feature/apps/` | 沙盒应用列表、SAF APK 导入、启动/停止/卸载 | `core:designsystem`, `core:data`, `core:model`, `core:error`, `engine:api` |
+| `feature/modules/` | Xposed 模块列表（宿主扫描 + 本地导入）与作用域绑定 | 同上 |
+| `feature/diagnostics/` | 引擎健康状态、实时诊断日志、诊断包导出 | `core:designsystem`, `core:model`, `core:error`, `engine:api` |
+| `feature/settings/` | 主题/动态取色、进程槽监控、引擎配置 | `core:designsystem`, `core:data`, `engine:api` |
+| `sdk/hook-dsl/` | 面向插件开发者的 `libxposed API 102` (`Chain`) Kotlin DSL 扩展 | `io.github.libxposed:api:102.0.0` |
+
+> 参考源码位于同级只读目录 `../NewBlackbox/`，严禁修改 `../NewBlackbox/` 内任何文件，也严禁直接复制粘贴未清洗的旧代码。
+
+---
+
+## 3. 黄金命令表（提交前必须全绿）
+
+在 `modlab-sandbox/` 根目录执行：
+
+```bash
+# 1. 自动格式化全部 Kotlin / Gradle 文件
+./gradlew spotlessApply
+
+# 2. 一键运行全部静态门禁与 JVM 单元测试（Spotless + Detekt 2 + Android Lint + JUnit 5）
+./gradlew verifyAll
+
+# 3. 仅运行某模块单元测试（示例）
+./gradlew :engine:binder:testDebugUnitTest
+
+# 4. 构建 Debug APK（arm64-v8a）
+./gradlew :app:assembleDebug
+
+# 5. 检查 C++ 代码格式（如本机安装 clang-format）
+clang-format --dry-run --Werror -style=file:config/clang-format/.clang-format engine/native-io/src/main/cpp/*.cpp engine/native-io/src/main/cpp/*.h engine/xposed/src/main/cpp/*.cpp
+```
+
+---
+
+## 4. 标准操作清单（SOP）
+
+### SOP-A：新增一个 Binder SystemService Proxy
+1. 在 `engine/binder/src/main/kotlin/com/modlab/sandbox/engine/binder/proxies/` 下新建 `<ServiceName>Proxy.kt`（1 Service = 1 File，≤ 300 行）。
+2. 继承 `AbstractBinderProxy`，声明 `serviceName` 并注册需要拦截的 `MethodInterceptor`。
+3. 所有包名、`AttributionSource`、`ComponentName`、`Intent` 改写**必须**调用 `TypeBasedArgRewriter`，禁止下标硬编码。
+4. 失败或反射缺失时通过 `BinderHookResult` 转换为 `EngineError.Binder` 上报诊断流，禁止静默吞异常。
+5. 在 `BinderProxyRegistry` 注册该代理，并在 `engine/binder/src/test/` 补齐 JVM 参数改写单元测试。
+6. 执行 `./gradlew :engine:binder:spotlessCheck :engine:binder:detekt :engine:binder:testDebugUnitTest`。
+
+### SOP-B：新增一个 `feature/*` 页面（M3 Expressive）
+1. 在目标 feature 模块按职责拆分为独立文件：`*Route.kt`（NavEntry + ViewModel 绑定）、`*Screen.kt`（无状态 Composable）、`*UiState.kt`（不可变状态 + UiEvent）、`*ViewModel.kt`（UDF 状态机）、`components/*.kt`（子组件，单个 ≤ 80 行）。
+2. 必须复用 `core:designsystem` 的 `ModLabTopAppBar`、`ModLabSegmentedListItem`、`ModLabErrorBanner` / `ModLabErrorFormatter` 与 `ModLabSpacing`；动效一律引用 `MaterialTheme.motionScheme`（Spatial / Effects），禁止写死毫秒数。
+3. 主操作优先使用 Floating Toolbar / Split Button，选中切换优先使用 Shape-morphing 交互反馈。
+4. 仅注入 `engine:api` 或 `core:data` 接口，禁止直接依赖引擎实现。
+5. 在 `app` 的 Type-Safe `NavHost` 注册路由，并补齐 `ViewModel`（JUnit 5 + Turbine）单测与关键 Compose UI 测试。
+6. 执行 `./gradlew verifyAll`。
+
+### SOP-C：新增 Native IO 规则与 `PltHookBackend` 边界约束
+1. **严格隔离后端**：所有 POSIX IO 拦截回调与路径重定向 Trie 代码**只能 `#include "plt_hook_backend.h"`**，通过 `GetPltHookBackend()`、`PltCallScope` 与 `CallOriginal()` 交互，**严禁直接引入 `<bytehook.h>` 或 ByteHook 宏**。
+2. 路径映射规则采用不可变快照 + 原子共享指针（线程安全、零 `malloc` 泄漏），并在对应测试中覆盖最长前缀匹配与防递归重定向。
+3. 保持 `CMakeLists.txt` 的 `MODLAB_PLT_BACKEND`（`BYTEHOOK` / `LSPLT`）编译期开关、`-fvisibility=hidden` 与 `-Wl,-z,max-page-size=16384`，编译后使用 `llvm-readelf -l` 验证 `LOAD` 段 `Align` 为 `0x4000`。
+
+---
+
+## 5. 延伸阅读
+- 架构与进程启动管线：`docs/ARCHITECTURE.md`
+- 编码规模、M3 Expressive 风格与拆分规范：`docs/CODING_STANDARDS.md`
+- 统一错误层级与边界转换：`docs/ERROR_HANDLING.md`
+- 分层测试金字塔与真机烟测：`docs/TESTING.md`

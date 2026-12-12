@@ -1,0 +1,10 @@
+<resources>
+    <style name="Theme.ModLab" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/modlab_splash_background</item>
+    </style>
+
+    <style name="Theme.ModLab.Starting" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/modlab_splash_background</item>
+        <item name="postSplashScreenTheme">@style/Theme.ModLab</item>
+    </style>
+</resources>

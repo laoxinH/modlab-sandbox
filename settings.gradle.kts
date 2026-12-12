@@ -1,0 +1,57 @@
+pluginManagement {
+    includeBuild("build-logic")
+    repositories {
+        maven("https://maven.aliyun.com/repository/gradle-plugin")
+        maven("https://maven.aliyun.com/repository/google")
+        maven("https://maven.aliyun.com/repository/public")
+        google {
+            content {
+                includeGroupByRegex("com\\.android.*")
+                includeGroupByRegex("com\\.google.*")
+                includeGroupByRegex("androidx.*")
+            }
+        }
+        mavenCentral()
+        gradlePluginPortal()
+    }
+}
+
+dependencyResolutionManagement {
+    repositoriesMode.set(RepositoriesMode.PREFER_SETTINGS)
+    repositories {
+        maven("https://maven.aliyun.com/repository/google")
+        maven("https://maven.aliyun.com/repository/public") {
+            content {
+                excludeGroupByRegex("dev\\.detekt.*")
+            }
+        }
+        google()
+        mavenCentral()
+    }
+}
+
+rootProject.name = "modlab-sandbox"
+
+enableFeaturePreview("TYPESAFE_PROJECT_ACCESSORS")
+
+include(":app")
+
+include(":core:model")
+include(":core:error")
+include(":core:common")
+include(":core:data")
+include(":core:designsystem")
+include(":core:testing")
+
+include(":engine:api")
+include(":engine:binder")
+include(":engine:native-io")
+include(":engine:xposed")
+include(":engine:sandbox")
+
+include(":feature:apps")
+include(":feature:modules")
+include(":feature:diagnostics")
+include(":feature:settings")
+
+include(":sdk:hook-dsl")
