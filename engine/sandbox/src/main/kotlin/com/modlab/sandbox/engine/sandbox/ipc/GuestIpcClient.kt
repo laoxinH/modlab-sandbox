@@ -13,6 +13,7 @@ import com.modlab.sandbox.core.error.runCatchingResult
 import com.modlab.sandbox.engine.api.LaunchStage
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Abstraction for `:p0`..`:p15` guest processes to query host launch configs and push heartbeats/telemetry.
@@ -84,9 +85,14 @@ class AndroidGuestIpcClient(
     private val snapshotStore: SandboxLaunchSnapshotStore,
     private val logger: ModLabLogger = NoOpModLabLogger,
     private val json: Json = Json { ignoreUnknownKeys = true },
+    private val payloadCodec: SandboxIpcPayloadCodec = SandboxIpcPayloadCodec(),
+    private val clockMs: () -> Long = System::currentTimeMillis,
 ) : GuestControlChannel {
+    private data class CachedPackageEntry(val result: AppResult<VirtualPackageDto>, val cachedAtMs: Long)
+
     private val authorityUri: Uri = Uri.parse("content://${SandboxIpcContract.authority(context.packageName)}")
     private val processLifeToken: Binder = Binder()
+    private val virtualPackageCache = ConcurrentHashMap<String, CachedPackageEntry>()
 
     override fun fetchLaunchBundle(
         targetPackageName: String,
@@ -145,37 +151,16 @@ class AndroidGuestIpcClient(
         packageName: String,
         processName: String,
         userId: Int,
-    ): AppResult<ComponentSlotResolutionPayload> = runCatchingResult(
-        errorMapper = { cause ->
-            EngineError.Binder(
-                serviceName = "SandboxIpcProvider",
-                methodName = SandboxIpcContract.METHOD_RESOLVE_COMPONENT_SLOT,
-                code = CODE_IPC_CALL_FAILED,
-                message = "Failed to resolve component slot for $packageName ($processName): ${cause.message}",
-                cause = cause,
-            )
-        },
-    ) {
-        val extras = Bundle().apply {
+    ): AppResult<ComponentSlotResolutionPayload> = callForDecodedJson(
+        method = SandboxIpcContract.METHOD_RESOLVE_COMPONENT_SLOT,
+        extras = Bundle().apply {
             putString(SandboxIpcContract.KEY_PACKAGE_NAME, packageName)
             putString(SandboxIpcContract.KEY_PROCESS_NAME, processName)
             putInt(SandboxIpcContract.KEY_USER_ID, userId)
-        }
-        val reply = context.contentResolver.call(
-            authorityUri,
-            SandboxIpcContract.METHOD_RESOLVE_COMPONENT_SLOT,
-            null,
-            extras,
-        ) ?: throw IllegalStateException("ContentResolver.call returned null reply")
-        if (!reply.getBoolean(SandboxIpcContract.KEY_OK, false)) {
-            val code = reply.getString(SandboxIpcContract.KEY_ERROR_CODE) ?: CODE_IPC_REMOTE_ERROR
-            val msg = reply.getString(SandboxIpcContract.KEY_ERROR_MESSAGE) ?: "Remote slot resolution error"
-            throw IllegalStateException("[$code] $msg")
-        }
-        val raw = reply.getString(SandboxIpcContract.KEY_PAYLOAD_JSON)
-            ?: throw IllegalStateException("Missing payload_json in resolve_component_slot reply")
-        json.decodeFromString<ComponentSlotResolutionPayload>(raw)
-    }
+        },
+        errorDescription = "Failed to resolve component slot for $packageName ($processName)",
+        defaultRemoteError = "Remote slot resolution error",
+    ) { raw -> json.decodeFromString<ComponentSlotResolutionPayload>(raw) }
 
     override fun requestXposedServiceBinder(packageName: String, userId: Int): AppResult<IBinder> = runCatchingResult(
         errorMapper = { cause ->
@@ -208,103 +193,102 @@ class AndroidGuestIpcClient(
     }
 
     override fun resolveProviderAuthority(authority: String, userId: Int): AppResult<ComponentSlotResolutionPayload> =
-        runCatchingResult(
-            errorMapper = { cause ->
-                EngineError.Binder(
-                    serviceName = "SandboxIpcProvider",
-                    methodName = SandboxIpcContract.METHOD_RESOLVE_PROVIDER_AUTHORITY,
-                    code = CODE_IPC_CALL_FAILED,
-                    message = "Failed to resolve virtual provider authority '$authority': ${cause.message}",
-                    cause = cause,
-                )
-            },
-        ) {
-            val extras = Bundle().apply {
+        callForDecodedJson(
+            method = SandboxIpcContract.METHOD_RESOLVE_PROVIDER_AUTHORITY,
+            extras = Bundle().apply {
                 putString(SandboxIpcContract.KEY_AUTHORITY, authority)
                 putInt(SandboxIpcContract.KEY_USER_ID, userId)
-            }
-            val reply = context.contentResolver.call(
-                authorityUri,
-                SandboxIpcContract.METHOD_RESOLVE_PROVIDER_AUTHORITY,
-                null,
-                extras,
-            ) ?: throw IllegalStateException("ContentResolver.call returned null reply")
-            if (!reply.getBoolean(SandboxIpcContract.KEY_OK, false)) {
-                val code = reply.getString(SandboxIpcContract.KEY_ERROR_CODE) ?: CODE_IPC_REMOTE_ERROR
-                val msg = reply.getString(SandboxIpcContract.KEY_ERROR_MESSAGE) ?: "Authority not virtual"
-                throw IllegalStateException("[$code] $msg")
-            }
-            val raw = reply.getString(SandboxIpcContract.KEY_PAYLOAD_JSON)
-                ?: throw IllegalStateException("Missing payload_json in resolve_provider_authority reply")
-            json.decodeFromString<ComponentSlotResolutionPayload>(raw)
-        }
-
-    override fun fetchVirtualPackage(packageName: String, userId: Int): AppResult<VirtualPackageDto> =
-        runCatchingResult(
-            errorMapper = { cause ->
-                EngineError.Binder(
-                    serviceName = "SandboxIpcProvider",
-                    methodName = SandboxIpcContract.METHOD_FETCH_VIRTUAL_PACKAGE,
-                    code = CODE_IPC_CALL_FAILED,
-                    message = "Failed to fetch virtual package '$packageName': ${cause.message}",
-                    cause = cause,
-                )
             },
-        ) {
-            val extras = Bundle().apply {
+            errorDescription = "Failed to resolve virtual provider authority '$authority'",
+            defaultRemoteError = "Authority not virtual",
+        ) { raw -> json.decodeFromString<ComponentSlotResolutionPayload>(raw) }
+
+    override fun fetchVirtualPackage(packageName: String, userId: Int): AppResult<VirtualPackageDto> {
+        val cacheKey = "$userId:$packageName"
+        val now = clockMs()
+        val cached = virtualPackageCache[cacheKey]
+        if (cached != null) {
+            val isFreshSuccess = cached.result is AppResult.Success
+            val isFreshFailure = cached.result is AppResult.Failure &&
+                (now - cached.cachedAtMs) < NEGATIVE_PACKAGE_CACHE_TTL_MS
+            if (isFreshSuccess || isFreshFailure) {
+                return cached.result
+            }
+        }
+        val fetched = callForDecodedJson(
+            method = SandboxIpcContract.METHOD_FETCH_VIRTUAL_PACKAGE,
+            extras = Bundle().apply {
                 putString(SandboxIpcContract.KEY_PACKAGE_NAME, packageName)
                 putInt(SandboxIpcContract.KEY_USER_ID, userId)
-            }
-            val reply = context.contentResolver.call(
-                authorityUri,
-                SandboxIpcContract.METHOD_FETCH_VIRTUAL_PACKAGE,
-                null,
-                extras,
-            ) ?: throw IllegalStateException("ContentResolver.call returned null reply")
-            if (!reply.getBoolean(SandboxIpcContract.KEY_OK, false)) {
-                val code = reply.getString(SandboxIpcContract.KEY_ERROR_CODE) ?: CODE_IPC_REMOTE_ERROR
-                val msg = reply.getString(SandboxIpcContract.KEY_ERROR_MESSAGE) ?: "Virtual package not found"
-                throw IllegalStateException("[$code] $msg")
-            }
-            val raw = reply.getString(SandboxIpcContract.KEY_PAYLOAD_JSON)
-                ?: throw IllegalStateException("Missing payload_json in fetch_virtual_package reply")
-            json.decodeFromString<VirtualPackageDto>(raw)
-        }
+            },
+            errorDescription = "Failed to fetch virtual package '$packageName'",
+            defaultRemoteError = "Virtual package not found",
+        ) { raw -> json.decodeFromString<VirtualPackageDto>(raw) }
+        virtualPackageCache[cacheKey] = CachedPackageEntry(result = fetched, cachedAtMs = clockMs())
+        return fetched
+    }
 
     private fun fetchViaContentProvider(
         targetPackageName: String,
         userId: Int,
         slotIndex: Int,
-    ): AppResult<GuestLaunchBundle> = runCatchingResult(
+    ): AppResult<GuestLaunchBundle> = callForDecodedJson(
+        method = SandboxIpcContract.METHOD_FETCH_LAUNCH_CONFIG,
+        extras = Bundle().apply {
+            putString(SandboxIpcContract.KEY_PACKAGE_NAME, targetPackageName)
+            putInt(SandboxIpcContract.KEY_USER_ID, userId)
+            putInt(SandboxIpcContract.KEY_SLOT_INDEX, slotIndex)
+        },
+        errorDescription = "IPC call failed for $targetPackageName (slot $slotIndex)",
+        defaultRemoteError = "Remote IPC error",
+    ) { raw -> json.decodeFromString<GuestLaunchBundle>(raw) }
+
+    private fun <T> callForDecodedJson(
+        method: String,
+        extras: Bundle,
+        errorDescription: String,
+        defaultRemoteError: String,
+        decoder: (String) -> T,
+    ): AppResult<T> = runCatchingResult(
         errorMapper = { cause ->
             EngineError.Binder(
                 serviceName = "SandboxIpcProvider",
-                methodName = SandboxIpcContract.METHOD_FETCH_LAUNCH_CONFIG,
+                methodName = method,
                 code = CODE_IPC_CALL_FAILED,
-                message = "IPC call failed for $targetPackageName (slot $slotIndex): ${cause.message}",
+                message = "$errorDescription: ${cause.message}",
                 cause = cause,
             )
         },
     ) {
-        val extras = Bundle().apply {
-            putString(SandboxIpcContract.KEY_PACKAGE_NAME, targetPackageName)
-            putInt(SandboxIpcContract.KEY_USER_ID, userId)
-            putInt(SandboxIpcContract.KEY_SLOT_INDEX, slotIndex)
-        }
-        val reply = context.contentResolver.call(
-            authorityUri,
-            SandboxIpcContract.METHOD_FETCH_LAUNCH_CONFIG,
-            null,
-            extras,
-        ) ?: throw IllegalStateException("ContentResolver.call returned null reply")
+        val startedAtMs = clockMs()
+        val reply = context.contentResolver.call(authorityUri, method, null, extras)
+            ?: throw IllegalStateException("ContentResolver.call returned null reply")
         if (!reply.getBoolean(SandboxIpcContract.KEY_OK, false)) {
             val code = reply.getString(SandboxIpcContract.KEY_ERROR_CODE) ?: CODE_IPC_REMOTE_ERROR
-            val msg = reply.getString(SandboxIpcContract.KEY_ERROR_MESSAGE) ?: "Remote IPC error"
+            val msg = reply.getString(SandboxIpcContract.KEY_ERROR_MESSAGE) ?: defaultRemoteError
             throw IllegalStateException("[$code] $msg")
         }
-        val raw = reply.getString(SandboxIpcContract.KEY_PAYLOAD_JSON)
-            ?: throw IllegalStateException("Missing payload_json in IPC reply")
-        json.decodeFromString<GuestLaunchBundle>(raw)
+        val decoded = when (val decodeResult = payloadCodec.decodeFromBundle(reply, method)) {
+            is AppResult.Success -> decodeResult.data
+
+            is AppResult.Failure -> throw IllegalStateException(
+                "[${decodeResult.error.code}] ${decodeResult.error.message}",
+                decodeResult.error.cause,
+            )
+        }
+        val elapsedMs = (clockMs() - startedAtMs).coerceAtLeast(0L)
+        if (decoded.usedSharedMemory) {
+            logger.i(
+                TAG,
+                "Decoded large IPC payload via SharedMemory",
+                mapOf(
+                    "method" to method,
+                    "bytes" to decoded.byteSize.toString(),
+                    "elapsedMs" to elapsedMs.toString(),
+                ),
+            )
+        }
+        decoder(decoded.json)
     }
 
     private fun readFromSnapshotFallback(
@@ -327,13 +311,14 @@ class AndroidGuestIpcClient(
         method: String,
         payloadJson: String,
         configureExtras: Bundle.() -> Unit = {},
-    ): AppResult<Unit> = sendCommand(
-        method = method,
-        extras = Bundle().apply {
-            putString(SandboxIpcContract.KEY_PAYLOAD_JSON, payloadJson)
-            configureExtras()
-        },
-    )
+    ): AppResult<Unit> {
+        val extras = Bundle().apply(configureExtras)
+        val encoded = payloadCodec.encodeToBundle(extras, payloadJson, method)
+        if (encoded is AppResult.Failure) {
+            return encoded
+        }
+        return sendCommand(method = method, extras = extras)
+    }
 
     private fun sendCommand(method: String, extras: Bundle): AppResult<Unit> = runCatchingResult(
         errorMapper = { cause ->
@@ -357,6 +342,7 @@ class AndroidGuestIpcClient(
     companion object {
         const val CODE_IPC_CALL_FAILED = "ENG_BINDER_IPC_CALL"
         const val CODE_IPC_REMOTE_ERROR = "ENG_BINDER_IPC_REMOTE"
+        private const val NEGATIVE_PACKAGE_CACHE_TTL_MS = 10_000L
         private const val TAG = "GuestIpcClient"
     }
 }

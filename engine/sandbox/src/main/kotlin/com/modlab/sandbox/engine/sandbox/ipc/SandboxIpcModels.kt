@@ -59,6 +59,8 @@ object SandboxIpcContract {
     const val KEY_PROCESS_TOKEN = "process_token"
     const val KEY_SERVICE_BINDER = "service_binder"
     const val KEY_PAYLOAD_JSON = "payload_json"
+    const val KEY_PAYLOAD_SHMEM = "payload_shmem"
+    const val KEY_PAYLOAD_SIZE_BYTES = "payload_size_bytes"
     const val KEY_OK = "ok"
     const val KEY_ERROR_CODE = "error_code"
     const val KEY_ERROR_MESSAGE = "error_message"

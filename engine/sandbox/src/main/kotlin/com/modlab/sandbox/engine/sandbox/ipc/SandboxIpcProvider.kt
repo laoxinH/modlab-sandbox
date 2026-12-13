@@ -14,6 +14,7 @@ import kotlinx.coroutines.runBlocking
  * [GuestLaunchBundle] configs and report slot PID heartbeats & bootstrap telemetry back to the host.
  */
 class SandboxIpcProvider : ContentProvider() {
+    private val payloadCodec = SandboxIpcPayloadCodec()
     private val handlers: Map<String, (SandboxHostIpcBridge, Bundle?) -> Bundle> = mapOf(
         SandboxIpcContract.METHOD_FETCH_LAUNCH_CONFIG to ::handleFetchConfig,
         SandboxIpcContract.METHOD_REPORT_SLOT_HEARTBEAT to ::handleHeartbeat,
@@ -48,19 +49,15 @@ class SandboxIpcProvider : ContentProvider() {
         }
         val result = runBlocking { bridge.handleFetchLaunchConfigJson(pkg, userId, slotIndex) }
         return when (result) {
-            is AppResult.Success -> Bundle().apply {
-                putBoolean(SandboxIpcContract.KEY_OK, true)
-                putString(SandboxIpcContract.KEY_PAYLOAD_JSON, result.data)
-            }
-
+            is AppResult.Success -> okPayloadBundle(result.data, SandboxIpcContract.METHOD_FETCH_LAUNCH_CONFIG)
             is AppResult.Failure -> errorBundle(result.error.code, result.error.message)
         }
     }
 
     private fun handleHeartbeat(bridge: SandboxHostIpcBridge, extras: Bundle?): Bundle {
-        val payloadJson = extras?.getString(SandboxIpcContract.KEY_PAYLOAD_JSON)
+        val payloadJson = decodeRequestPayload(extras, SandboxIpcContract.METHOD_REPORT_SLOT_HEARTBEAT)
             ?: return errorBundle(CODE_INVALID_ARGS, "Missing heartbeat payload_json")
-        val processToken = extras.getBinder(SandboxIpcContract.KEY_PROCESS_TOKEN)
+        val processToken = extras?.getBinder(SandboxIpcContract.KEY_PROCESS_TOKEN)
         return when (val decoded = bridge.decodeHeartbeat(payloadJson)) {
             is AppResult.Failure -> errorBundle(decoded.error.code, decoded.error.message)
 
@@ -85,7 +82,7 @@ class SandboxIpcProvider : ContentProvider() {
     }
 
     private fun handleTelemetry(bridge: SandboxHostIpcBridge, extras: Bundle?): Bundle {
-        val payloadJson = extras?.getString(SandboxIpcContract.KEY_PAYLOAD_JSON)
+        val payloadJson = decodeRequestPayload(extras, SandboxIpcContract.METHOD_REPORT_TELEMETRY)
             ?: return errorBundle(CODE_INVALID_ARGS, "Missing telemetry payload_json")
         return when (val decoded = bridge.decodeTelemetry(payloadJson)) {
             is AppResult.Failure -> errorBundle(decoded.error.code, decoded.error.message)
@@ -98,7 +95,7 @@ class SandboxIpcProvider : ContentProvider() {
     }
 
     private fun handleCrashLoop(bridge: SandboxHostIpcBridge, extras: Bundle?): Bundle {
-        val payloadJson = extras?.getString(SandboxIpcContract.KEY_PAYLOAD_JSON)
+        val payloadJson = decodeRequestPayload(extras, SandboxIpcContract.METHOD_REPORT_CRASH_LOOP)
             ?: return errorBundle(CODE_INVALID_ARGS, "Missing crash_loop payload_json")
         return when (val decoded = bridge.decodeCrashLoop(payloadJson)) {
             is AppResult.Failure -> errorBundle(decoded.error.code, decoded.error.message)
@@ -111,7 +108,7 @@ class SandboxIpcProvider : ContentProvider() {
     }
 
     private fun handleXposedLogs(bridge: SandboxHostIpcBridge, extras: Bundle?): Bundle {
-        val payloadJson = extras?.getString(SandboxIpcContract.KEY_PAYLOAD_JSON)
+        val payloadJson = decodeRequestPayload(extras, SandboxIpcContract.METHOD_REPORT_XPOSED_LOGS)
             ?: return errorBundle(CODE_INVALID_ARGS, "Missing xposed_logs payload_json")
         return when (val decoded = bridge.decodeXposedLogs(payloadJson)) {
             is AppResult.Failure -> errorBundle(decoded.error.code, decoded.error.message)
@@ -133,11 +130,7 @@ class SandboxIpcProvider : ContentProvider() {
         }
         val result = runBlocking { bridge.handleResolveComponentSlotJson(pkg, processName, userId) }
         return when (result) {
-            is AppResult.Success -> Bundle().apply {
-                putBoolean(SandboxIpcContract.KEY_OK, true)
-                putString(SandboxIpcContract.KEY_PAYLOAD_JSON, result.data)
-            }
-
+            is AppResult.Success -> okPayloadBundle(result.data, SandboxIpcContract.METHOD_RESOLVE_COMPONENT_SLOT)
             is AppResult.Failure -> errorBundle(result.error.code, result.error.message)
         }
     }
@@ -180,11 +173,7 @@ class SandboxIpcProvider : ContentProvider() {
             return errorBundle(CODE_INVALID_ARGS, "Missing authority in resolve_provider_authority")
         }
         return when (val result = runBlocking { bridge.handleResolveProviderAuthorityJson(authority, userId) }) {
-            is AppResult.Success -> Bundle().apply {
-                putBoolean(SandboxIpcContract.KEY_OK, true)
-                putString(SandboxIpcContract.KEY_PAYLOAD_JSON, result.data)
-            }
-
+            is AppResult.Success -> okPayloadBundle(result.data, SandboxIpcContract.METHOD_RESOLVE_PROVIDER_AUTHORITY)
             is AppResult.Failure -> errorBundle(result.error.code, result.error.message)
         }
     }
@@ -197,11 +186,7 @@ class SandboxIpcProvider : ContentProvider() {
             return errorBundle(CODE_INVALID_ARGS, "Missing package_name in fetch_virtual_package")
         }
         return when (val result = runBlocking { bridge.handleFetchVirtualPackageJson(pkg, userId) }) {
-            is AppResult.Success -> Bundle().apply {
-                putBoolean(SandboxIpcContract.KEY_OK, true)
-                putString(SandboxIpcContract.KEY_PAYLOAD_JSON, result.data)
-            }
-
+            is AppResult.Success -> okPayloadBundle(result.data, SandboxIpcContract.METHOD_FETCH_VIRTUAL_PACKAGE)
             is AppResult.Failure -> errorBundle(result.error.code, result.error.message)
         }
     }
@@ -224,6 +209,17 @@ class SandboxIpcProvider : ContentProvider() {
         0
 
     private fun okBundle(): Bundle = Bundle().apply { putBoolean(SandboxIpcContract.KEY_OK, true) }
+
+    private fun okPayloadBundle(payloadJson: String, methodName: String): Bundle {
+        val bundle = Bundle().apply { putBoolean(SandboxIpcContract.KEY_OK, true) }
+        return when (val encoded = payloadCodec.encodeToBundle(bundle, payloadJson, methodName)) {
+            is AppResult.Success -> bundle
+            is AppResult.Failure -> errorBundle(encoded.error.code, encoded.error.message)
+        }
+    }
+
+    private fun decodeRequestPayload(extras: Bundle?, methodName: String): String? =
+        (payloadCodec.decodeFromBundle(extras, methodName) as? AppResult.Success)?.data?.json
 
     private fun errorBundle(code: String, message: String): Bundle = Bundle().apply {
         putBoolean(SandboxIpcContract.KEY_OK, false)
