@@ -29,6 +29,8 @@ internal interface NativeIoGateway {
 
     fun setProcessShortName(name: String): Int
 
+    fun setProcessDumpable(dumpable: Boolean): Int = NativeIoStatusCode.OK
+
     fun installSeccompHook(guestCmdline: String, debug: Boolean): Int = NativeIoStatusCode.ERR_BACKEND_UNSUPPORTED
 
     fun seccompStats(): SeccompSyscallStats = SeccompSyscallStats()
@@ -111,6 +113,13 @@ internal class NativeIoController(private val gateway: NativeIoGateway) {
                 gateway.setProcessShortName(validated.data)
             }
         }
+
+    fun setProcessDumpable(dumpable: Boolean): AppResult<Unit> = runNativeCall(
+        operation = "ProcVirtualizer.SetProcessDumpable",
+        context = mapOf("dumpable" to dumpable.toString()),
+    ) {
+        gateway.setProcessDumpable(dumpable)
+    }
 
     fun installSeccompHook(guestCmdline: String, debug: Boolean): AppResult<Unit> = runNativeCall(
         operation = "SeccompSyscallHook.Install",

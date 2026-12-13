@@ -25,6 +25,7 @@ import com.modlab.sandbox.engine.sandbox.pkg.VirtualComponentKind
 import com.modlab.sandbox.engine.sandbox.pkg.VirtualComponentResolver
 import com.modlab.sandbox.engine.sandbox.pkg.VirtualPackageRecord
 import com.modlab.sandbox.engine.sandbox.pkg.VirtualPackageStore
+import com.modlab.sandbox.engine.sandbox.process.GuestJobInfoRewriter
 import com.modlab.sandbox.engine.sandbox.process.ProcessSlotPool
 import com.modlab.sandbox.engine.sandbox.process.StubIntentRewriter
 import com.modlab.sandbox.engine.sandbox.process.UnwrappedStubIntent
@@ -84,6 +85,12 @@ class DefaultBinderProxyBootstrapStep(
             activityStartIntentDelegate = createGuardedStartActivityDelegate(router),
             activityServiceIntentDelegate = router.createServiceIntentDelegate(),
             virtualPackageDelegate = virtualDelegate,
+            jobInfoDelegate = GuestJobInfoRewriter(
+                hostPackageName = request.hostPackageName,
+                guestPackageName = request.packageRecord.packageName,
+                userId = request.packageRecord.userId,
+                slotIndex = request.slotIndex,
+            ),
             contentProviderResolutionDelegate = router.createContentProviderResolutionDelegate(),
             contentProviderUriTransformer = router.createContentProviderUriTransformer(),
             taskDescriptionProtector = GuestTaskDescriptionPatcher.createProtector(),

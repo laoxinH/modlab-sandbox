@@ -7,14 +7,18 @@ import com.modlab.sandbox.engine.binder.BinderContext
 import com.modlab.sandbox.engine.binder.BinderErrorCodes
 import com.modlab.sandbox.engine.binder.InvocationContext
 import com.modlab.sandbox.engine.binder.MethodInterceptor
-import com.modlab.sandbox.engine.binder.RewriteArgsInterceptor
 import com.modlab.sandbox.engine.binder.ServiceManagerHook
 
 /**
- * Optional delegate mounted by `engine:sandbox` to rewrite guest [JobInfo] entries to host stub JobServices.
+ * Optional delegate mounted by `engine:sandbox` to rewrite guest [JobInfo] entries to host stub JobServices
+ * and isolate job IDs per `(packageName, userId)`.
  */
 fun interface JobInfoDelegate {
     fun rewriteJobInfo(jobInfo: JobInfo): JobInfo?
+
+    fun mapJobId(jobId: Int): Int = jobId
+
+    fun unwrapPendingJob(jobInfo: JobInfo): JobInfo? = jobInfo
 }
 
 /**
@@ -41,12 +45,20 @@ class JobSchedulerProxy(
         )
         registerInterceptors(
             "cancel",
-            "cancelAll",
             "cancelInNamespace",
-            "getAllPendingJobs",
             "getPendingJob",
+            "getPendingJobInNamespace",
+            "getPendingJobReason",
+            "getPendingJobReasonInNamespace",
+            interceptor = MethodInterceptor { interceptJobIdCall(it) },
+        )
+        registerInterceptors(
+            "cancelAll",
+            "cancelAllInNamespace",
+            "getAllPendingJobs",
             "getPendingJobsInNamespace",
-            interceptor = RewriteArgsInterceptor(),
+            "getAllPendingJobsInNamespaces",
+            interceptor = MethodInterceptor { interceptPendingJobsQuery(it) },
         )
     }
 
@@ -74,6 +86,21 @@ class JobSchedulerProxy(
         }
     }
 
+    private fun interceptJobIdCall(invocation: InvocationContext): Any? {
+        invocation.rewriteArgs()
+        mapFirstJobIdArg(invocation)
+        val result = invocation.proceed()
+        val delegate = jobInfoDelegate ?: return result
+        return if (result is JobInfo) delegate.unwrapPendingJob(result) else result
+    }
+
+    private fun interceptPendingJobsQuery(invocation: InvocationContext): Any? {
+        invocation.rewriteArgs()
+        val result = invocation.proceed()
+        val delegate = jobInfoDelegate ?: return result
+        return filterAndUnwrapPendingJobs(result, delegate)
+    }
+
     private fun rewriteJobInfoArgs(args: Array<Any?>) {
         val delegate = jobInfoDelegate ?: return
         for (index in args.indices) {
@@ -82,6 +109,45 @@ class JobSchedulerProxy(
             if (mapped != null) {
                 args[index] = mapped
             }
+        }
+    }
+
+    private fun mapFirstJobIdArg(invocation: InvocationContext) {
+        val delegate = jobInfoDelegate ?: return
+        val paramTypes = invocation.method.parameterTypes
+        for (index in invocation.args.indices) {
+            val isIntParam = index < paramTypes.size &&
+                (paramTypes[index] == Int::class.javaPrimitiveType || paramTypes[index] == Int::class.javaObjectType)
+            val rawId = invocation.args[index] as? Int ?: continue
+            if (isIntParam) {
+                invocation.args[index] = delegate.mapJobId(rawId)
+                return
+            }
+        }
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun filterAndUnwrapPendingJobs(result: Any?, delegate: JobInfoDelegate): Any? = when (result) {
+        null -> null
+
+        is JobInfo -> delegate.unwrapPendingJob(result)
+
+        is List<*> -> result.mapNotNull { item ->
+            if (item is JobInfo) delegate.unwrapPendingJob(item) else item
+        }
+
+        else -> {
+            // Handle ParceledListSlice<JobInfo> on Android 15+ without hard-referencing hidden framework types.
+            val listMethod = result.javaClass.methods.firstOrNull { it.name == "getList" && it.parameterCount == 0 }
+            val rawList = runCatching { listMethod?.invoke(result) as? MutableList<Any?> }.getOrNull()
+            if (rawList != null) {
+                val mapped = rawList.mapNotNull { item ->
+                    if (item is JobInfo) delegate.unwrapPendingJob(item) else item
+                }
+                rawList.clear()
+                rawList.addAll(mapped)
+            }
+            result
         }
     }
 

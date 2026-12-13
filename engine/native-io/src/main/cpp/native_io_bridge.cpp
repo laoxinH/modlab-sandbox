@@ -382,3 +382,9 @@ Java_com_modlab_sandbox_engine_nativeio_NativeIoBridge_nativeDumpSeccompEvents(
     if (env == nullptr) return nullptr;
     return env->NewStringUTF(modlab::nativeio::GetSeccompSyscallHook().DumpRecentEvents().c_str());
 }
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_modlab_sandbox_engine_nativeio_NativeIoBridge_nativeSetProcessDumpable(
+    JNIEnv* /*env*/, jobject /*thiz*/, jboolean dumpable) noexcept {
+    return modlab::nativeio::GetProcVirtualizer().SetProcessDumpable(dumpable == JNI_TRUE);
+}

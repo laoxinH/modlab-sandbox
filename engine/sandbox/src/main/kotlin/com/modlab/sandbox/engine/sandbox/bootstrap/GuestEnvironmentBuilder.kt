@@ -29,7 +29,7 @@ class AndroidGuestFrameworkBridge(private val reflector: HiddenApiReflector = Hi
     GuestFrameworkBridge {
     override fun createClassLoader(dexPath: String, nativeLibDir: String, parent: ClassLoader): ClassLoader {
         dexPath.split(File.pathSeparatorChar)
-            .filter { it.isNotBlank() }
+            .filter { it.isNotBlank() && !it.startsWith("/system/") }
             .forEach { path -> File(path).takeIf(File::isFile)?.setReadOnly() }
         return PathClassLoader(dexPath, nativeLibDir, parent)
     }
@@ -149,10 +149,12 @@ class DefaultGuestEnvironmentBuilder(
     private val componentResolver: VirtualComponentResolver,
     private val frameworkBridge: GuestFrameworkBridge = AndroidGuestFrameworkBridge(),
     private val stateBinder: ActivityThreadStateBinder = ActivityThreadStateBinder(),
+    private val sharedLibraryJarProvider: () -> List<String> = ::defaultFrameworkSharedLibraryJars,
 ) : GuestEnvironmentBuilder {
     override fun buildEnvironment(request: GuestBootstrapRequest): AppResult<GuestEnvironment> {
         val record = request.packageRecord
         val pathLayout = SandboxPathLayout(request.sandboxRoot)
+        val sharedLibraryJars = sharedLibraryJarProvider().filter { it.isNotBlank() }.distinct()
         val appInfo = SandboxVirtualPackageDelegate(
             packageStore = packageStore,
             resolver = componentResolver,
@@ -166,19 +168,24 @@ class DefaultGuestEnvironmentBuilder(
             activeGuestPackageName = record.packageName,
         ).toApplicationInfo(record, includeMetaData = false).apply {
             processName = request.resolvedProcessName
+            if (sharedLibraryJars.isNotEmpty()) {
+                val merged = (sharedLibraryFiles?.toList().orEmpty() + sharedLibraryJars).distinct()
+                sharedLibraryFiles = merged.toTypedArray()
+            }
         }
 
         record.allApkPaths()
             .filter { it.isNotBlank() }
             .forEach { path -> File(path).takeIf(File::isFile)?.setReadOnly() }
-        val dexPath = if (request.stealthPolicy.isCodePathSpoofingActive) {
+        val baseDexEntries = if (request.stealthPolicy.isCodePathSpoofingActive) {
             buildList {
                 appInfo.sourceDir?.takeIf { it.isNotBlank() }?.let(::add)
                 appInfo.splitSourceDirs?.filter { it.isNotBlank() }?.let(::addAll)
-            }.ifEmpty { record.allApkPaths() }.joinToString(separator = File.pathSeparator)
+            }.ifEmpty { record.allApkPaths() }
         } else {
-            record.allApkPaths().joinToString(separator = File.pathSeparator)
+            record.allApkPaths()
         }
+        val dexPath = (baseDexEntries + sharedLibraryJars).distinct().joinToString(separator = File.pathSeparator)
         val parentLoader = hostContext.classLoader?.parent ?: ClassLoader.getSystemClassLoader()
         val baseClassLoader = frameworkBridge.createClassLoader(dexPath, record.nativeLibDir, parentLoader)
         val factory = instantiateAppComponentFactory(record.appComponentFactory, baseClassLoader)
@@ -256,5 +263,15 @@ class DefaultGuestEnvironmentBuilder(
             ctor.isAccessible = true
             ctor.newInstance() as? AppComponentFactory
         }.let { result -> (result as? AppResult.Success)?.data }
+    }
+
+    companion object {
+        internal val STANDARD_FRAMEWORK_SHARED_JARS = listOf(
+            "/system/framework/org.apache.http.legacy.jar",
+        )
+
+        internal fun defaultFrameworkSharedLibraryJars(
+            fileExists: (String) -> Boolean = { path -> File(path).isFile },
+        ): List<String> = STANDARD_FRAMEWORK_SHARED_JARS.filter(fileExists)
     }
 }

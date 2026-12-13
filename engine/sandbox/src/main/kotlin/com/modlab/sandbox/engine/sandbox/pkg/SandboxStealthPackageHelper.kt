@@ -41,11 +41,18 @@ internal class SandboxStealthPackageHelper(
     )
 
     fun isHiddenPackage(packageName: String): Boolean {
-        if (!packageFilter.shouldHidePackage(packageName)) return false
-        if (packageName in activeLoadedModulePackages && isCalledFromActiveModule(packageName)) {
-            return false
+        val isAllowedInternalCaller =
+            (packageName == hostPackageName && isCalledFromFrameworkProviderLoader()) ||
+                (packageName in activeLoadedModulePackages && isCalledFromActiveModule(packageName))
+        return packageFilter.shouldHidePackage(packageName) && !isAllowedInternalCaller
+    }
+
+    private fun isCalledFromFrameworkProviderLoader(): Boolean {
+        val stack = runCatching { callerStackProvider() }.getOrNull() ?: return false
+        return stack.any { frame ->
+            frame.className == ACTIVITY_THREAD_CLASS &&
+                (frame.methodName == METHOD_INSTALL_PROVIDER || frame.methodName == METHOD_INSTALL_CONTENT_PROVIDERS)
         }
-        return true
     }
 
     private fun isCalledFromActiveModule(modulePackage: String): Boolean {
@@ -194,6 +201,9 @@ internal class SandboxStealthPackageHelper(
 
     companion object {
         const val DEFAULT_HOST_PACKAGE = "com.modlab.sandbox"
+        private const val ACTIVITY_THREAD_CLASS = "android.app.ActivityThread"
+        private const val METHOD_INSTALL_PROVIDER = "installProvider"
+        private const val METHOD_INSTALL_CONTENT_PROVIDERS = "installContentProviders"
         private const val DEFAULT_SPLIT_NAME = "split.apk"
         private const val PACKAGE_SOURCE_STORE = 2
     }

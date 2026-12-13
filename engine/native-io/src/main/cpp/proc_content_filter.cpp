@@ -73,21 +73,36 @@ bool MatchProcSelfOrPidPrefix(std::string_view path, std::string_view& out_rest)
         return false;
     }
     const std::string_view after_proc = path.substr(6);
+    std::string_view rest;
     if (after_proc.size() > 5 && after_proc.compare(0, 5, "self/") == 0) {
-        out_rest = after_proc.substr(5);
-        return true;
+        rest = after_proc.substr(5);
+    } else if (after_proc.size() > 12 && after_proc.compare(0, 12, "thread-self/") == 0) {
+        rest = after_proc.substr(12);
+    } else {
+        const std::size_t slash = after_proc.find('/');
+        if (slash == std::string_view::npos || slash == 0) {
+            return false;
+        }
+        int parsed_pid = -1;
+        const auto [ptr, ec] = std::from_chars(after_proc.data(), after_proc.data() + slash, parsed_pid);
+        if (ec != std::errc() || ptr != after_proc.data() + slash || parsed_pid != static_cast<int>(getpid())) {
+            return false;
+        }
+        rest = after_proc.substr(slash + 1);
     }
-    const std::size_t slash = after_proc.find('/');
-    if (slash == std::string_view::npos || slash == 0) {
-        return false;
+    if (rest.size() > 6 && rest.compare(0, 5, "task/") == 0) {
+        const std::string_view after_task = rest.substr(5);
+        const std::size_t tid_slash = after_task.find('/');
+        if (tid_slash != std::string_view::npos && tid_slash > 0) {
+            int parsed_tid = -1;
+            const auto [ptr, ec] = std::from_chars(after_task.data(), after_task.data() + tid_slash, parsed_tid);
+            if (ec == std::errc() && ptr == after_task.data() + tid_slash && parsed_tid > 0) {
+                rest = after_task.substr(tid_slash + 1);
+            }
+        }
     }
-    int parsed_pid = -1;
-    const auto [ptr, ec] = std::from_chars(after_proc.data(), after_proc.data() + slash, parsed_pid);
-    if (ec != std::errc() || ptr != after_proc.data() + slash || parsed_pid != static_cast<int>(getpid())) {
-        return false;
-    }
-    out_rest = after_proc.substr(slash + 1);
-    return true;
+    out_rest = rest;
+    return !out_rest.empty();
 }
 
 bool ParseProcFdNumber(const char* orig_path, int& out_fd) noexcept {

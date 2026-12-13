@@ -126,4 +126,7 @@ long RewriteReadlinkAsyncSafe(
 /** Lock-free notification when a file descriptor is closed (prevents fd reuse spoofing). */
 void OnSeccompVirtualFdClosed(int fd) noexcept;
 
+/** Lock-free lookup of a virtual /proc fd created by the seccomp handler. */
+SeccompProcKind LookupSeccompVirtualFd(int fd) noexcept;
+
 }  // namespace modlab::nativeio

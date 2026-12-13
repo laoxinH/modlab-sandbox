@@ -6,6 +6,8 @@ import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.engine.api.LaunchStage
 import com.modlab.sandbox.engine.binder.BinderInstallReport
 import com.modlab.sandbox.engine.nativeio.NativeIoStatus
+import com.modlab.sandbox.engine.sandbox.runtime.VirtualJobDispatcher
+import com.modlab.sandbox.engine.sandbox.stub.StubRuntimeHooks
 import com.modlab.sandbox.engine.xposed.ModuleLoadReport
 
 /**
@@ -186,20 +188,20 @@ class GuestProcessBootstrapper(
                         "loadedModules" to xposedReport.loadedModulePackages.size.toString(),
                     ),
                 )
-                AppResult.Success(
-                    GuestBootstrapReport(
-                        packageName = request.packageRecord.packageName,
-                        userId = request.packageRecord.userId,
-                        slotIndex = request.slotIndex,
-                        sandboxRoot = request.sandboxRoot,
-                        completedSteps = completed.toList(),
-                        nativeIoStatus = ioStatus,
-                        binderReport = binderReport,
-                        xposedReport = xposedReport,
-                        environment = environment,
-                        applicationSession = appResult.data,
-                    ),
+                val report = GuestBootstrapReport(
+                    packageName = request.packageRecord.packageName,
+                    userId = request.packageRecord.userId,
+                    slotIndex = request.slotIndex,
+                    sandboxRoot = request.sandboxRoot,
+                    completedSteps = completed.toList(),
+                    nativeIoStatus = ioStatus,
+                    binderReport = binderReport,
+                    xposedReport = xposedReport,
+                    environment = environment,
+                    applicationSession = appResult.data,
                 )
+                StubRuntimeHooks.jobDispatcher = VirtualJobDispatcher(report = report, logger = logger)
+                AppResult.Success(report)
             }
         }
     }

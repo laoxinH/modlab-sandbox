@@ -2,6 +2,8 @@ package com.modlab.sandbox.engine.sandbox.stub
 
 import android.app.Activity
 import android.app.Service
+import android.app.job.JobParameters
+import android.app.job.JobService
 import android.content.Intent
 import android.os.Bundle
 import android.os.IBinder
@@ -42,6 +44,15 @@ interface StubServiceDispatcher {
     fun stopVirtualService(packageName: String, className: String): Boolean
 }
 
+/**
+ * Runtime dispatcher forwarding `StubJobService$P0..P15` callbacks to instantiated guest [JobService]s.
+ */
+interface StubJobDispatcher {
+    fun onStartJob(slotIndex: Int, hostJobService: JobService, params: JobParameters?): Boolean
+
+    fun onStopJob(slotIndex: Int, hostJobService: JobService, params: JobParameters?): Boolean
+}
+
 object StubRuntimeHooks {
     private const val DEFAULT_PROVIDER_DISPATCHER_AWAIT_TIMEOUT_MS = 5_000L
 
@@ -50,6 +61,9 @@ object StubRuntimeHooks {
 
     @Volatile
     var serviceDispatcher: StubServiceDispatcher? = null
+
+    @Volatile
+    var jobDispatcher: StubJobDispatcher? = null
 
     private val providerDispatcherLock = Any()
 

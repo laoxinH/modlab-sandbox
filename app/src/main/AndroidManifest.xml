@@ -29,6 +29,9 @@
         android:theme="@style/Theme.ModLab.Starting"
         android:usesCleartextTraffic="true"
         tools:ignore="UsesCleartextTraffic">
+        <uses-library
+            android:name="org.apache.http.legacy"
+            android:required="false" />
         <activity
             android:name=".MainActivity"
             android:exported="true">

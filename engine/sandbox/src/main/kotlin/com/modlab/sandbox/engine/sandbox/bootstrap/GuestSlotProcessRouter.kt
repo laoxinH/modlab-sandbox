@@ -47,8 +47,13 @@ internal class GuestSlotProcessRouter(
     private val nonVirtualAuthorityCache = ConcurrentHashMap.newKeySet<String>()
     private val inFlightAuthorityLookups = ThreadLocal.withInitial { mutableSetOf<String>() }
 
-    fun createStartActivityDelegate(): ActivityStartIntentDelegate =
-        ActivityStartIntentDelegate { _, intent -> rewriteIfVirtualActivity(intent) }
+    fun createStartActivityDelegate(): ActivityStartIntentDelegate = object : ActivityStartIntentDelegate {
+        override fun rewriteStartIntent(methodName: String, intent: Intent): Intent? =
+            rewriteIfVirtualActivity(intent, hasResultTo = false)
+
+        override fun rewriteStartIntent(methodName: String, intent: Intent, hasResultTo: Boolean): Intent? =
+            rewriteIfVirtualActivity(intent, hasResultTo = hasResultTo)
+    }
 
     fun createServiceIntentDelegate(): ActivityServiceIntentDelegate =
         ActivityServiceIntentDelegate { methodName, intent ->
@@ -232,7 +237,7 @@ internal class GuestSlotProcessRouter(
     private fun lookupOrResolveStubAuthority(guestAuthority: String): String? =
         authorityToStubMap[guestAuthority] ?: resolveStubProvider(guestAuthority)?.stubAuthority
 
-    private fun rewriteIfVirtualActivity(intent: Intent): Intent? {
+    private fun rewriteIfVirtualActivity(intent: Intent, hasResultTo: Boolean = false): Intent? {
         val resolved = resolveVirtualTarget(intent, VirtualComponentKind.ACTIVITY) ?: return null
         val targetSlot = resolveTargetSlot(
             targetPackageName = resolved.packageName,
@@ -243,6 +248,11 @@ internal class GuestSlotProcessRouter(
         val stripOuterSingleTop = targetSlot == request.slotIndex &&
             active != null &&
             (active.first != resolved.packageName || active.second != resolved.className)
+        val stripOuterNewTask = shouldStripOuterNewTask(
+            hasResultTo = hasResultTo,
+            sameSlot = targetSlot == request.slotIndex,
+            flags = intent.flags,
+        )
         val rewritten = intentRewriter.rewriteActivityIntent(
             targetIntent = intent,
             slotIndex = targetSlot,
@@ -252,9 +262,16 @@ internal class GuestSlotProcessRouter(
             isTranslucent = resolved.isTranslucent,
             screenOrientation = resolved.screenOrientation,
             stripOuterSingleTop = stripOuterSingleTop,
+            stripOuterNewTask = stripOuterNewTask,
         )
         return (rewritten as? AppResult.Success)?.data
     }
+
+    internal fun shouldStripOuterNewTask(hasResultTo: Boolean, sameSlot: Boolean, flags: Int): Boolean = hasResultTo &&
+        sameSlot &&
+        (flags and Intent.FLAG_ACTIVITY_NEW_TASK) != 0 &&
+        (flags and Intent.FLAG_ACTIVITY_CLEAR_TASK) == 0 &&
+        (flags and Intent.FLAG_ACTIVITY_MULTIPLE_TASK) == 0
 
     private fun rewriteIfVirtualService(intent: Intent): Intent? {
         val resolved = resolveVirtualTarget(intent, VirtualComponentKind.SERVICE) ?: return null

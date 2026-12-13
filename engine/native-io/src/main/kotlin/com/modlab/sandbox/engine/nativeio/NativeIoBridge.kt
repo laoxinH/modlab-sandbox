@@ -33,6 +33,8 @@ object NativeIoBridge {
 
     fun setProcessShortName(name: String): AppResult<Unit> = controller.setProcessShortName(name)
 
+    fun setProcessDumpable(dumpable: Boolean): AppResult<Unit> = controller.setProcessDumpable(dumpable)
+
     fun installSeccompHook(guestCmdline: String, debug: Boolean = false): AppResult<Unit> =
         controller.installSeccompHook(guestCmdline, debug)
 
@@ -79,6 +81,8 @@ object NativeIoBridge {
         override fun clearProcStealth(): Int = nativeClearProcStealth()
 
         override fun setProcessShortName(name: String): Int = nativeSetProcessShortName(name)
+
+        override fun setProcessDumpable(dumpable: Boolean): Int = nativeSetProcessDumpable(dumpable)
 
         override fun installSeccompHook(guestCmdline: String, debug: Boolean): Int =
             nativeInstallSeccompHook(guestCmdline, debug)
@@ -135,6 +139,8 @@ object NativeIoBridge {
     private external fun nativeClearProcStealth(): Int
 
     private external fun nativeSetProcessShortName(name: String): Int
+
+    private external fun nativeSetProcessDumpable(dumpable: Boolean): Int
 
     private external fun nativeInstallSeccompHook(guestCmdline: String, debug: Boolean): Int
 
