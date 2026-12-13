@@ -142,7 +142,7 @@ private fun GlobalStealthSummaryCard(globalPolicy: StealthPolicy) {
                 style = MaterialTheme.typography.titleSmall,
             )
             Text(
-                text = "可在「设置」页调整全局策略，或切换上方「独立配置」为该应用单独定制 5 项隐身开关。",
+                text = "可在「设置」页调整全局策略，或切换上方「独立配置」为该应用单独定制隐身开关。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -190,6 +190,13 @@ private fun CustomStealthSwitchesGroup(
             checked = policy.spoofProcessAndCodePath,
             enabled = policy.enabled,
             onToggle = { checked -> onUpdatePolicy { it.copy(spoofProcessAndCodePath = checked) } },
+        ),
+        StealthToggleSpec(
+            title = "拦截裸 ARM64 系统调用（实验性）",
+            supporting = "仅建议对加固应用单独开启；通过 seccomp-bpf 拦截绕过 libc 的 svc #0 路径与 /proc 检测",
+            checked = policy.interceptRawSyscall,
+            enabled = policy.enabled,
+            onToggle = { checked -> onUpdatePolicy { it.copy(interceptRawSyscall = checked) } },
         ),
         StealthToggleSpec(
             title = "按需懒加载 Xposed 运行时",

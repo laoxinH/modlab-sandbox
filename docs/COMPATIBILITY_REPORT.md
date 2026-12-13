@@ -151,3 +151,18 @@
   - 修复了 3 项通用 AOSP 缺陷：① 优选 `enabled = true` 的 `MAIN`/`LAUNCHER` Activity（不再误启禁用组件 `DisplayLeakActivity` / `:leakcanary`）；② 在 `attachBaseContext()` 前将 `ActivityThread.mBoundApplication.providers` 同步为当前客体已启用 Provider 列表（消除 `StubContentProvider$P0` 残留告警）并尊重壳清空推迟安装的 AOSP 语义；③ 通过按应用独立策略关闭 `spoofProcessAndCodePath` 后，证实此前 `MyApplication.onCreate` `StackOverflowError` 是因虚拟 `/data/app` `sourceDir` 导致 `libnesec.so` 裸系统调用读取 APK 失败未更新 `strAppName` 所致。
   - 关闭 `spoofProcessAndCodePath` 后，`StackOverflowError` **100% 消除**，壳成功解包并推进至与酷安同源的易盾 `libnesec.so` 裸 ARM64 `svc #0` 反容器退出门控（`Process exited cleanly (28)`），客观界定为 Phase 7B 可选实验开关 `interceptRawSyscall` 的覆盖范围。
 - **主流应用 Android 17 回归**：哔哩哔哩（5 槽多进程）、微信（`:p0`–`:p4` 直达前台）、QQ（`:p0`–`:p2` 直达前台）全部零 `AndroidRuntime:E`、零 `DEBUG:E`、零 `Attempt to load writable file` 告警。
+
+---
+
+### Phase 7B（`v0.9.0-phase7b`）可选 `seccomp-bpf + SIGSYS` 实测与 `sdk:hook-dsl` 生态验证（2026-12-13）
+
+- **构建与安全门禁**：`spotlessApply verifyAll`（978 任务全绿）、`:app:assembleReleaseVerify`（R8 6.01 MB）、`:sdk:hook-dsl:publishToMavenLocal`（`com.modlab.sandbox:hook-dsl:0.9.0` `.aar` + `-sources.jar` + `.pom` + `.module`）、8/8 `.so` 100% 16KB (`0x4000`) 页对齐、0 `libbytehook.so`。
+- **Android 17 `untrusted_app` `seccomp-bpf` 可行性实证**：
+  - Pixel 10 Pro XL（Android 17 / SDK 37，内核 `6.6.127`）成功在非 Root 客体 `:pN` 进程叠加 56 指令 ARM64 `seccomp-bpf`（`TSYNC` + 4 段可执行 PC 白名单：`trampoline` / `libc.so` / `linker64` / `[vdso]`），常规经 `libc` 调用 0 次触发 `SIGSYS`。
+- **三款加固/检测目标量化对比（Per-App `interceptRawSyscall = true`）**：
+  - **`Native Test++`（`icu.nullptr.nativetest`）**：**裸 `svc #0` `/proc/self/maps` 与 `readlinkat` 拦截全面生效** — `CompareTextSection` 对 `libnullptr.so`（`0xefe54441`）、`libart.so`（`0xc95f0a81`）、`libc.so`（`0xbf8e6a17`）全部校验通过，`AntiDebug()` 成功解析虚拟 APK 路径 `/data/app/~~virtual==/icu.nullptr.nativetest-u0/base.apk` 并推进至 `SandHook::ElfImg` 系统库扫描阶段（修复了 `/data/data/` 内核别名漏配与 `readlinkat` 缩短重写尾部未清零两处通用底层缺陷）；最终在其自身 `CheckSelfText` 校验（`1884106794` vs `1973497045`）后触发反篡改自毁信号。
+  - **网易云音乐（`com.netease.cloudmusic`）& 酷安（`com.coolapk.market`）**：`seccomp-bpf` 在 `:p0`/`:p1` 均稳定零报错挂载，但两款应用的商业壳易盾 `libnesec.so` 在加载后 ~76–140ms 仍主动执行 `_exit(28)`。经实测研判，商业加固壳除裸 `svc #0` `openat/readlinkat` 外，还结合了非 syscall 路径（如 `dl_iterate_phdr` 内存 `solist` 遍历、`nativeloader` 加载路径、`Seccomp_filters` 数量等多维特征），现阶段保持通用容器边界，不做针对特定加固壳的脆弱对抗或硬编码。
+  - **`Applist Detector`（`icu.nullptr.applistdetector`）**：开启 `seccomp-bpf` 后稳定前台运行，`libc` 调用 0 捕获（0 性能损耗），「诊断」页实时显示 `Native IO (LSPLT + Seccomp)` 状态与计数器。
+- **Route C 外部模块模板端到端闭环（`samples/module-template`）**：
+  - 宿主机安装 `module-template-debug.apk` → ModLab「模块」页扫描发现 → 一键导入沙盒 → 自动识别 `scope.list` 推荐作用域 → 沙盒内打开 `TemplateSettingsActivity` 自动激活 `ModLab Sandbox (API 102)` → 开启 `RemotePreferences` 开关 → 拉起 `ModLab Guest Demo` 成功呈现 **`HOOKED_BY_TEMPLATE_REMOTE_PREFS_102`**。
+- **默认关闭回归（QQ / 微信 / 哔哩哔哩）**：均未安装 `ModLabSeccomp`（0 开销），6 个活跃客体槽位（`:p0`–`:p5`）稳定运行，零崩溃、零可写 `.so` 告警。

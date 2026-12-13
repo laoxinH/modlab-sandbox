@@ -80,21 +80,31 @@ class StealthProcRuleBuilderTest {
             virtualCodeDir = "$expectedVirtual/",
         )
 
+        val expectedDataAliasRoot = "/data/data/com.modlab.sandbox/files/modlab_sandbox"
         assertEquals(
             listOf(
                 "$expectedRoot/users/0/app/$guest" to expectedVirtual,
+                "$expectedDataAliasRoot/users/0/app/$guest" to expectedVirtual,
                 "$expectedRoot/users/0/lib/arm64-v8a/$guest" to "$expectedVirtual/lib/arm64",
+                "$expectedDataAliasRoot/users/0/lib/arm64-v8a/$guest" to "$expectedVirtual/lib/arm64",
                 "$expectedRoot/users/0/data/$guest" to "/data/user/0/$guest",
+                "$expectedDataAliasRoot/users/0/data/$guest" to "/data/user/0/$guest",
             ),
             spec.pathRewrites,
         )
         assertEquals(
             listOf(
                 "$expectedRoot/users/0/data/$guest" to "/data/user/0/$guest",
+                "$expectedDataAliasRoot/users/0/data/$guest" to "/data/user/0/$guest",
                 "$expectedRoot/users/0/data_de/$guest" to "/data/user_de/0/$guest",
+                "$expectedDataAliasRoot/users/0/data_de/$guest" to "/data/user_de/0/$guest",
                 "$expectedRoot/users/0/external/Android/data/$guest" to "/storage/emulated/0/Android/data/$guest",
+                "$expectedDataAliasRoot/users/0/external/Android/data/$guest" to
+                    "/storage/emulated/0/Android/data/$guest",
                 "$expectedRoot/users/0/app/$guest" to expectedVirtual,
+                "$expectedDataAliasRoot/users/0/app/$guest" to expectedVirtual,
                 "$expectedRoot/users/0/lib/arm64-v8a/$guest" to "$expectedVirtual/lib/arm64",
+                "$expectedDataAliasRoot/users/0/lib/arm64-v8a/$guest" to "$expectedVirtual/lib/arm64",
             ),
             spec.reverseReadlinkRewrites,
         )

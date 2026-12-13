@@ -31,6 +31,8 @@ interface NativeIoEngineClient {
 
     fun setProcessShortName(name: String): AppResult<Unit> = AppResult.Success(Unit)
 
+    fun installSeccompHook(guestCmdline: String, debug: Boolean = false): AppResult<Unit> = AppResult.Success(Unit)
+
     fun status(): NativeIoStatus
 }
 
@@ -47,6 +49,9 @@ object DefaultNativeIoEngineClient : NativeIoEngineClient {
     override fun clearProcStealth(): AppResult<Unit> = NativeIoBridge.clearProcStealth()
 
     override fun setProcessShortName(name: String): AppResult<Unit> = NativeIoBridge.setProcessShortName(name)
+
+    override fun installSeccompHook(guestCmdline: String, debug: Boolean): AppResult<Unit> =
+        NativeIoBridge.installSeccompHook(guestCmdline, debug)
 
     override fun status(): NativeIoStatus = NativeIoBridge.status()
 }
@@ -117,7 +122,9 @@ class DefaultNativeIoBootstrapStep(private val nativeIoClient: NativeIoEngineCli
         layout: SandboxPathLayout,
         request: GuestBootstrapRequest,
     ): List<IoRedirectRule> {
-        if (!request.stealthPolicy.isCodePathSpoofingActive) return emptyList()
+        if (!request.stealthPolicy.isCodePathSpoofingActive && !request.stealthPolicy.isProcHidingActive) {
+            return emptyList()
+        }
         val pkg = request.packageRecord.packageName
         val userId = request.packageRecord.userId
         return StealthVirtualCodePath.extraIoRedirectPairs(
@@ -148,7 +155,14 @@ class DefaultNativeIoBootstrapStep(private val nativeIoClient: NativeIoEngineCli
         if (preEnableFailure != null) return preEnableFailure
         return when (val enableResult = nativeIoClient.enableInterception()) {
             is AppResult.Failure -> enableResult
-            is AppResult.Success -> AppResult.Success(nativeIoClient.status())
+
+            is AppResult.Success -> {
+                if (request.stealthPolicy.isRawSyscallInterceptionActive) {
+                    // Strictly opt-in per-app seccomp-bpf + SIGSYS hook; graceful degrade on failure.
+                    nativeIoClient.installSeccompHook(request.resolvedProcessName, request.debugNativeIo)
+                }
+                AppResult.Success(nativeIoClient.status())
+            }
         }
     }
 
@@ -193,6 +207,7 @@ class DefaultNativeIoBootstrapStep(private val nativeIoClient: NativeIoEngineCli
             pathRewrites = spec.pathRewrites,
             reverseReadlinkRewrites = spec.reverseReadlinkRewrites,
             processShortName = processShortName,
+            processCmdline = targetProcess,
             tempFallbackDir = spec.tempFallbackDir,
         )
         val configureResult = nativeIoClient.configureProcStealth(procConfig)

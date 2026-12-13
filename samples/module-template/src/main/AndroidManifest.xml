@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application
+        android:allowBackup="false"
+        android:label="ModLab Module Template">
+
+        <activity
+            android:name=".TemplateSettingsActivity"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="de.robv.android.xposed.category.MODULE_SETTINGS" />
+            </intent-filter>
+        </activity>
+
+        <provider
+            android:name=".TemplateXposedProvider"
+            android:authorities="com.modlab.template.module.XposedService"
+            android:exported="true"
+            android:multiprocess="false" />
+    </application>
+</manifest>

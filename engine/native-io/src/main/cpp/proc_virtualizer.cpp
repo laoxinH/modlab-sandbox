@@ -3,6 +3,7 @@
 #include "native_io_status.h"
 #include "path_redirector.h"
 #include "proc_content_filter.h"
+#include "seccomp_snapshot.h"
 
 #include <algorithm>
 #include <cerrno>
@@ -145,6 +146,10 @@ bool ProcVirtualizer::MatchProcFile(const char* path, ProcFileKind& out_kind) co
         out_kind = ProcFileKind::kStatus;
         return true;
     }
+    if (leaf == "cmdline") {
+        out_kind = ProcFileKind::kCmdline;
+        return true;
+    }
     return false;
 }
 
@@ -228,7 +233,11 @@ FILE* ProcVirtualizer::VirtualizeOpenedFile(FILE* real_fp, ProcFileKind kind, co
 }
 
 void ProcVirtualizer::OnFdClosed(int fd) noexcept {
-    if (fd < 0 || !has_tracked_fds_.load(std::memory_order_acquire)) {
+    if (fd < 0) {
+        return;
+    }
+    OnSeccompVirtualFdClosed(fd);
+    if (!has_tracked_fds_.load(std::memory_order_acquire)) {
         return;
     }
     std::lock_guard<std::mutex> lock(fd_mutex_);
@@ -272,6 +281,9 @@ ssize_t ProcVirtualizer::RewriteReadlinkResult(
                 const std::string_view spoofed = CanonicalProcSelfPath(kind);
                 const std::size_t copy_len = std::min(spoofed.size(), bufsiz);
                 std::memcpy(buf, spoofed.data(), copy_len);
+                if (copy_len < static_cast<std::size_t>(orig_len)) {
+                    std::memset(buf + copy_len, 0, static_cast<std::size_t>(orig_len) - copy_len);
+                }
                 return static_cast<ssize_t>(copy_len);
             }
         } else {
@@ -290,6 +302,9 @@ ssize_t ProcVirtualizer::RewriteReadlinkResult(
         }
         const std::size_t copy_len = std::min(rewritten.Size(), bufsiz);
         std::memcpy(buf, rewritten.c_str(), copy_len);
+        if (copy_len < static_cast<std::size_t>(orig_len)) {
+            std::memset(buf + copy_len, 0, static_cast<std::size_t>(orig_len) - copy_len);
+        }
         return static_cast<ssize_t>(copy_len);
     }
 

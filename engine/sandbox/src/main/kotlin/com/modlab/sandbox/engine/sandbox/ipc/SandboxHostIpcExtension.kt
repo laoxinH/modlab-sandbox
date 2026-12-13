@@ -114,6 +114,10 @@ internal class SandboxHostIpcExtension(
                 backendName = payload.nativeIoBackend,
                 activeHookCount = payload.activeHookCount,
                 ruleCount = payload.ruleCount,
+                seccompInstalled = payload.seccompInstalled,
+                seccompTrapCount = payload.seccompTrapCount,
+                seccompRedirectCount = payload.seccompRedirectCount,
+                seccompProcVirtualizedCount = payload.seccompProcVirtualizedCount,
             ),
         )
         telemetrySink.onBinderProxiesInstalled(

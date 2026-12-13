@@ -72,25 +72,46 @@ object StealthProcRuleBuilder {
         val guestStandardDeDataDir = "/data/user_de/0/$guestPackageName"
         val guestStandardExternalDataDir = "/storage/emulated/0/Android/data/$guestPackageName"
 
+        val basePathRewrites = listOf(
+            appDir to effectiveVirtualCodeDir,
+            nativeLibDir to virtualLibDir,
+            dataDir to guestStandardDataDir,
+        )
+        val baseReadlinkRewrites = listOf(
+            dataDir to guestStandardDataDir,
+            deDataDir to guestStandardDeDataDir,
+            externalDataDir to guestStandardExternalDataDir,
+            appDir to effectiveVirtualCodeDir,
+            nativeLibDir to virtualLibDir,
+        )
+
         return StealthProcSpec(
             enabled = true,
             hideTokens = buildHideTokens(hostPackageName),
-            pathRewrites = listOf(
-                appDir to effectiveVirtualCodeDir,
-                nativeLibDir to virtualLibDir,
-                dataDir to guestStandardDataDir,
-            ),
-            reverseReadlinkRewrites = listOf(
-                dataDir to guestStandardDataDir,
-                deDataDir to guestStandardDeDataDir,
-                externalDataDir to guestStandardExternalDataDir,
-                appDir to effectiveVirtualCodeDir,
-                nativeLibDir to virtualLibDir,
-            ),
+            pathRewrites = appendKernelDataMountAliases(basePathRewrites),
+            reverseReadlinkRewrites = appendKernelDataMountAliases(baseReadlinkRewrites),
             processShortName = computeProcessShortName(guestPackageName),
             tempFallbackDir = cacheDir,
         )
     }
+
+    /**
+     * Android's kernel d_path() frequently renders `/data/user/0/...` mappings as `/data/data/...`
+     * in `/proc/self/maps` and `readlink(/proc/self/fd/N)`. Adding the canonical `/data/data/` alias
+     * ensures guest APK and native library mappings are rewritten rather than stripped by hideTokens.
+     */
+    private fun appendKernelDataMountAliases(pairs: List<Pair<String, String>>): List<Pair<String, String>> =
+        buildList {
+            for ((src, dst) in pairs) {
+                add(src to dst)
+                if (src.startsWith(USER_ZERO_DATA_PREFIX)) {
+                    add("$LEGACY_DATA_PREFIX${src.removePrefix(USER_ZERO_DATA_PREFIX)}" to dst)
+                }
+            }
+        }.distinct()
+
+    private const val USER_ZERO_DATA_PREFIX = "/data/user/0/"
+    private const val LEGACY_DATA_PREFIX = "/data/data/"
 
     fun computeProcessShortName(guestPackageName: String): String {
         val trimmed = guestPackageName.trim()

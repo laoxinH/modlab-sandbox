@@ -18,9 +18,7 @@ import com.modlab.sandbox.engine.sandbox.ipc.CrashLoopDecision
 import com.modlab.sandbox.engine.sandbox.ipc.CrashLoopPayload
 import com.modlab.sandbox.engine.sandbox.ipc.GuestControlChannel
 import com.modlab.sandbox.engine.sandbox.ipc.GuestLaunchBundle
-import com.modlab.sandbox.engine.sandbox.ipc.GuestTelemetryPayload
 import com.modlab.sandbox.engine.sandbox.ipc.GuestXposedLogForwarder
-import com.modlab.sandbox.engine.sandbox.ipc.ModuleLoadFailureDto
 import com.modlab.sandbox.engine.sandbox.ipc.SlotHeartbeatPayload
 import com.modlab.sandbox.engine.sandbox.ipc.toDomain
 import com.modlab.sandbox.engine.sandbox.path.SandboxPathLayout
@@ -373,32 +371,7 @@ class GuestSlotRuntimeCoordinator(
     }
 
     private fun reportTelemetrySafe(report: GuestBootstrapReport) {
-        val binderHealth = report.binderReport.healthSnapshot
-        val payload = GuestTelemetryPayload(
-            slotIndex = report.slotIndex,
-            packageName = report.packageName,
-            hiddenApiExempted = GuestBootstrapStep.HIDDEN_API_EXEMPTION in report.completedSteps,
-            nativeIoReady = report.nativeIoStatus.initialized && report.nativeIoStatus.interceptionEnabled,
-            nativeIoBackend = report.nativeIoStatus.backendName,
-            activeHookCount = report.nativeIoStatus.activeHookCount,
-            ruleCount = report.nativeIoStatus.ruleCount,
-            activeBinderProxyCount = binderHealth.installedCount + binderHealth.degradedCount,
-            xposedReady = GuestBootstrapStep.XPOSED_RUNTIME in report.completedSteps &&
-                !report.xposedReport.lazySkipped,
-            loadedModulePackages = report.xposedReport.loadedModulePackages,
-            moduleLoadFailures = report.xposedReport.failures.map { err ->
-                ModuleLoadFailureDto(
-                    modulePackage = err.modulePackage,
-                    code = err.code,
-                    message = err.message,
-                )
-            },
-            xposedLazySkipped = report.xposedReport.lazySkipped,
-        )
-        val result = controlChannel.reportTelemetry(payload)
-        if (result is AppResult.Failure) {
-            logger.w(TAG, "Failed to report guest bootstrap telemetry", mapOf("code" to result.error.code))
-        }
+        GuestBootstrapTelemetryReporter.reportTelemetrySafe(report, controlChannel, logger)
     }
 
     private fun evaluateCrashLoopGuard(slotIndex: Int, packageName: String): CrashLoopDecision.Trip? {

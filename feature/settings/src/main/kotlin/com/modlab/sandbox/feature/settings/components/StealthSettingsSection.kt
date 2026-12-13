@@ -180,4 +180,11 @@ private fun buildMitigationRows(
         checked = policy.spoofProcessAndCodePath,
         onToggle = { onPolicyChange(policy.copy(spoofProcessAndCodePath = it)) },
     ),
+    StealthToggleRowModel(
+        title = "拦截裸 ARM64 系统调用（实验性）",
+        supportingText = "仅建议在应用页对加固应用单独开启；拦截绕过 libc 的 svc #0 路径与 /proc 检测",
+        icon = ModLabIcons.Terminal,
+        checked = policy.interceptRawSyscall,
+        onToggle = { onPolicyChange(policy.copy(interceptRawSyscall = it)) },
+    ),
 )

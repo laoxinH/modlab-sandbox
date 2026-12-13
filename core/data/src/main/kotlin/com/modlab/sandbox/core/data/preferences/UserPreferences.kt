@@ -53,6 +53,7 @@ internal object UserPreferenceKeys {
     val STEALTH_HIDE_HOST_PACKAGES = booleanPreferencesKey("stealth_hide_host_packages")
     val STEALTH_SPOOF_CODE_PATH = booleanPreferencesKey("stealth_spoof_code_path")
     val STEALTH_LAZY_XPOSED = booleanPreferencesKey("stealth_lazy_xposed")
+    val STEALTH_INTERCEPT_RAW_SYSCALL = booleanPreferencesKey("stealth_intercept_raw_syscall")
     val STEALTH_INSTALLER_PACKAGE = stringPreferencesKey("stealth_installer_package")
     val SHOW_SANDBOX_ICON_BADGE = booleanPreferencesKey("show_sandbox_icon_badge")
     val SANDBOX_ICON_BADGE_POSITION = stringPreferencesKey("sandbox_icon_badge_position")
@@ -82,6 +83,7 @@ private fun Preferences.toStealthPolicy(): StealthPolicy = StealthPolicy(
     hideHostAndXposedPackages = this[UserPreferenceKeys.STEALTH_HIDE_HOST_PACKAGES] ?: true,
     spoofProcessAndCodePath = this[UserPreferenceKeys.STEALTH_SPOOF_CODE_PATH] ?: true,
     lazyLoadXposedRuntime = this[UserPreferenceKeys.STEALTH_LAZY_XPOSED] ?: true,
+    interceptRawSyscall = this[UserPreferenceKeys.STEALTH_INTERCEPT_RAW_SYSCALL] ?: false,
     spoofedInstallerPackage = this[UserPreferenceKeys.STEALTH_INSTALLER_PACKAGE]
         ?: StealthPolicy.DEFAULT_INSTALLER_PACKAGE,
 )

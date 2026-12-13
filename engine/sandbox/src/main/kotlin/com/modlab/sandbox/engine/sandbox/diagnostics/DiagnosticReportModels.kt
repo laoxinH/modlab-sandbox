@@ -11,6 +11,10 @@ data class NativeIoDiagnosticDto(
     val backendName: String,
     val activeHookCount: Int,
     val ruleCount: Int,
+    val seccompInstalled: Boolean = false,
+    val seccompTrapCount: Long = 0L,
+    val seccompRedirectCount: Long = 0L,
+    val seccompProcVirtualizedCount: Long = 0L,
 )
 
 @Serializable

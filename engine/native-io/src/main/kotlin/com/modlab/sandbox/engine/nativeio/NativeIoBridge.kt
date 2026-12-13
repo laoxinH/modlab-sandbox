@@ -33,10 +33,18 @@ object NativeIoBridge {
 
     fun setProcessShortName(name: String): AppResult<Unit> = controller.setProcessShortName(name)
 
+    fun installSeccompHook(guestCmdline: String, debug: Boolean = false): AppResult<Unit> =
+        controller.installSeccompHook(guestCmdline, debug)
+
+    fun seccompStats(): SeccompSyscallStats = controller.seccompStats()
+
+    fun dumpSeccompEvents(): String = controller.dumpSeccompEvents()
+
     fun activeBackendName(): String = controller.activeBackendName()
 
     fun status(): NativeIoStatus = controller.status()
 
+    @Suppress("TooManyFunctions")
     private object JniGateway : NativeIoGateway {
         override val isLibraryLoaded: Boolean
             get() = loadResult.isSuccess
@@ -64,12 +72,30 @@ object NativeIoBridge {
             pathRewritePairs = ProcStealthConfig.flattenPairs(config.pathRewrites),
             readlinkRewritePairs = ProcStealthConfig.flattenPairs(config.reverseReadlinkRewrites),
             processShortName = config.processShortName,
+            processCmdline = config.processCmdline,
             tempFallbackDir = config.tempFallbackDir,
         )
 
         override fun clearProcStealth(): Int = nativeClearProcStealth()
 
         override fun setProcessShortName(name: String): Int = nativeSetProcessShortName(name)
+
+        override fun installSeccompHook(guestCmdline: String, debug: Boolean): Int =
+            nativeInstallSeccompHook(guestCmdline, debug)
+
+        override fun seccompStats(): SeccompSyscallStats {
+            val raw = nativeGetSeccompStats() ?: return SeccompSyscallStats()
+            if (raw.size < SECCOMP_STATS_ARRAY_LEN) return SeccompSyscallStats()
+            return SeccompSyscallStats(
+                installed = raw[0] != 0L,
+                trapCount = raw[1],
+                redirectCount = raw[2],
+                procVirtualizedCount = raw[3],
+                allowlistRangeCount = raw[4].toInt(),
+            )
+        }
+
+        override fun dumpSeccompEvents(): String = nativeDumpSeccompEvents().orEmpty()
 
         override fun backendName(): String = nativeBackendName()
 
@@ -102,12 +128,19 @@ object NativeIoBridge {
         pathRewritePairs: Array<String>,
         readlinkRewritePairs: Array<String>,
         processShortName: String,
+        processCmdline: String,
         tempFallbackDir: String,
     ): Int
 
     private external fun nativeClearProcStealth(): Int
 
     private external fun nativeSetProcessShortName(name: String): Int
+
+    private external fun nativeInstallSeccompHook(guestCmdline: String, debug: Boolean): Int
+
+    private external fun nativeGetSeccompStats(): LongArray?
+
+    private external fun nativeDumpSeccompEvents(): String?
 
     private external fun nativeBackendName(): String
 
@@ -118,4 +151,6 @@ object NativeIoBridge {
     private external fun nativeActiveHookCount(): Int
 
     private external fun nativeRuleCount(): Int
+
+    private const val SECCOMP_STATS_ARRAY_LEN = 5
 }

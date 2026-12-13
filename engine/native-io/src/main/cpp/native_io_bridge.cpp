@@ -3,6 +3,7 @@
 #include "plt_hook_backend.h"
 #include "posix_io_hooks.h"
 #include "proc_virtualizer.h"
+#include "seccomp_syscall_hook.h"
 
 #include <android/log.h>
 #include <jni.h>
@@ -290,6 +291,7 @@ Java_com_modlab_sandbox_engine_nativeio_NativeIoBridge_nativeConfigureProcStealt
     jobjectArray path_rewrite_pairs,
     jobjectArray readlink_rewrite_pairs,
     jstring process_short_name,
+    jstring process_cmdline,
     jstring temp_fallback_dir) noexcept {
     if (env == nullptr) {
         return modlab::nativeio::kStatusInvalidArgument;
@@ -309,6 +311,10 @@ Java_com_modlab_sandbox_engine_nativeio_NativeIoBridge_nativeConfigureProcStealt
         return status;
     }
     status = CopyOptionalString(env, process_short_name, snapshot.process_short_name);
+    if (status != modlab::nativeio::kStatusOk) {
+        return status;
+    }
+    status = CopyOptionalString(env, process_cmdline, snapshot.process_cmdline);
     if (status != modlab::nativeio::kStatusOk) {
         return status;
     }
@@ -342,4 +348,37 @@ Java_com_modlab_sandbox_engine_nativeio_NativeIoBridge_nativeSetProcessShortName
         return status;
     }
     return modlab::nativeio::GetProcVirtualizer().SetProcessShortName(short_name);
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_modlab_sandbox_engine_nativeio_NativeIoBridge_nativeInstallSeccompHook(
+    JNIEnv* env, jobject /*thiz*/, jstring guest_cmdline, jboolean debug) noexcept {
+    if (env == nullptr) return modlab::nativeio::kStatusInvalidArgument;
+    std::string cmdline;
+    const int status = CopyOptionalString(env, guest_cmdline, cmdline);
+    if (status != modlab::nativeio::kStatusOk) return status;
+    return modlab::nativeio::GetSeccompSyscallHook().Install(cmdline, debug == JNI_TRUE);
+}
+
+extern "C" JNIEXPORT jlongArray JNICALL
+Java_com_modlab_sandbox_engine_nativeio_NativeIoBridge_nativeGetSeccompStats(
+    JNIEnv* env, jobject /*thiz*/) noexcept {
+    if (env == nullptr) return nullptr;
+    const auto stats = modlab::nativeio::GetSeccompSyscallHook().GetStats();
+    jlongArray out = env->NewLongArray(5);
+    if (out == nullptr) return nullptr;
+    const jlong values[5] = {
+        stats.installed ? 1L : 0L, static_cast<jlong>(stats.trap_count),
+        static_cast<jlong>(stats.redirect_count), static_cast<jlong>(stats.proc_virtualized_count),
+        static_cast<jlong>(stats.allowlist_range_count),
+    };
+    env->SetLongArrayRegion(out, 0, 5, values);
+    return out;
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_modlab_sandbox_engine_nativeio_NativeIoBridge_nativeDumpSeccompEvents(
+    JNIEnv* env, jobject /*thiz*/) noexcept {
+    if (env == nullptr) return nullptr;
+    return env->NewStringUTF(modlab::nativeio::GetSeccompSyscallHook().DumpRecentEvents().c_str());
 }

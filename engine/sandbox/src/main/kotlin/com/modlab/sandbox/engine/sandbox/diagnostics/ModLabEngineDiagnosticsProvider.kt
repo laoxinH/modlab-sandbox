@@ -293,6 +293,10 @@ class ModLabEngineDiagnosticsProvider(
         backendName = backendName,
         activeHookCount = activeHookCount,
         ruleCount = ruleCount,
+        seccompInstalled = seccompInstalled,
+        seccompTrapCount = seccompTrapCount,
+        seccompRedirectCount = seccompRedirectCount,
+        seccompProcVirtualizedCount = seccompProcVirtualizedCount,
     )
 
     private fun BinderHealthSnapshot?.toDto(): BinderDiagnosticDto = BinderDiagnosticDto(
@@ -321,6 +325,10 @@ class ModLabEngineDiagnosticsProvider(
             activeSlotCount = slotPool.activeSlotCount(),
             nativeIoBackend = resolvedBackend,
             xposedLazySkipped = xposedLazySkipped,
+            seccompRawSyscallActive = ioStatus.seccompInstalled,
+            seccompTrapCount = ioStatus.seccompTrapCount,
+            seccompRedirectCount = ioStatus.seccompRedirectCount,
+            seccompProcVirtualizedCount = ioStatus.seccompProcVirtualizedCount,
         )
     }
 

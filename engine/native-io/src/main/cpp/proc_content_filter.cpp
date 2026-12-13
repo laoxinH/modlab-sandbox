@@ -60,6 +60,8 @@ std::string_view CanonicalProcSelfPath(ProcFileKind kind) noexcept {
             return "/proc/self/mountinfo";
         case ProcFileKind::kStatus:
             return "/proc/self/status";
+        case ProcFileKind::kCmdline:
+            return "/proc/self/cmdline";
         case ProcFileKind::kNone:
         default:
             return {};
@@ -107,6 +109,14 @@ bool ParseProcFdNumber(const char* orig_path, int& out_fd) noexcept {
 }
 
 std::string FilterProcContent(std::string_view raw, ProcFileKind kind, const ProcStealthSnapshot& snap) {
+    if (kind == ProcFileKind::kCmdline) {
+        const std::string& cmd = !snap.process_cmdline.empty() ? snap.process_cmdline : snap.process_short_name;
+        std::string out;
+        out.reserve(cmd.size() + 1);
+        out.append(cmd);
+        out.push_back('\0');
+        return out;
+    }
     std::string output;
     output.reserve(raw.size());
     bool skip_smaps_block = false;
@@ -123,6 +133,8 @@ std::string FilterProcContent(std::string_view raw, ProcFileKind kind, const Pro
             if (!snap.process_short_name.empty() && line.size() >= 6 && line.compare(0, 6, "Name:\t") == 0) {
                 output.append("Name:\t");
                 output.append(snap.process_short_name);
+            } else if (line.size() >= 11 && line.compare(0, 11, "NoNewPrivs:") == 0) {
+                output.append("NoNewPrivs:\t0");
             } else {
                 output.append(line);
             }

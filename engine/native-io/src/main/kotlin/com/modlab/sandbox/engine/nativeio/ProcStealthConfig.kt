@@ -12,6 +12,7 @@ data class ProcStealthConfig(
     val pathRewrites: List<Pair<String, String>> = emptyList(),
     val reverseReadlinkRewrites: List<Pair<String, String>> = emptyList(),
     val processShortName: String = "",
+    val processCmdline: String = "",
     val tempFallbackDir: String = "",
 ) {
     /** Validates and normalizes all fields before pushing across JNI. */
@@ -29,6 +30,7 @@ data class ProcStealthConfig(
         val cleanPathRewrites = normalizePairs(pathRewrites, normalizePathsOnly = false)
         val cleanReadlinkRewrites = normalizePairs(reverseReadlinkRewrites, normalizePathsOnly = true)
         val cleanShortName = normalizeShortName(processShortName)
+        val cleanCmdline = processCmdline.trim()
         val cleanTempDir = tempFallbackDir.trim().let { raw ->
             if (raw.isEmpty()) "" else IoPathMatcher.normalizePath(raw)
         }
@@ -39,6 +41,7 @@ data class ProcStealthConfig(
                 pathRewrites = cleanPathRewrites,
                 reverseReadlinkRewrites = cleanReadlinkRewrites,
                 processShortName = cleanShortName,
+                processCmdline = cleanCmdline,
                 tempFallbackDir = cleanTempDir,
             ),
         )
@@ -84,6 +87,12 @@ data class ProcStealthConfig(
                 field = "processShortName",
                 value = processShortName,
                 reason = "processShortName must not contain newline or NUL characters",
+            )
+
+            containsControlChar(processCmdline) -> invalidArg(
+                field = "processCmdline",
+                value = processCmdline,
+                reason = "processCmdline must not contain newline or NUL characters",
             )
 
             trimmedTemp.isNotEmpty() && (

@@ -64,3 +64,4 @@ include(":sdk:hook-dsl")
 
 include(":samples:guest-demo")
 include(":samples:xposed-demo-module")
+include(":samples:module-template")

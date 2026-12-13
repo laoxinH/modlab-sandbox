@@ -18,6 +18,15 @@ data class IoRuleSnapshot(
 /** Result of evaluating a path against an [IoPathMatcher]. */
 data class PathMatchResult(val resolvedPath: String, val redirected: Boolean, val matchedRule: IoRedirectRule? = null)
 
+/** Lock-free telemetry snapshot from the optional ARM64 seccomp-bpf raw syscall interceptor. */
+data class SeccompSyscallStats(
+    val installed: Boolean = false,
+    val trapCount: Long = 0L,
+    val redirectCount: Long = 0L,
+    val procVirtualizedCount: Long = 0L,
+    val allowlistRangeCount: Int = 0,
+)
+
 /** Diagnostic snapshot of the Native IO interception engine. */
 data class NativeIoStatus(
     val libraryLoaded: Boolean,
@@ -26,6 +35,10 @@ data class NativeIoStatus(
     val backendName: String,
     val activeHookCount: Int,
     val ruleCount: Int,
+    val seccompInstalled: Boolean = false,
+    val seccompTrapCount: Long = 0L,
+    val seccompRedirectCount: Long = 0L,
+    val seccompProcVirtualizedCount: Long = 0L,
 )
 
 /** Structured sandbox path configuration used by [SandboxIoRuleBuilder]. */

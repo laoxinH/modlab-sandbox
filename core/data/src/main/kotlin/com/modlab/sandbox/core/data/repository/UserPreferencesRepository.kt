@@ -121,6 +121,7 @@ class DefaultUserPreferencesRepository @Inject constructor(
         prefs[UserPreferenceKeys.STEALTH_HIDE_HOST_PACKAGES] = policy.hideHostAndXposedPackages
         prefs[UserPreferenceKeys.STEALTH_SPOOF_CODE_PATH] = policy.spoofProcessAndCodePath
         prefs[UserPreferenceKeys.STEALTH_LAZY_XPOSED] = policy.lazyLoadXposedRuntime
+        prefs[UserPreferenceKeys.STEALTH_INTERCEPT_RAW_SYSCALL] = policy.interceptRawSyscall
         prefs[UserPreferenceKeys.STEALTH_INSTALLER_PACKAGE] = policy.spoofedInstallerPackage
     }
 

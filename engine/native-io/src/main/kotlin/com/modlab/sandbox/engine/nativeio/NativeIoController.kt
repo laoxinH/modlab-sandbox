@@ -3,6 +3,7 @@ package com.modlab.sandbox.engine.nativeio
 import com.modlab.sandbox.core.error.AppResult
 
 /** Internal JNI abstraction enabling pure JVM unit testing of [NativeIoController] error mapping. */
+@Suppress("TooManyFunctions")
 internal interface NativeIoGateway {
     val isLibraryLoaded: Boolean
     val loadFailure: Throwable?
@@ -27,6 +28,12 @@ internal interface NativeIoGateway {
     fun clearProcStealth(): Int
 
     fun setProcessShortName(name: String): Int
+
+    fun installSeccompHook(guestCmdline: String, debug: Boolean): Int = NativeIoStatusCode.ERR_BACKEND_UNSUPPORTED
+
+    fun seccompStats(): SeccompSyscallStats = SeccompSyscallStats()
+
+    fun dumpSeccompEvents(): String = ""
 
     fun backendName(): String
 
@@ -105,6 +112,18 @@ internal class NativeIoController(private val gateway: NativeIoGateway) {
             }
         }
 
+    fun installSeccompHook(guestCmdline: String, debug: Boolean): AppResult<Unit> = runNativeCall(
+        operation = "SeccompSyscallHook.Install",
+        context = mapOf("guestCmdline" to guestCmdline.trim(), "debug" to debug.toString()),
+    ) {
+        gateway.installSeccompHook(guestCmdline.trim(), debug)
+    }
+
+    fun seccompStats(): SeccompSyscallStats =
+        if (gateway.isLibraryLoaded) gateway.seccompStats() else SeccompSyscallStats()
+
+    fun dumpSeccompEvents(): String = if (gateway.isLibraryLoaded) gateway.dumpSeccompEvents() else ""
+
     fun activeBackendName(): String = if (gateway.isLibraryLoaded) {
         gateway.backendName()
     } else {
@@ -121,6 +140,7 @@ internal class NativeIoController(private val gateway: NativeIoGateway) {
             ruleCount = 0,
         )
     } else {
+        val seccomp = gateway.seccompStats()
         NativeIoStatus(
             libraryLoaded = true,
             initialized = gateway.isInitialized(),
@@ -128,6 +148,10 @@ internal class NativeIoController(private val gateway: NativeIoGateway) {
             backendName = gateway.backendName(),
             activeHookCount = gateway.activeHookCount(),
             ruleCount = gateway.ruleCount(),
+            seccompInstalled = seccomp.installed,
+            seccompTrapCount = seccomp.trapCount,
+            seccompRedirectCount = seccomp.redirectCount,
+            seccompProcVirtualizedCount = seccomp.procVirtualizedCount,
         )
     }
 

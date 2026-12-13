@@ -20,6 +20,7 @@ enum class ProcFileKind {
     kSmaps,
     kMountInfo,
     kStatus,
+    kCmdline,
 };
 
 struct ProcStealthSnapshot {
@@ -27,6 +28,7 @@ struct ProcStealthSnapshot {
     std::vector<std::pair<std::string, std::string>> path_rewrites;
     std::vector<std::pair<std::string, std::string>> reverse_readlink_rewrites;
     std::string process_short_name;
+    std::string process_cmdline;
     std::string temp_fallback_dir;
 };
 
@@ -55,9 +57,9 @@ public:
 
     void OnFdClosed(int fd) noexcept;
     ssize_t RewriteReadlinkResult(const char* orig_path, char* buf, std::size_t bufsiz, ssize_t orig_len) noexcept;
+    std::shared_ptr<const ProcStealthSnapshot> LoadSnapshot() const noexcept;
 
 private:
-    std::shared_ptr<const ProcStealthSnapshot> LoadSnapshot() const noexcept;
     int CreateVirtualFdWithContent(std::string_view content, const ProcStealthSnapshot& snap) noexcept;
     void TrackVirtualFd(int fd, ProcFileKind kind) noexcept;
 

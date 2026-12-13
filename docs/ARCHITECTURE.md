@@ -138,6 +138,18 @@ POSIX IO 回调（33 符号含 close）& 不可变路径快照 & /proc 虚拟化
   - `ActivityThreadStateBinder` 同步 `LoadedApk.mAppComponentFactory`、`mDefaultClassLoader`、`mBaseClassLoader`，并在 `Application.attachBaseContext()` 前将 `ActivityThread.mBoundApplication.providers` 替换为当前客体进程已启用的 `ProviderInfo` 列表（彻底清除宿主 `StubContentProvider$P0` 残留）；
   - `DefaultGuestApplicationLauncher` 完整对齐 AOSP `LoadedApk.makeApplicationInner` / `handleBindApplication` 语义：若 `attachBaseContext()` 主动清空 `mBoundApplication.providers` 推迟安装，则交由 `wrapper.onCreate()` 接管；否则在 `attachBaseContext()` 与 `installResolvedProviders()` 后保留被替换的新 `Application` 实例并派发 `onCreate()`。
 
+### 4.11 Phase 7B 可选 Per-App ARM64 `seccomp-bpf + SIGSYS` 拦截器与 `sdk:hook-dsl` 生态发布（`v0.9.0-phase7b`）
+- **可选 Per-App ARM64 `seccomp-bpf + SIGSYS` 裸系统调用拦截（默认关闭，严格按应用按需开启）**：
+  - 仅在 `StealthPolicy.isRawSyscallInterceptionActive`（`enabled && interceptRawSyscall`）为 `true` 时，于 Step 2 (`DefaultNativeIoBootstrapStep`) 在目标 `:pN` 客体进程挂载，对未开启的常规应用零开销、零干预；
+  - `seccomp_raw_syscall.{h,cpp}`：固定 PC 地址区间的隐藏 ARM64 裸汇编跳板 `modlab_raw_syscall6`，避免处理器内真实系统调用二次触发 `SIGSYS`；
+  - `seccomp_bpf_builder.{h,cpp}`：通过原始 `openat("/proc/self/maps")` 采集可执行段白名单（跳板、`libc.so`、`libmodlab_io.so`、`linker64`、`[vdso]`），生成 64-bit PC 区间放行的 BPF 过滤器（56 条指令），仅拦截绕过 `libc` 的 `__NR_openat` / `__NR_faccessat` / `__NR_faccessat2` / `__NR_newfstatat` / `__NR_readlinkat` / `__NR_statx`；
+  - `seccomp_snapshot.{h,cpp}` & `seccomp_proc_filter.cpp`：2 槽平铺无堆快照 + 100% 异步信号安全（`async-signal-safe`，零堆分配/锁/logcat）路径重定向、`/proc/{maps,smaps,mountinfo,status,cmdline}` 虚拟化（`memfd_create` + unlinked 临时文件回退、`NoNewPrivs:\t0` 归一化）与 Double-Guard `readlinkat` 尾部清零防残留；
+  - `StealthProcRuleBuilder` 补充 `/data/user/0/` -> `/data/data/` 内核 `d_path()` 挂载别名重写，确保客体 APK 与 `.so` 映射在 `/proc/self/maps` 中准确映射为 `/data/app/~~virtual==/...` 而非被 `hideTokens` 误删；
+  - `seccomp_syscall_hook.{h,cpp}` & `GuestBootstrapTelemetryReporter`：通过无锁原子计数器与 32 槽事件环缓冲上报遥测至宿主「诊断」页（展示 `Native IO (LSPLT + Seccomp)` 及实时捕获/重定向/虚拟化计数）。
+- **Route C：`sdk:hook-dsl` Maven 发布与外部模块模板**：
+  - `sdk:hook-dsl` 接入 `maven-publish`（`com.modlab.sandbox:hook-dsl:0.9.0`，含 `sourcesJar`、POM 与 Gradle Module Metadata，兼容 Maven Local / JitPack）；
+  - 新增 `samples/module-template` 最小外部 `libxposed API 102` + `libxposed-service` + `HookChainDsl` + `RemotePreferencesDsl` 脚手架并同步 `docs/MODULE_DEV_GUIDE.md`。
+
 ---
 
 ## 5. `build-logic` 约定插件体系

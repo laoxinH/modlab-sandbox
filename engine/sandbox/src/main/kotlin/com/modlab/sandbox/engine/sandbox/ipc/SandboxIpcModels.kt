@@ -221,6 +221,10 @@ data class GuestTelemetryPayload(
     val loadedModulePackages: List<String> = emptyList(),
     val moduleLoadFailures: List<ModuleLoadFailureDto> = emptyList(),
     val xposedLazySkipped: Boolean = false,
+    val seccompInstalled: Boolean = false,
+    val seccompTrapCount: Long = 0L,
+    val seccompRedirectCount: Long = 0L,
+    val seccompProcVirtualizedCount: Long = 0L,
 )
 
 @Serializable

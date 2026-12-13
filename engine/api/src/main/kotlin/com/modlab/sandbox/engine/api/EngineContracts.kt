@@ -23,6 +23,10 @@ data class EngineHealthSnapshot(
     val activeSlotCount: Int,
     val nativeIoBackend: String = "LSPLT",
     val xposedLazySkipped: Boolean = false,
+    val seccompRawSyscallActive: Boolean = false,
+    val seccompTrapCount: Long = 0L,
+    val seccompRedirectCount: Long = 0L,
+    val seccompProcVirtualizedCount: Long = 0L,
 )
 
 enum class LaunchStage(val progress: Float) {

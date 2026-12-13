@@ -1,6 +1,9 @@
 # ModLab Sandbox 现代 Xposed 模块开发指南（`libxposed API 102` + `libxposed-service`）
 
-本指南面向希望编写**无需 Root 即可在 ModLab Sandbox 沙盒内运行、自动激活管理页并跨进程同步配置**的现代 Xposed 模块开发者。完整可运行范例请直接参考仓库内的 [`samples/xposed-demo-module`](../samples/xposed-demo-module)。
+本指南面向希望编写**无需 Root 即可在 ModLab Sandbox 沙盒内运行、自动激活管理页并跨进程同步配置**的现代 Xposed 模块开发者。
+
+- 可直接复制启动的最小外部脚手架：[`samples/module-template`](../samples/module-template)
+- 完整端到端示范模块：[`samples/xposed-demo-module`](../samples/xposed-demo-module)
 
 ---
 
@@ -8,15 +11,22 @@
 
 ModLab Sandbox 原生支持 **`libxposed API 102`** 与 **`libxposed-service` (`IXposedService` API 102)**，不支持历史 Xposed API 82。
 
-在模块的 `build.gradle.kts` 中引入依赖：
+在模块的 `build.gradle.kts` 中引入依赖（支持本地 `./gradlew :sdk:hook-dsl:publishToMavenLocal` 或 JitPack）：
 
 ```kotlin
+repositories {
+    mavenLocal() // 本地发布：./gradlew :sdk:hook-dsl:publishToMavenLocal
+    maven("https://jitpack.io")
+    mavenCentral()
+}
+
 dependencies {
     // 1. libxposed API 102（仅编译期依赖，运行时由 ModLab 沙盒注入）
     compileOnly("io.github.libxposed:api:102.0.0")
 
     // 2. 可选：ModLab 轻量 Hook & RemotePreferences Kotlin DSL（零三方依赖）
-    implementation(projects.sdk.hookDsl)
+    implementation("com.modlab.sandbox:hook-dsl:0.9.0")
+    // 仓库内多模块开发也可直接写：implementation(projects.sdk.hookDsl)
 
     // 3. 可选：若模块包含配置管理页并需要与框架通信，引入 libxposed-service AIDL 接口
     implementation("io.github.libxposed:interface:102.0.0")

@@ -61,8 +61,17 @@ internal fun EngineHealthSnapshot.toDiagnosticMetrics(guestIdle: Boolean = isGue
         ),
         guestBooleanMetric(
             id = DiagnosticMetricId.NATIVE_IO,
-            title = "Native IO ($backendLabel)",
-            supportingText = "PltHookBackend ($backendLabel) 路径重定向与文件隔离引擎",
+            title = if (seccompRawSyscallActive) {
+                "Native IO ($backendLabel + Seccomp)"
+            } else {
+                "Native IO ($backendLabel)"
+            },
+            supportingText = if (seccompRawSyscallActive) {
+                "PltHookBackend ($backendLabel) + 裸 svc #0 拦截（捕获 $seccompTrapCount · " +
+                    "重定向 $seccompRedirectCount · /proc 虚拟化 $seccompProcVirtualizedCount）"
+            } else {
+                "PltHookBackend ($backendLabel) 路径重定向与文件隔离引擎"
+            },
             isReady = isNativeIoReady,
             readyLabel = "已就绪",
             failedLabel = "未就绪",

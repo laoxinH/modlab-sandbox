@@ -14,6 +14,11 @@ set(MODLAB_IO_SOURCES
     posix_io_hooks.cpp
     proc_content_filter.cpp
     proc_virtualizer.cpp
+    seccomp_raw_syscall.cpp
+    seccomp_snapshot.cpp
+    seccomp_proc_filter.cpp
+    seccomp_bpf_builder.cpp
+    seccomp_syscall_hook.cpp
 )
 
 if(MODLAB_PLT_BACKEND STREQUAL "BYTEHOOK")
