@@ -6,6 +6,26 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [1.0.0] - 2026-12-13
+
+### Added
+- **Android `DT_ANDROID_RELA` (`APS2` SLEB128) + `R_AARCH64_ABS64` GOT Decoder**: Decodes packed Android relocations in `ElfGotPatcher` (`elf_android_rela.{h,cpp}`), covering `/system/lib64/libsqlite.so`'s `.data.rel.ro` (`aSyscall[]`) function-pointer table and eliminating `SQLITE_IOERR_FSTAT (1802)` under virtual `dataDir`.
+- **Opt-In PLT `dl_iterate_phdr` & `dladdr` Path Virtualization**: Added `dl_stealth_hooks.{h,cpp}` (gated behind `ProcVirtualizer::IsEnabled()`, default OFF, scoped strictly to non-system guest `.so` libraries) with a process-lifetime stable string intern pool and native ARM64 C++20 unit test (`dl_stealth_hooks_test.cpp`).
+- **Self-Healing `ActivityThread.mH.mCallback` Protection**: Automatically re-seats `ActivityThreadHandlerProxy` when guest SDKs overwrite `mH.mCallback` during `Application.onCreate()`, with fallback recovery in `StubActivityRecoveryHelper`.
+- **Generic `dlopen` / `android_dlopen_ext` Virtual Path Redirection**: Routes absolute virtual paths through `PathRedirector` in `dlopen_plt_monitor.cpp` before forwarding to `linker64`, fixing `System.load()` / Facebook `SoLoader` (`lib-main/*.so`) under virtual `dataDir`.
+- **Async-Signal-Safe Relative `dirfd` Resolution in `seccomp-bpf`**: Resolves non-`AT_FDCWD` relative paths via `/proc/self/fd/<dirfd>` in `seccomp_syscall_hook.cpp` and normalizes `Seccomp_filters:\t1` in `/proc/self/status`.
+
+### Fixed
+- **Cleartext HTTP Support for Guest Apps**: Added `android:usesCleartextTraffic="true"` to host `AndroidManifest.xml` so guest apps relying on cleartext HTTP image/media CDNs or local HTTP streams are not blocked by Android 15–17 default host policy.
+- **Runtime `Process.setArgV0` / `sProcessName` Alignment**: Synchronizes `android.os.Process.setArgV0` and `sProcessName` alongside `mBoundApplication.processName` in `ActivityThreadStateBinder`, fixing Android 13–17 `Process.myProcessName()` returning the host stub slot name.
+- **Local In-Process `ContentProviderHolder` Fast Path**: Skips remote cold-start polling in `ContentProviderColdStartHelper` when Android returns a local in-process holder (`provider == null`, `connection == null`, `noReleaseNeeded == true`), eliminating 5s `ENG_BINDER_PROVIDER_TIMEOUT` stalls.
+- **Virtual `PathClassLoader` `dexPath`, Virtual `dataDir` & `HookRealpath` Bounds**: Passes canonical virtual `sourceDir`/`splitSourceDirs` to `PathClassLoader` and virtual `dataDir` when `spoofProcessAndCodePath` is active (opt-in); bounded `HookRealpath` reverse-rewriting when `resolved_path == nullptr` to prevent heap overflow; wired Settings `Native IO 调试日志` toggle into `SandboxHostIpcBridge`.
+
+### Changed
+- Finalized `ModLabVersion` (`1.0.0` / `versionCode = 100`), `app` `versionName`, `sdk:hook-dsl` Maven publication (`com.modlab.sandbox:hook-dsl:1.0.0`), `samples/module-template`, and release documentation for general availability.
+
+---
+
 ## [1.0.0-rc1] - 2026-12-13
 
 ### Added

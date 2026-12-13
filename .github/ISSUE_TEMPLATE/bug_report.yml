@@ -12,7 +12,7 @@ body:
     id: modlab_version
     attributes:
       label: ModLab Sandbox 版本
-      placeholder: "例如：1.0.0-rc1 (releaseVerify / release)"
+      placeholder: "例如：1.0.0 (releaseVerify / release)"
     validations:
       required: true
 

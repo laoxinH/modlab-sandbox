@@ -27,7 +27,7 @@
 
    dependencies {
        compileOnly("io.github.libxposed:api:102.0.0")
-       implementation("com.modlab.sandbox:hook-dsl:1.0.0-rc1")
+       implementation("com.modlab.sandbox:hook-dsl:1.0.0")
        implementation("io.github.libxposed:interface:102.0.0")
    }
    ```

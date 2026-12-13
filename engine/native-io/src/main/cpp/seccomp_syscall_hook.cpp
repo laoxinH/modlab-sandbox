@@ -11,6 +11,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <fcntl.h>
 #include <linux/filter.h>
 #include <linux/seccomp.h>
 #include <mutex>
@@ -99,43 +100,26 @@ void ResolveFdPathLocalAsyncSafe(int fd, char* out_buf, std::size_t out_cap) noe
         digits[n_digits++] = static_cast<char>('0' + (v % 10U));
         v /= 10U;
     } while (v > 0 && n_digits < sizeof(digits));
-    while (n_digits > 0 && pos + 1 < sizeof(link_path)) {
-        link_path[pos++] = digits[--n_digits];
-    }
+    while (n_digits > 0 && pos + 1 < sizeof(link_path)) link_path[pos++] = digits[--n_digits];
     link_path[pos] = '\0';
     const long n = modlab_raw_syscall6(
         __NR_readlinkat, AT_FDCWD, reinterpret_cast<long>(link_path),
         reinterpret_cast<long>(out_buf), static_cast<long>(out_cap - 1), 0, 0);
-    if (n > 0 && static_cast<std::size_t>(n) < out_cap) {
-        out_buf[n] = '\0';
-    } else {
-        out_buf[0] = '\0';
-    }
+    out_buf[(n > 0 && static_cast<std::size_t>(n) < out_cap) ? static_cast<std::size_t>(n) : 0U] = '\0';
 }
 
 const char* ResolveRelativePathAsyncSafe(
-    int dirfd,
-    const char* raw_path,
-    char* out_buf,
-    std::size_t out_cap) noexcept {
-    if (raw_path == nullptr || raw_path[0] == '/' || dirfd == AT_FDCWD || dirfd < 0) {
-        return raw_path;
-    }
+    int dirfd, const char* raw_path, char* out_buf, std::size_t out_cap) noexcept {
+    if (raw_path == nullptr || raw_path[0] == '/' || dirfd == AT_FDCWD || dirfd < 0) return raw_path;
     char dir_path[512];
     ResolveFdPathLocalAsyncSafe(dirfd, dir_path, sizeof(dir_path));
-    if (dir_path[0] != '/') {
-        return raw_path;
-    }
+    if (dir_path[0] != '/') return raw_path;
     const std::size_t dlen = std::strlen(dir_path);
     const std::size_t rlen = std::strlen(raw_path);
-    if (dlen + 1 + rlen >= out_cap) {
-        return raw_path;
-    }
+    if (dlen + 1 + rlen >= out_cap) return raw_path;
     std::memcpy(out_buf, dir_path, dlen);
     std::size_t pos = dlen;
-    if (pos == 0 || out_buf[pos - 1] != '/') {
-        out_buf[pos++] = '/';
-    }
+    if (pos == 0 || out_buf[pos - 1] != '/') out_buf[pos++] = '/';
     std::memcpy(out_buf + pos, raw_path, rlen + 1);
     return out_buf;
 }

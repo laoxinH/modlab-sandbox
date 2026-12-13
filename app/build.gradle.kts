@@ -25,7 +25,7 @@ android {
     defaultConfig {
         applicationId = "com.modlab.sandbox"
         versionCode = 100
-        versionName = "1.0.0-rc1"
+        versionName = "1.0.0"
     }
 
     val keystorePath =

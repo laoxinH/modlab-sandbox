@@ -176,3 +176,23 @@
   - **全新 Room v5 冷启动**：零崩溃，「诊断」页展示 `STANDBY`（`引擎待命中` + `APK 16KB 对齐状态: 已对齐`），「设置」页底部展示「关于 ModLab Sandbox」（`v1.0.0-rc1` / `Apache-2.0` / 三方开源致谢 / 能力边界）与同步待机态摘要。
   - **Clean Install 捕获并根治的 P0 缺陷**：多应用交替启停时发现 AMS 缓存已释放槽位的旧 Linux 进程会导致跨包二次加载 `.so` 报错；已在 `GuestLaunchOrchestrator`（分配新槽前清理存活旧进程）与 `GuestSlotRuntimeCoordinator`（拒绝跨包二次引导）完成双保险修复并复测通过。
   - **全功能实机验证**：微信冷启直达前台登录页；哔哩哔哩同意协议 → 首页推荐 → 视频播放与弹幕 → 评论区（1413 条评论）→ 登录页软键盘 → 重命名（`BiliRC1`）→ 清理缓存（`12.52 MB → 0 B`）→ 进程槽一键强停（`4/16 → 0/16`）；`module-template` 本地导入自动入盒 → 沙盒内激活 `ModLab Sandbox (1.0.0-rc1 / API 102)` → `guest-demo` 生效 `HOOKED_BY_TEMPLATE_REMOTE_PREFS_102`；应用页默认隐藏已入盒模块且菜单勾选可见；诊断页 SAF 持久化导出 `modlab-diagnostics-*.json` 包含 `"frameworkVersion": "1.0.0-rc1"` 与 `"is16KbAligned": true`。
+
+---
+
+### `v1.0.0` 正式版通用加固与 Android 17 R8 `releaseVerify` 终验（2026-12-13）
+
+- **通用加固合入范围**（100% 通用容器能力，零特定应用/壳名硬编码，实验性 `seccomp` 预退出日志/FP 回溯工具保留在 `exp/packer-research` 分支）：
+  - 宿主 Manifest 允许客体明文 HTTP（`android:usesCleartextTraffic="true"`）；
+  - `ActivityThread.mH.mCallback` 自愈重挂与 `StubActivityRecoveryHelper`；
+  - 本地同进程 `ContentProviderHolder` 快速放行路径（消除 5s `ENG_BINDER_PROVIDER_TIMEOUT` 误判）；
+  - `Process.setArgV0` / `sProcessName` 与 `mBoundApplication.processName` 全链路对齐；
+  - `ElfGotPatcher` 补齐 Android `DT_ANDROID_RELA`（`APS2` SLEB128）+ `R_AARCH64_ABS64` 解码（覆盖 `libsqlite.so` `aSyscall[]`，根治 `SQLITE_IOERR_FSTAT`）；
+  - `dlopen` / `android_dlopen_ext` 虚拟路径重定向（修复 `System.load` / Facebook `SoLoader`）；
+  - opt-in 虚拟 `PathClassLoader` `dexPath` / 虚拟 `dataDir`、`HookRealpath` 堆缓冲边界加固、opt-in PLT 级 `dl_iterate_phdr` & `dladdr` 虚拟化与 `seccomp` 相对 `dirfd` 路径解析。
+- **Android 17（Pixel 10 Pro XL / SDK 37）R8 `releaseVerify` 终验矩阵**：
+  - **PASS — 哔哩哔哩（`tv.danmaku.bili`，默认隐身 OFF）**：`MainActivityV2` 首页、视频播放、评论区与 `libxposed API 102` 模块链路全绿，0 崩溃。
+  - **PASS — 微信（`com.tencent.mm`，默认隐身 OFF）**：`WelcomeActivity` 稳定直达前台，0 崩溃、0 可写 `.so` 告警。
+  - **PASS — 酷安（`com.coolapk.market`，单应用隐身 ON）**：彻底突破易盾 `libnesec.so` 保护并恢复 `http://image.coolapk.com` 图片加载，首页 Banner / 频道图标 / 头像 / 帖子配图与 `:xg_vip_service` 多进程子槽位全绿，0 崩溃。
+  - **PASS — 迅雷（`com.xunlei.downloadprovider`，单应用隐身 ON）**：突破 SecNeo `libDexHelper.so` 与 React Native `SoLoader`，稳定进入 `MainTabActivity` / `LoginDlgActivity` 首页，0 崩溃。
+  - **PASS — 示例 Demo（`samples:guest-demo` + `samples:module-template` / `samples:xposed-demo-module`）**：`libxposed API 102` + `IXposedService` 自动激活与跨进程 `RemotePreferences` 闭环全绿。
+  - **已知边界 — 网易云音乐（`com.netease.cloudmusic`，单应用隐身 ON）**：已突破易盾一阶段解壳并进入 `TinkerLoader` 与 `Tinker.DefaultAppLike.onCreate()`；约 1.1s 后由 `libnesec.so` 映射的 4KB 匿名可执行 shellcode 在无新增文件/proc syscall 下触发 `exit_group(28)`。基于 Android 15–17+ 跨版本稳定性原则，`main` 主线不修改 `linker64` 私有 `soinfo` 结构，明确作为无 Root 架构下的商业加固已知边界。
