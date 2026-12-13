@@ -36,6 +36,7 @@ import com.modlab.sandbox.core.designsystem.theme.ModLabSpacing
 import com.modlab.sandbox.core.designsystem.theme.ModLabTheme
 import com.modlab.sandbox.core.model.StealthPolicy
 import com.modlab.sandbox.engine.api.EngineHealthSnapshot
+import com.modlab.sandbox.feature.settings.components.AboutModLabSection
 import com.modlab.sandbox.feature.settings.components.AppearanceSettingsSection
 import com.modlab.sandbox.feature.settings.components.EngineSettingsSection
 import com.modlab.sandbox.feature.settings.components.IconBadgeSettingsSection
@@ -169,6 +170,9 @@ private fun SettingsContentList(
                 engineHealth = uiState.engineHealth,
                 onNavigateToDiagnostics = onNavigateToDiagnostics,
             )
+        }
+        item(key = "about_modlab_section") {
+            AboutModLabSection()
         }
         item(key = "bottom_spacer") {
             Spacer(modifier = Modifier.height(ModLabSpacing.Large))

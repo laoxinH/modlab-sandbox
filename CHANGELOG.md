@@ -1,0 +1,115 @@
+# Changelog
+
+All notable changes to **ModLab Sandbox** are documented in this file.
+
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+---
+
+## [1.0.0-rc1] - 2026-12-13
+
+### Added
+- **Unified Version & Framework Identity (`ModLabVersion`)**: Single source of truth (`1.0.0-rc1` / `versionCode = 100`) synchronized across `app`, `sdk:hook-dsl`, `ModLabXposedInterface`, `XposedServiceHostRegistry`, diagnostic JSON exports (`frameworkName` / `frameworkVersion` / `frameworkVersionCode`), and `samples/module-template`.
+- **Settings About & Open-Source Attribution Section**: Added `AboutModLabSection` in `feature:settings` displaying release version, core engine stack (`LSPLT` / `LSPlant` / `ShadowHook` / `libxposed API 102`), third-party license acknowledgments, and non-root capability boundaries.
+- **Open-Source Release Standard Files**: Added `LICENSE` (Apache-2.0), `NOTICE` (including LGPL-3.0 dynamic-linking compliance disclosure for `LSPlant`), `CHANGELOG.md`, `CONTRIBUTING.md`, and GitHub issue templates (`.github/ISSUE_TEMPLATE/bug_report.yml`, `app_compatibility.yml`).
+
+### Fixed
+- Guarded freshly allocated process slots against stale cached Linux processes (`GuestLaunchOrchestrator.terminateStaleCachedSlotIfNeeded`) and rejected cross-package prewarm/bootstrap inside occupied slots (`GuestSlotRuntimeCoordinator`), eliminating multi-app slot contamination (`Shared library already opened by ClassLoader`).
+- Synchronized `feature:settings` engine health summary with the 3-state standby model (`引擎待命中 · 活跃进程槽 0/16`).
+
+### Changed
+- Refactored `feature:diagnostics` `ProcessSlotsTabContent.kt` by extracting `ProcessSlotRows.kt` so UI files adhere strictly to the 300-line soft target.
+- Verified Clean Install (`adb uninstall` -> fresh Room v5 schema creation) end-to-end regression on Pixel 10 Pro XL (Android 17 / SDK 37) with `releaseVerify` R8 APK and 100% 16KB ELF alignment.
+
+---
+
+## [0.9.0-phase7b] - 2026-12-13
+
+### Added
+- **Opt-In Per-App ARM64 `seccomp-bpf + SIGSYS` Raw Syscall Interceptor**: Strictly disabled by default; when explicitly enabled per-app (`StealthPolicy.interceptRawSyscall`), installs a 56-instruction ARM64 BPF filter with fixed-PC trampoline and `libc.so` / `linker64` / `[vdso]` allowlist to intercept bare `svc #0` path & `/proc` syscalls (`openat`, `faccessat`, `faccessat2`, `newfstatat`, `readlinkat`, `statx`) via a 100% async-signal-safe handler and lock-free telemetry ring buffer.
+- **Route C `sdk:hook-dsl` Maven Publishing & External Module Template**: Configured `maven-publish` (`com.modlab.sandbox:hook-dsl` with `sourcesJar` & POM) and added `samples/module-template` showcasing `libxposed API 102` + `libxposed-service` + `HookChainDsl` + `RemotePreferencesDsl`.
+
+### Fixed
+- Added `/data/data/` kernel `d_path()` bind-mount aliases in `StealthProcRuleBuilder` so guest APK and `.so` mappings in `/proc/self/maps` are rewritten cleanly rather than dropped by `hideTokens`.
+- Zeroed stale trailing bytes on shortened `readlink` / `readlinkat` rewrites in `seccomp_proc_filter.cpp` and `proc_virtualizer.cpp`.
+- Normalized `NoNewPrivs:\t0` in virtualized `/proc/self/status`.
+
+---
+
+## [0.8.0-phase7a] - 2026-12-13
+
+### Added
+- **Per-App Stealth Policy**: Room `MIGRATION_4_5` (`app_stealth_policies` table) + `AppStealthPolicySheet` allowing each `(packageName, userId)` instance to inherit global stealth settings or apply independent overrides.
+- **Live Process Slot Manager**: Real-time 16-slot (`:p0..:p15`) snapshot stream in `feature:diagnostics` with per-slot PID/status display, single-slot termination, and one-tap stop-all.
+
+### Fixed
+- Aligned `VirtualComponentResolver`, `ActivityThreadStateBinder`, and `DefaultGuestApplicationLauncher` with AOSP component `enabled` filtering and `WrapperApplication` deferred `ContentProvider` installation semantics.
+
+---
+
+## [0.7.1-beta2] - 2026-12-13
+
+### Fixed
+- Bound guest `ClassLoader` onto `Intent` extras before inspection in `VirtualBroadcastReceiverWrapper`, `NewIntentTransactionUnwrapper`, `ActivityThreadHandlerProxy`, and `VirtualActiveServices` (preventing `BadParcelableException`).
+- Hardened extracted/cached guest & module `.so` files as read-only for Android 17–18+ compliance (`Attempt to load writable file` eliminated).
+- Rewrote `ActivityManagerProxy.getRunningAppProcesses()`, ensured `RECEIVER_EXPORTED` compatibility for `targetSdk < 34`, and added `IdempotentFinishGuard` in `GuestLaunchSplashActivity`.
+
+---
+
+## [0.7.0-beta1] - 2026-12-13
+
+### Added
+- SAF diagnostic JSON export & share (`DiagnosticsExportFormatter`), `RemotePreferencesDsl` in `sdk:hook-dsl`, `docs/MODULE_DEV_GUIDE.md`, root `README.md`, safe Release signing configuration, and GitHub Actions CI workflow.
+- Mainstream Android 17 compatibility verified across WeChat, QQ, AlipayHK, Bilibili, Telegram, Clash Meta, MT Manager, and ZArchiver Pro.
+
+### Fixed
+- Added `NewIntentTransactionUnwrapper` for `singleTop` Activity `onNewIntent()` delivery and cross-activity `FLAG_ACTIVITY_SINGLE_TOP` stripping when sharing `StubActivity$PN`.
+- Added `AppComponentFactory.instantiateClassLoader` support and pre-reinstall active slot termination.
+
+---
+
+## [0.6.0-phase6a] - 2026-12-12
+
+### Added
+- Per-instance sandbox storage statistics (`dataBytes` / `cacheBytes`), cache cleanup, and data reset in `feature:apps`.
+- Hardened `NotificationManagerProxy` (`PendingIntent` rewriting + bitmap icon sanitization) and cross-container SAF picker / browser routing.
+- Upgraded `samples/xposed-demo-module` with `XposedProvider` settings UI for full `libxposed-service` E2E regression.
+
+---
+
+## [0.5.0-phase5] - 2026-12-12
+
+### Added
+- Full `libxposed-service` (`IXposedService` API 102) automatic handshake inside sandboxed module processes, shared atomic `ModuleRemotePreferences` (inode + mtime + size reload), and one-tap host module import into sandbox.
+- Two-phase `libxposed 102` lifecycle (`onModuleLoaded` -> `onPackageLoaded` -> `Application` bind -> `onPackageReady` -> `Application.onCreate`).
+- Virtual broadcast custom-permission stripping, Android 14+ `getSentFromPackage()` fidelity, and static `<receiver>` cross-slot delivery.
+
+---
+
+## [0.4.0-phase3] - 2026-12-12
+
+### Added
+- R8 Release shrinking (`releaseVerify` build type), `ModLabIcons` replacement for `material-icons-extended`, offline real app icon caching with customizable sandbox badges, independent per-slot Recents cards (`taskAffinity`) with swipe-to-kill, and two-stage prewarmed launch (`METHOD_PREWARM_GUEST`).
+- Multi-process guest isolation (up to 4 slots per app instance), cross-slot `ContentProvider` routing, and real-time Xposed module log streaming.
+
+---
+
+## [0.3.0-phase2b] - 2026-12-12
+
+### Added
+- Static C++20 `LSPLT` backend (`elf_got_patcher` + `dlopen_plt_monitor` + ARM64 `xpaclri` PAC support) as default `PltHookBackend`, removing `libbytehook.so` from default APKs.
+- Pluggable `engine:stealth` module (`/proc` virtualization, original APK signature caching, package visibility filtering, virtual `/data/app` code path, and lazy Xposed runtime loading).
+
+---
+
+## [0.2.0-phase2a] - 2026-12-12
+
+### Added
+- Per-directory public storage sharing (`exemptPrefixes`), multi-instance app cloning (`userId > 0`, Room `MIGRATION_1_2`), and Zip-Slip-safe SAF sandbox data backup & restore (`SandboxDataBackupManager`).
+
+---
+
+## [0.1.0-phase1] - 2026-12-11
+
+### Added
+- Clean-room Android 15–17+ (`minSdk = 35`, `arm64-v8a`, 16KB Page Size) virtual container and Xposed engine baseline: 16-slot process pool, 23 type-based Binder proxies + `ServiceManagerFallbackHook`, `LSPlant` + `ShadowHook` + `.gnu_debugdata` ELF symbol resolver, `VirtualActiveServices`, `StubTranslucentActivity`, and Jetpack Compose Material 3 Expressive (`1.5.0+`) UI.

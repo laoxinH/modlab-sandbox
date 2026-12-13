@@ -5,6 +5,7 @@ import com.modlab.sandbox.core.common.logging.ModLabLogger
 import com.modlab.sandbox.core.common.logging.NoOpModLabLogger
 import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.core.error.EngineError
+import com.modlab.sandbox.core.model.ModLabVersion
 import com.modlab.sandbox.core.model.ModuleScope
 import com.modlab.sandbox.core.model.VirtualApp
 import com.modlab.sandbox.engine.sandbox.bootstrap.ModuleRuntimeAssetPreparer
@@ -146,8 +147,8 @@ class XposedServiceHostRegistry(
 
     companion object {
         private const val TAG = "XposedServiceHost"
-        const val DEFAULT_FRAMEWORK_VERSION = "0.5.0"
-        const val DEFAULT_FRAMEWORK_VERSION_CODE = 500L
+        const val DEFAULT_FRAMEWORK_VERSION = ModLabVersion.VERSION_NAME
+        const val DEFAULT_FRAMEWORK_VERSION_CODE = ModLabVersion.VERSION_CODE
         const val CODE_SERVICE_UNAVAILABLE = "ENG_XP_SERVICE_UNAVAILABLE"
 
         fun unavailableError(modulePackage: String): EngineError.Xposed = EngineError.Xposed(

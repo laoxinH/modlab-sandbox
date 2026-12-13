@@ -1,0 +1,43 @@
+ModLab Sandbox
+Copyright 2026 ModLab Sandbox Contributors
+
+This product includes or dynamically links the following third-party open-source software:
+
+--------------------------------------------------------------------------------
+1. LSPlant (org.lsposed.lsplant:lsplant-standalone)
+   - License: GNU Lesser General Public License v3.0 or later (LGPL-3.0-or-later)
+   - Upstream: https://github.com/LSPosed/LSPlant
+   - Compliance Note: ModLab Sandbox dynamically links the unmodified shared library
+     `liblsplant.so` via Gradle dependency `org.lsposed.lsplant:lsplant-standalone`
+     in accordance with LGPL-3.0 Section 4. Full ModLab Sandbox source code and
+     Gradle build scripts are provided so recipients may relink against a modified
+     interface-compatible version of LSPlant. Full LGPL-3.0 license text:
+     https://www.gnu.org/licenses/lgpl-3.0.txt
+
+2. libxposed API & Service Interface (io.github.libxposed:api, io.github.libxposed:interface)
+   - License: Apache License 2.0
+   - Upstream: https://github.com/libxposed/api
+
+3. AndroidHiddenApiBypass (org.lsposed.hiddenapibypass:hiddenapibypass)
+   - License: Apache License 2.0
+   - Upstream: https://github.com/LSPosed/AndroidHiddenApiBypass
+
+4. ShadowHook (com.bytedance.android:shadowhook)
+   - License: MIT License
+   - Upstream: https://github.com/bytedance/android-inline-hook
+
+5. ByteHook (com.bytedance:bytehook, optional build backend `-Pmodlab.pltBackend=BYTEHOOK`)
+   - License: MIT License
+   - Upstream: https://github.com/bytedance/bhook
+
+6. xDL (io.github.hexhacking:xdl)
+   - License: MIT License
+   - Upstream: https://github.com/hexhacking/xDL
+
+7. AndroidX, Jetpack Compose, Material 3, Hilt, Room, DataStore, Kotlin & Kotlinx
+   - License: Apache License 2.0
+
+8. Architectural Inspiration
+   - Virtual container component-stub & process-slot concepts were studied from
+     BlackBox / NewBlackbox (Apache License 2.0) and clean-room re-engineered
+     for Android 15–17+ (minSdk 35, arm64-v8a, 16KB Page Size).

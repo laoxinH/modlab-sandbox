@@ -1,5 +1,6 @@
 package com.modlab.sandbox.engine.sandbox.diagnostics
 
+import com.modlab.sandbox.core.model.ModLabVersion
 import com.modlab.sandbox.core.model.XposedLogEntry
 import kotlinx.serialization.Serializable
 
@@ -72,6 +73,9 @@ data class PageAlignmentDiagnosticDto(
 @Serializable
 data class SandboxDiagnosticReportDto(
     val schemaVersion: Int,
+    val frameworkName: String = ModLabVersion.FRAMEWORK_NAME,
+    val frameworkVersion: String = ModLabVersion.VERSION_NAME,
+    val frameworkVersionCode: Long = ModLabVersion.VERSION_CODE,
     val generatedAtMs: Long,
     val isHiddenApiExempted: Boolean,
     val nativeIoBackend: String = ModLabEngineDiagnosticsProvider.DEFAULT_NATIVE_IO_BACKEND,

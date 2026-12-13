@@ -5,6 +5,7 @@ import android.os.Process
 import com.modlab.sandbox.core.common.logging.ModLabLogger
 import com.modlab.sandbox.core.common.logging.NoOpModLabLogger
 import com.modlab.sandbox.core.error.AppResult
+import com.modlab.sandbox.core.error.EngineError
 import com.modlab.sandbox.core.model.VirtualApp
 import com.modlab.sandbox.engine.api.LaunchStage
 import com.modlab.sandbox.engine.binder.ActivityLaunchCallback
@@ -26,7 +27,9 @@ import com.modlab.sandbox.engine.sandbox.pkg.SandboxVirtualPackageDelegate
 import com.modlab.sandbox.engine.sandbox.pkg.VirtualComponentKind
 import com.modlab.sandbox.engine.sandbox.pkg.VirtualComponentResolver
 import com.modlab.sandbox.engine.sandbox.pkg.VirtualPackageStore
+import com.modlab.sandbox.engine.sandbox.process.GuestPrewarmContract
 import com.modlab.sandbox.engine.sandbox.process.PrewarmOutcome
+import com.modlab.sandbox.engine.sandbox.process.PrewarmOutcomeStatus
 import com.modlab.sandbox.engine.sandbox.process.StubIntentRewriter
 import com.modlab.sandbox.engine.sandbox.runtime.VirtualActiveServices
 import com.modlab.sandbox.engine.sandbox.runtime.VirtualContentProviderDispatcher
@@ -218,6 +221,20 @@ class GuestSlotRuntimeCoordinator(
 
     fun prewarmSlot(slotIndex: Int, targetPackageName: String, userId: Int): PrewarmOutcome {
         val resolvedSlot = if (slotIndex >= 0) slotIndex else activeSlotIndex
+        val existing = bootstrappedReport
+        if (existing != null && targetPackageName.isNotBlank() &&
+            (existing.packageName != targetPackageName || existing.userId != userId)
+        ) {
+            return PrewarmOutcome(
+                status = PrewarmOutcomeStatus.DEAD_SLOT,
+                error = EngineError.Process(
+                    slotIndex = resolvedSlot,
+                    packageName = targetPackageName,
+                    code = GuestPrewarmContract.CODE_PREWARM_DEAD_SLOT,
+                    message = "目标槽位 :p$resolvedSlot 仍驻留 ${existing.packageName}，正在切换干净槽位",
+                ),
+            )
+        }
         return prewarmRunner.prewarm(
             slotIndex = resolvedSlot,
             targetPackageName = targetPackageName,
@@ -248,12 +265,25 @@ class GuestSlotRuntimeCoordinator(
     }
 
     fun ensureBootstrapped(slotIndex: Int, targetPackageName: String, userId: Int): AppResult<GuestBootstrapReport> {
-        bootstrappedReport?.takeIf { it.packageName == targetPackageName && it.userId == userId }?.let {
-            return AppResult.Success(it)
+        val existing = bootstrappedReport
+        return when {
+            existing != null && existing.packageName == targetPackageName && existing.userId == userId ->
+                AppResult.Success(existing)
+
+            existing != null -> AppResult.Failure(
+                EngineError.Process(
+                    slotIndex = slotIndex,
+                    packageName = targetPackageName,
+                    code = GuestPrewarmContract.CODE_PREWARM_DEAD_SLOT,
+                    message = "Slot :p$slotIndex is already bound to ${existing.packageName} (u${existing.userId})",
+                ),
+            )
+
+            else -> when (val bundleResult = controlChannel.fetchLaunchBundle(targetPackageName, userId, slotIndex)) {
+                is AppResult.Failure -> bundleResult
+                is AppResult.Success -> ensureBootstrappedWithBundle(bundleResult.data, targetPackageName, userId)
+            }
         }
-        val bundleResult = controlChannel.fetchLaunchBundle(targetPackageName, userId, slotIndex)
-        if (bundleResult is AppResult.Failure) return bundleResult
-        return ensureBootstrappedWithBundle((bundleResult as AppResult.Success).data, targetPackageName, userId)
     }
 
     private fun ensureBootstrappedWithBundle(

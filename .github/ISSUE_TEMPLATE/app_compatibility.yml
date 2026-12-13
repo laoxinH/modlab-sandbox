@@ -1,0 +1,64 @@
+name: App Compatibility Report
+description: 上报某款第三方应用或 libxposed API 102 模块在 ModLab Sandbox 中的兼容状态
+title: "[Compat]: "
+labels: ["compatibility"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        请注意：ModLab Sandbox 为无 Root 用户态虚拟容器，依赖硬件 Keystore/TEE 强校验（Play Integrity Strong）或强商业加固壳多维反虚拟化校验的场景属于客观边界。
+
+  - type: input
+    id: target_app
+    attributes:
+      label: 目标应用 / 模块名称与包名
+      placeholder: "例如：Telegram (org.telegram.messenger)"
+    validations:
+      required: true
+
+  - type: input
+    id: target_version
+    attributes:
+      label: 目标应用版本与安装来源
+      placeholder: "例如：v13.4.6（宿主机克隆含 Split APK / 本地单 APK 导入）"
+    validations:
+      required: true
+
+  - type: input
+    id: environment
+    attributes:
+      label: ModLab 版本与设备环境
+      placeholder: "例如：ModLab 1.0.0-rc1 · Pixel 10 Pro XL · Android 17 (SDK 37)"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: stealth_mode
+    attributes:
+      label: 测试时的隐身策略配置
+      options:
+        - 全局隐身关闭（默认）
+        - 全局隐身开启（interceptRawSyscall 关闭）
+        - 独立配置开启（interceptRawSyscall 关闭）
+        - 独立配置开启（interceptRawSyscall 开启）
+    validations:
+      required: true
+
+  - type: dropdown
+    id: status
+    attributes:
+      label: 实测兼容等级
+      options:
+        - 完全可用（冷/热启动、核心页面与功能正常）
+        - 部分可用（可启动但个别二级页面/功能异常）
+        - 无法启动（闪退 / 黑屏 / 主动退出）
+    validations:
+      required: true
+
+  - type: textarea
+    id: details
+    attributes:
+      label: 详细现象、诊断 JSON 与崩溃日志
+      description: 请描述具体异常点，并尽量附上「诊断」页导出的脱敏 JSON 或关键 `logcat` 堆栈。
+    validations:
+      required: true

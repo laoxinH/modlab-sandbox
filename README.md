@@ -8,12 +8,12 @@
 
 ## 核心特性与技术栈
 
-| 维度 | 当前实现（`v0.9.0-phase7b`） |
+| 维度 | 当前实现（`v1.0.0-rc1`） |
 | :--- | :--- |
 | **系统基线** | `minSdk = 35`、`compileSdk = 37`、`targetSdk = 35`、纯 `arm64-v8a`、**全部 `.so` 100% 16KB (`0x4000`) 页对齐** |
 | **Native IO 隔离** | C++20 `PltHookBackend` 抽象，默认静态自研 **`LSPLT`**（**0 `libbytehook.so`**，33 POSIX 符号，ARM64 PAC `xpaclri` 适配，保留 `-Pmodlab.pltBackend=BYTEHOOK` 回退）；新增可选按应用开启的 **ARM64 `seccomp-bpf + SIGSYS`** 裸系统调用拦截器（默认关闭，普通应用零开销） |
 | **ART Hook / Xposed** | **`lsplant-standalone:6.4-afa9007`** + **`ShadowHook`** + `.gnu_debugdata` MiniDebugInfo 符号索引 + **`libxposed API 102`**；支持无命中模块按需懒跳过（零 Hook 库内存痕迹） |
-| **模块生态桥接** | 原生 **`libxposed-service` (`IXposedService` API 102)** 自动握手、跨进程原子 `RemotePreferences`、实时模块日志回流、本地/宿主模块一键入盒、`com.modlab.sandbox:hook-dsl:0.9.0` Maven 发布与 `samples/module-template` 外部模板 |
+| **模块生态桥接** | 原生 **`libxposed-service` (`IXposedService` API 102)** 自动握手、跨进程原子 `RemotePreferences`、实时模块日志回流、本地/宿主模块一键入盒、`com.modlab.sandbox:hook-dsl:1.0.0-rc1` Maven 发布与 `samples/module-template` 外部模板 |
 | **Binder 代理层** | 23 个核心 SystemService Proxy（按参数类型匹配，零硬编码下标）+ `ServiceManagerFallbackHook` 次级服务兜底 + 通知 `PendingIntent`/图标位图化 + 跨槽 `ContentProvider`/静态广播路由 |
 | **沙盒日常能力** | 16 槽多进程池（两段式无黑屏预热启动 + 实时进程槽管理器）、按应用独立隐身策略、独立系统后台卡片与划卡终止、多开分身（`userId` 隔离）、公共存储按目录共享、SAF 数据备份恢复、应用存储统计与清理缓存/数据 |
 | **UI 架构** | 100% Jetpack Compose + **Material 3 Expressive (`1.5.0+`)**、Dynamic Color、离线真图标 + 可定制沙盒角标、R8 混淆瘦身（`releaseVerify` ~6.01 MB） |
@@ -90,7 +90,16 @@ MODLAB_SIGNING_KEY_PASSWORD=your_key_password
 - 编码规范与 M3 Expressive 红线：[docs/CODING_STANDARDS.md](docs/CODING_STANDARDS.md)
 - 错误处理边界规范：[docs/ERROR_HANDLING.md](docs/ERROR_HANDLING.md)
 - 测试策略与门禁规范：[docs/TESTING.md](docs/TESTING.md)
+- 变更日志：[CHANGELOG.md](CHANGELOG.md)
+- 贡献指南：[CONTRIBUTING.md](CONTRIBUTING.md)
+- 开源协议与三方致谢：[LICENSE](LICENSE) / [NOTICE](NOTICE)
 - Agent 协作约束总纲：[AGENTS.md](AGENTS.md)
+
+---
+
+## 开源许可与三方合规
+
+本项目主体基于 **[Apache License 2.0](LICENSE)** 开源发布。运行时通过动态链接方式集成的 `org.lsposed.lsplant:lsplant-standalone`（`liblsplant.so`）遵循 **LGPL-3.0-or-later**，完整三方依赖许可证与归属声明见 [NOTICE](NOTICE)。
 
 ---
 

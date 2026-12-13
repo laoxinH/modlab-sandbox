@@ -1,0 +1,55 @@
+name: Bug Report
+description: 上报 ModLab Sandbox 宿主或虚拟容器运行时缺陷
+title: "[Bug]: "
+labels: ["bug", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！请优先前往 ModLab Sandbox「诊断」页点击「导出诊断」生成脱敏 JSON 报告并粘贴/附带至下方，有助于快速复现与定位。
+
+  - type: input
+    id: modlab_version
+    attributes:
+      label: ModLab Sandbox 版本
+      placeholder: "例如：1.0.0-rc1 (releaseVerify / release)"
+    validations:
+      required: true
+
+  - type: input
+    id: device_info
+    attributes:
+      label: 设备型号与 Android 版本
+      placeholder: "例如：Pixel 10 Pro XL / Android 17 (SDK 37) / 4KB 或 16KB 页大小"
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: 问题描述与复现步骤
+      description: 请清晰列出触发问题的操作步骤、预期结果与实际现象。
+      placeholder: |
+        1. 导入并启动 ...
+        2. 点击 ...
+        3. 观察到 ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: diagnostics_json
+    attributes:
+      label: 脱敏诊断报告 JSON（来自「诊断」页导出）
+      description: 可直接粘贴 `modlab-diagnostics-*.json` 内容，或将文件拖入文本框作为附件。
+      render: json
+    validations:
+      required: false
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: 相关 logcat / Xposed 模块日志（可选）
+      description: 如有闪退堆栈（`AndroidRuntime:E` / `DEBUG:E`）或模块日志请贴在此处。
+      render: shell
+    validations:
+      required: false

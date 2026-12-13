@@ -166,3 +166,13 @@
 - **Route C 外部模块模板端到端闭环（`samples/module-template`）**：
   - 宿主机安装 `module-template-debug.apk` → ModLab「模块」页扫描发现 → 一键导入沙盒 → 自动识别 `scope.list` 推荐作用域 → 沙盒内打开 `TemplateSettingsActivity` 自动激活 `ModLab Sandbox (API 102)` → 开启 `RemotePreferences` 开关 → 拉起 `ModLab Guest Demo` 成功呈现 **`HOOKED_BY_TEMPLATE_REMOTE_PREFS_102`**。
 - **默认关闭回归（QQ / 微信 / 哔哩哔哩）**：均未安装 `ModLabSeccomp`（0 开销），6 个活跃客体槽位（`:p0`–`:p5`）稳定运行，零崩溃、零可写 `.so` 告警。
+
+---
+
+### Phase 8（`v1.0.0-rc1`）开源发布收口与 Android 17 全新安装（Clean Install）终极回归（2026-12-13）
+
+- **构建与门禁全绿**：`spotlessApply verifyAll`（978 任务全绿）、`:app:assembleReleaseVerify`（R8 6.03 MB、`versionCode = 100` / `1.0.0-rc1`）、`:sdk:hook-dsl:publishToMavenLocal`（`com.modlab.sandbox:hook-dsl:1.0.0-rc1`）、8/8 `.so` 100% 16KB (`0x4000`) 页对齐、0 `libbytehook.so`。全仓 Kotlin 文件严格 ≤ 450 行、C++ 文件严格 ≤ 400 行。
+- **彻底卸载重装（`adb uninstall` → Fresh Install）实测闭环**：
+  - **全新 Room v5 冷启动**：零崩溃，「诊断」页展示 `STANDBY`（`引擎待命中` + `APK 16KB 对齐状态: 已对齐`），「设置」页底部展示「关于 ModLab Sandbox」（`v1.0.0-rc1` / `Apache-2.0` / 三方开源致谢 / 能力边界）与同步待机态摘要。
+  - **Clean Install 捕获并根治的 P0 缺陷**：多应用交替启停时发现 AMS 缓存已释放槽位的旧 Linux 进程会导致跨包二次加载 `.so` 报错；已在 `GuestLaunchOrchestrator`（分配新槽前清理存活旧进程）与 `GuestSlotRuntimeCoordinator`（拒绝跨包二次引导）完成双保险修复并复测通过。
+  - **全功能实机验证**：微信冷启直达前台登录页；哔哩哔哩同意协议 → 首页推荐 → 视频播放与弹幕 → 评论区（1413 条评论）→ 登录页软键盘 → 重命名（`BiliRC1`）→ 清理缓存（`12.52 MB → 0 B`）→ 进程槽一键强停（`4/16 → 0/16`）；`module-template` 本地导入自动入盒 → 沙盒内激活 `ModLab Sandbox (1.0.0-rc1 / API 102)` → `guest-demo` 生效 `HOOKED_BY_TEMPLATE_REMOTE_PREFS_102`；应用页默认隐藏已入盒模块且菜单勾选可见；诊断页 SAF 持久化导出 `modlab-diagnostics-*.json` 包含 `"frameworkVersion": "1.0.0-rc1"` 与 `"is16KbAligned": true`。

@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.asStateFlow
 data class TemplateServiceState(
     val connected: Boolean = false,
     val frameworkName: String = "",
+    val frameworkVersion: String = "",
     val apiVersion: Int = 0,
     val overrideEnabled: Boolean = false,
 )
@@ -39,6 +40,7 @@ object TemplateServiceBridge {
             TemplateServiceState(
                 connected = true,
                 frameworkName = svc.frameworkName.orEmpty(),
+                frameworkVersion = svc.frameworkVersion.orEmpty(),
                 apiVersion = svc.apiVersion,
                 overrideEnabled = enabled,
             )

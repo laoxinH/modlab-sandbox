@@ -4,6 +4,7 @@ import android.content.SharedPreferences
 import android.content.pm.ApplicationInfo
 import android.os.ParcelFileDescriptor
 import com.modlab.sandbox.core.error.AppResult
+import com.modlab.sandbox.core.model.ModLabVersion
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.error.HookFailedError
 import java.io.FileNotFoundException
@@ -156,8 +157,8 @@ class ModLabXposedInterface internal constructor(
     }
 
     companion object {
-        const val FRAMEWORK_NAME = "ModLab Sandbox"
-        const val FRAMEWORK_VERSION = "0.1.0"
-        const val FRAMEWORK_VERSION_CODE = 100L
+        const val FRAMEWORK_NAME = ModLabVersion.FRAMEWORK_NAME
+        const val FRAMEWORK_VERSION = ModLabVersion.VERSION_NAME
+        const val FRAMEWORK_VERSION_CODE = ModLabVersion.VERSION_CODE
     }
 }

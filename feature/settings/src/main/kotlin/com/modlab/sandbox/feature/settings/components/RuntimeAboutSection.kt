@@ -153,14 +153,25 @@ private fun formatHealthSummary(health: EngineHealthSnapshot?): String {
     if (health == null) {
         return "查看引擎健康状态、进程槽位与导出诊断 JSON"
     }
-    val xposedEffectiveReady = health.isXposedReady || health.xposedLazySkipped
-    val allReady = health.isHiddenApiExempted &&
-        health.isNativeIoReady &&
-        xposedEffectiveReady &&
-        health.isPageSize16KbAligned
-    val statusText = if (allReady) "引擎运行健康" else "存在未就绪子系统"
+    val statusText = when {
+        !health.isPageSize16KbAligned -> "存在未就绪子系统"
+        health.isGuestIdle() -> "引擎待命中"
+        health.isAllCoreReady() -> "引擎运行健康"
+        else -> "存在未就绪子系统"
+    }
     return "$statusText · 活跃进程槽 ${health.activeSlotCount}/${SettingsUiState.MAX_PROCESS_SLOTS}"
 }
+
+private fun EngineHealthSnapshot.isGuestIdle(): Boolean = activeSlotCount == 0 &&
+    !isHiddenApiExempted &&
+    !isNativeIoReady &&
+    !isXposedReady &&
+    activeBinderProxyCount == 0
+
+private fun EngineHealthSnapshot.isAllCoreReady(): Boolean = isHiddenApiExempted &&
+    isNativeIoReady &&
+    (isXposedReady || xposedLazySkipped) &&
+    isPageSize16KbAligned
 
 @Composable
 private fun RuntimeSpecId.toIcon(): ImageVector = when (this) {

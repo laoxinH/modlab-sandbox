@@ -59,7 +59,8 @@ private fun TemplateSettingsScreen() {
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     val statusText = if (snapshot.connected) {
-                        "${snapshot.frameworkName} (API ${snapshot.apiVersion}) · 已激活"
+                        val verPart = snapshot.frameworkVersion.takeIf { it.isNotBlank() }?.let { "$it / " }.orEmpty()
+                        "${snapshot.frameworkName} (${verPart}API ${snapshot.apiVersion}) · 已激活"
                     } else {
                         "等待 IXposedService 握手"
                     }

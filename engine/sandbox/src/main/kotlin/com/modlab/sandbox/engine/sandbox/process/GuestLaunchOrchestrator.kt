@@ -49,6 +49,7 @@ internal class GuestLaunchOrchestrator(
                 break
             }
             val allocation = (slotResult as AppResult.Success).data
+            terminateStaleCachedSlotIfNeeded(pkgRecord.packageName, allocation)
             registerPackageProviders(pkgRecord, allocation.slotIndex)
             beforeStartStub?.invoke(allocation.slotIndex)
 
@@ -226,6 +227,17 @@ internal class GuestLaunchOrchestrator(
                 stubIntent = stubIntent,
             ),
         )
+    }
+
+    private fun terminateStaleCachedSlotIfNeeded(packageName: String, allocation: SlotAllocation) {
+        if (!allocation.reused && processLauncher.isSlotProcessAlive(allocation.slotIndex, pid = null)) {
+            logger.w(
+                TAG,
+                "Terminating stale cached Linux process before reusing freshly allocated slot",
+                mapOf("packageName" to packageName, "slot" to allocation.slotIndex.toString()),
+            )
+            processLauncher.terminateSlotProcess(allocation.slotIndex, pid = null)
+        }
     }
 
     private fun registerPackageProviders(pkgRecord: VirtualPackageRecord, slotIndex: Int) {
