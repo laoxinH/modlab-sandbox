@@ -16,6 +16,7 @@ object StubComponentNames {
     private const val LANDSCAPE_ACTIVITY_PREFIX = "$STUB_PACKAGE.StubLandscapeActivity\$P"
     private const val TRANSLUCENT_ACTIVITY_PREFIX = "$STUB_PACKAGE.StubTranslucentActivity\$P"
     private const val SERVICE_PREFIX = "$STUB_PACKAGE.StubService\$P"
+    private const val JOB_SERVICE_PREFIX = "$STUB_PACKAGE.StubJobService\$P"
     private const val PROVIDER_PREFIX = "$STUB_PACKAGE.StubContentProvider\$P"
     private const val AUTHORITY_MARKER = ".sandbox.stub.p"
 
@@ -46,6 +47,8 @@ object StubComponentNames {
 
     fun stubServiceClassName(slotIndex: Int): String = "$SERVICE_PREFIX$slotIndex"
 
+    fun stubJobServiceClassName(slotIndex: Int): String = "$JOB_SERVICE_PREFIX$slotIndex"
+
     fun stubProviderClassName(slotIndex: Int): String = "$PROVIDER_PREFIX$slotIndex"
 
     fun stubProviderAuthority(hostPackageName: String, slotIndex: Int): String =
@@ -58,6 +61,7 @@ object StubComponentNames {
             className.startsWith(LANDSCAPE_ACTIVITY_PREFIX) -> className.removePrefix(LANDSCAPE_ACTIVITY_PREFIX)
             className.startsWith(TRANSLUCENT_ACTIVITY_PREFIX) -> className.removePrefix(TRANSLUCENT_ACTIVITY_PREFIX)
             className.startsWith(SERVICE_PREFIX) -> className.removePrefix(SERVICE_PREFIX)
+            className.startsWith(JOB_SERVICE_PREFIX) -> className.removePrefix(JOB_SERVICE_PREFIX)
             className.startsWith(PROVIDER_PREFIX) -> className.removePrefix(PROVIDER_PREFIX)
             else -> return null
         }

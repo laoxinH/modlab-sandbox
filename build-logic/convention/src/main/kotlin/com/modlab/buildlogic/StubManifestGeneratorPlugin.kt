@@ -70,6 +70,11 @@ abstract class GenerateStubManifestTask : DefaultTask() {
                         """android:exported="false" android:process="$proc" />""",
                 )
                 appendLine(
+                    """        <service android:name="com.modlab.sandbox.engine.sandbox.stub.StubJobService${'$'}P$slot" """ +
+                        """android:permission="android.permission.BIND_JOB_SERVICE" """ +
+                        """android:exported="false" android:process="$proc" />""",
+                )
+                appendLine(
                     """        <provider android:name="com.modlab.sandbox.engine.sandbox.stub.StubContentProvider${'$'}P$slot" """ +
                         """android:authorities="${'$'}{applicationId}.sandbox.stub.p$slot" """ +
                         """android:exported="false" android:process="$proc" />""",

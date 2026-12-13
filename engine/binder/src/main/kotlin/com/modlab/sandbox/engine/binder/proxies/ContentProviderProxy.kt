@@ -3,6 +3,7 @@ package com.modlab.sandbox.engine.binder.proxies
 import android.content.ContentProviderOperation
 import android.content.ContentProviderResult
 import android.net.Uri
+import android.os.Bundle
 import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.engine.binder.AbstractBinderProxy
 import com.modlab.sandbox.engine.binder.BinderContext
@@ -136,6 +137,9 @@ class ContentProviderProxy(
             val result = invocation.proceed()
             transformReturnValue(result, transformer)
         } catch (ex: SecurityException) {
+            if (isReadOnlyLegacySettingsRestriction(invocation, ex)) {
+                return Bundle()
+            }
             recordInvocationError(
                 methodName = invocation.method.name,
                 code = BinderErrorCodes.SECURITY_DEGRADED,
@@ -144,6 +148,17 @@ class ContentProviderProxy(
             )
             invocation.defaultReturnValue()
         }
+    }
+
+    private fun isReadOnlyLegacySettingsRestriction(invocation: InvocationContext, ex: SecurityException): Boolean {
+        if (invocation.method.name != "call") return false
+        val stringArgs = invocation.args.filterIsInstance<String>()
+        val isSettingsGet = stringArgs.any { it == SETTINGS_AUTHORITY } &&
+            stringArgs.any { it in READ_ONLY_SETTINGS_CALL_METHODS }
+        if (isSettingsGet) return true
+        val message = ex.message.orEmpty()
+        return message.contains("Settings key:", ignoreCase = true) &&
+            message.contains("targetSdkVersion", ignoreCase = true)
     }
 
     private fun transformIncomingUriArgs(args: Array<Any?>, transformer: ContentProviderUriTransformer) {
@@ -264,6 +279,8 @@ class ContentProviderProxy(
 
     companion object {
         const val SERVICE_NAME = "content_provider"
+        private const val SETTINGS_AUTHORITY = "settings"
+        private val READ_ONLY_SETTINGS_CALL_METHODS: Set<String> = setOf("GET_secure", "GET_global", "GET_system")
         private val CALL_ARG_REWRITE_METHODS: Set<String> = setOf("call", "applyBatch")
         private val PROVIDER_REWRITE_OPTIONS = RewriteOptions(
             rewritePackageNames = true,
