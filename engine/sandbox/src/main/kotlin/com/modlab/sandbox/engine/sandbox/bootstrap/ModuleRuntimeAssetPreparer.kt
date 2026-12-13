@@ -81,7 +81,12 @@ class ModuleRuntimeAssetPreparer(
         val expectedStamp = "${apkFile.length()}:${apkFile.lastModified()}"
         val cacheHit = stampFile.isFile && runCatching { stampFile.readText() }.getOrNull() == expectedStamp
         return if (cacheHit) {
-            libDir.takeIf { it.isDirectory }?.absolutePath
+            if (libDir.isDirectory) {
+                nativeLibExtractor.hardenExtractedLibrariesReadOnly(libDir)
+                libDir.absolutePath
+            } else {
+                null
+            }
         } else {
             extractAndStampLocalLibs(
                 candidate.module.packageName,

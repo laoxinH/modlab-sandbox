@@ -120,6 +120,11 @@ POSIX IO 回调（33 符号含 close）& 不可变路径快照 & /proc 虚拟化
 - **安全 Release 签名模板与 CI 门禁**：
   - `app/build.gradle.kts` 支持从环境变量或 gitignored `local.properties` 按需读取 `MODLAB_SIGNING_*`（缺失时安全回退），仓库零硬编码密钥；`.github/workflows/ci.yml` 自动执行 `spotlessCheck verifyAll`、顺序构建 `:app:assembleReleaseVerify` 与跨平台 Python ELF64 16KB 对齐 + 零 `libbytehook.so` 断言。
 
+### 4.9 Phase 6C 稳定性与 Android 17+ 前瞻加固（`v0.7.1-beta2`）
+- **Intent / Broadcast 客体 `ClassLoader` 全链路绑定**：`VirtualBroadcastReceiverWrapper` 在触碰 extra 前优先绑定客体 `ClassLoader`（保留 `mPendingResult`/`goAsync()` 透传），`ActivityThreadHandlerProxy`、`NewIntentTransactionUnwrapper` 与 `VirtualActiveServices`（含 `onRebind`/`onUnbind`）统一绑定 `extrasClassLoader`。
+- **Android 17+ 只读 `.so` 权限加固**：`NativeLibExtractor`、`SandboxPackageInstaller` 与 `ModuleRuntimeAssetPreparer` 统一将提取、克隆与历史缓存的 `.so` 加固为只读可执行（覆写/卸载前先安全恢复可写），消除 `Attempt to load writable file` 告警。
+- **AOSP 兼容性补全**：`ActivityManagerProxy.getRunningAppProcesses()` 改写当前进程名与 `pkgList`；`BroadcastPermissionSanitizer.ensureReceiverExportFlag()` 为 `targetSdk < 34` 客体自动补齐 `Context.RECEIVER_EXPORTED`；`DefaultGuestApplicationLauncher` 在 `installGuestProviders()` 后对最新 `ActivityThread.mInitialApplication` 调用 `onCreate()`；`GuestLaunchSplashActivity` 通过 `IdempotentFinishGuard` 消除重复 `finish()` 竞态。
+
 ---
 
 ## 5. `build-logic` 约定插件体系

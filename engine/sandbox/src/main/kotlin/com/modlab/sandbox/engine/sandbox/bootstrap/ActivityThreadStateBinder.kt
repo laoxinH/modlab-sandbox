@@ -30,6 +30,8 @@ interface ActivityThreadBindingAdapter {
 
     fun clearActivityThreadInitialApplication(): AppResult<Unit> = AppResult.Success(Unit)
 
+    fun readActivityThreadInitialApplication(): Application? = null
+
     fun bindOuterContext(guestContext: Context, application: Application): AppResult<Unit>
 }
 
@@ -89,6 +91,10 @@ class AndroidActivityThreadBindingAdapter(private val reflector: HiddenApiReflec
             val activityThread = currentActivityThread()
             writeFieldIfPresent(activityThread, "mInitialApplication", null)
         }
+
+    override fun readActivityThreadInitialApplication(): Application? = runCatching {
+        readField(currentActivityThread(), "mInitialApplication") as? Application
+    }.getOrNull()
 
     override fun bindOuterContext(guestContext: Context, application: Application): AppResult<Unit> =
         runBinding(safePackageName(application, guestContext), CODE_BIND_OUTER_CTX) {
@@ -184,6 +190,8 @@ class ActivityThreadStateBinder(
     }
 
     fun clearInitialApplication(): AppResult<Unit> = adapter.clearActivityThreadInitialApplication()
+
+    fun currentInitialApplication(): Application? = adapter.readActivityThreadInitialApplication()
 
     fun bindApplicationState(loadedApk: Any?, application: Application, guestContext: Context): AppResult<Unit> {
         if (loadedApk != null) {

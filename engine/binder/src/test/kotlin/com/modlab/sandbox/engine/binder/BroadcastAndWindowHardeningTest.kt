@@ -1,12 +1,20 @@
 package com.modlab.sandbox.engine.binder
 
+import android.app.ActivityManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.os.BadParcelableException
+import com.modlab.sandbox.core.error.AppResult
+import com.modlab.sandbox.engine.binder.proxies.ActivityManagerProxy
 import com.modlab.sandbox.engine.binder.proxies.BroadcastPermissionSanitizer
+import com.modlab.sandbox.engine.binder.proxies.NewIntentTransactionUnwrapper
+import com.modlab.sandbox.engine.binder.proxies.NewIntentUnwrapper
 import com.modlab.sandbox.engine.binder.proxies.VirtualBroadcastReceiverSupport
+import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -47,6 +55,27 @@ class BroadcastAndWindowHardeningTest {
         )
         assertFalse(BroadcastPermissionSanitizer.stripCustomRegisterReceiverPermission(systemArgs))
         assertEquals("android.permission.BROADCAST_STICKY", systemArgs[5])
+    }
+
+    @Test
+    fun `ensureReceiverExportFlag adds RECEIVER_EXPORTED when flags omit export bits`() {
+        val filter = mockk<IntentFilter>(relaxed = true)
+        val missingFlagsArgs = arrayOf<Any?>(null, "com.guest.legacy", null, Any(), filter, null, 0, 0)
+        assertTrue(BroadcastPermissionSanitizer.ensureReceiverExportFlag(missingFlagsArgs))
+        assertEquals(Context.RECEIVER_EXPORTED, missingFlagsArgs[7])
+
+        val explicitNotExported = arrayOf<Any?>(
+            null,
+            "com.guest.modern",
+            null,
+            Any(),
+            filter,
+            null,
+            0,
+            Context.RECEIVER_NOT_EXPORTED,
+        )
+        assertFalse(BroadcastPermissionSanitizer.ensureReceiverExportFlag(explicitNotExported))
+        assertEquals(Context.RECEIVER_NOT_EXPORTED, explicitNotExported[7])
     }
 
     @Test
@@ -99,6 +128,117 @@ class BroadcastAndWindowHardeningTest {
         assertEquals("com.example.module", pending.mSentFromPackage)
     }
 
+    @Test
+    fun `VirtualBroadcastReceiverWrapper binds guest ClassLoader before reading extras`() {
+        val guestLoader = object : ClassLoader(null) {}
+        val guestContext = mockk<Context>(relaxed = true)
+        every { guestContext.classLoader } returns guestLoader
+
+        var boundLoader: ClassLoader? = null
+        var receivedExtra: String? = null
+        val intent = mockk<Intent>(relaxed = true)
+        every { intent.setExtrasClassLoader(any()) } answers {
+            boundLoader = firstArg()
+        }
+        every { intent.hasExtra(VirtualBroadcastReceiverSupport.EXTRA_SENT_FROM_PACKAGE) } answers {
+            if (boundLoader !== guestLoader) {
+                throw BadParcelableException("ClassNotFoundException reading guest Serializable extra")
+            }
+            true
+        }
+        every {
+            intent.getStringExtra(VirtualBroadcastReceiverSupport.EXTRA_SENT_FROM_PACKAGE)
+        } returns "com.guest.sender"
+        every { intent.getStringExtra("payload") } answers {
+            if (boundLoader !== guestLoader) {
+                throw BadParcelableException("Guest ClassLoader not bound")
+            }
+            "custom_serializable_ok"
+        }
+
+        val delegate = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, received: Intent?) {
+                receivedExtra = received?.getStringExtra("payload")
+            }
+        }
+        val wrapper = VirtualBroadcastReceiverSupport.VirtualBroadcastReceiverWrapper(delegate)
+        wrapper.onReceive(guestContext, intent)
+
+        assertSame(guestLoader, boundLoader)
+        assertEquals("custom_serializable_ok", receivedExtra)
+        verify(exactly = 1) { intent.setExtrasClassLoader(guestLoader) }
+        verify(exactly = 1) { intent.removeExtra(VirtualBroadcastReceiverSupport.EXTRA_SENT_FROM_PACKAGE) }
+    }
+
+    @Test
+    fun `resolveGuestClassLoader ignores host loader and honors GuestClassLoaderAware`() {
+        val hostDelegate = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) = Unit
+        }
+        assertNull(VirtualBroadcastReceiverSupport.resolveGuestClassLoader(hostDelegate, null))
+
+        val guestLoader = object : ClassLoader(null) {}
+        val awareDelegate = object : BroadcastReceiver(), VirtualBroadcastReceiverSupport.GuestClassLoaderAware {
+            override fun guestClassLoader(): ClassLoader = guestLoader
+            override fun onReceive(context: Context?, intent: Intent?) = Unit
+        }
+        assertSame(guestLoader, VirtualBroadcastReceiverSupport.resolveGuestClassLoader(awareDelegate, null))
+    }
+
+    @Test
+    fun `NewIntentTransactionUnwrapper binds guest ClassLoader onto unwrapped and pass-through intents`() {
+        val guestLoader = object : ClassLoader(null) {}
+        val stubIntent = mockk<Intent>(relaxed = true)
+        val unwrappedTarget = mockk<Intent>(relaxed = true)
+        val rawIntent = mockk<Intent>(relaxed = true)
+        val newIntentItem = FakeNewIntentItem(mutableListOf(stubIntent, rawIntent))
+
+        val unwrappedCount = NewIntentTransactionUnwrapper.unwrapNewIntentItem(
+            newIntentItem = newIntentItem,
+            unwrapper = NewIntentUnwrapper { incoming -> if (incoming === stubIntent) unwrappedTarget else null },
+            guestClassLoader = guestLoader,
+        )
+
+        assertEquals(1, unwrappedCount)
+        assertSame(unwrappedTarget, newIntentItem.mIntents[0])
+        assertSame(rawIntent, newIntentItem.mIntents[1])
+        verify(atLeast = 1) { unwrappedTarget.setExtrasClassLoader(guestLoader) }
+        verify(exactly = 1) { rawIntent.setExtrasClassLoader(guestLoader) }
+    }
+
+    @Test
+    fun `ActivityManagerProxy getRunningAppProcesses rewrites current process name and pkgList to guest identity`() {
+        val myProc = ActivityManager.RunningAppProcessInfo().apply {
+            pid = 4242
+            processName = "com.modlab.sandbox:p0"
+            pkgList = arrayOf("com.modlab.sandbox")
+        }
+        val otherProc = ActivityManager.RunningAppProcessInfo().apply {
+            pid = 9999
+            processName = "com.modlab.sandbox"
+            pkgList = arrayOf("com.modlab.sandbox")
+        }
+        val proxy = ActivityManagerProxy(
+            binderContext = BinderContext(
+                hostPackageName = "com.modlab.sandbox",
+                guestPackageName = "com.guest.app",
+                guestProcessName = "com.guest.app:remote",
+            ),
+            myPidProvider = { 4242 },
+        )
+        val target = object : FakeIActivityManager {
+            override fun getRunningAppProcesses(): List<ActivityManager.RunningAppProcessInfo> =
+                listOf(myProc, otherProc)
+        }
+        val wrapped = (proxy.createProxyForTarget(target) as AppResult.Success).data as FakeIActivityManager
+
+        val result = wrapped.getRunningAppProcesses()
+        assertSame(myProc, result[0])
+        assertEquals("com.guest.app:remote", myProc.processName)
+        assertArrayEquals(arrayOf("com.guest.app"), myProc.pkgList)
+        assertEquals("com.modlab.sandbox", otherProc.processName)
+    }
+
     private class FakeReceiverDispatcher(var mReceiver: BroadcastReceiver)
 
     private class FakeInnerReceiver(val mDispatcher: WeakReference<FakeReceiverDispatcher>)
@@ -106,4 +246,10 @@ class BroadcastAndWindowHardeningTest {
     private open class FakePendingResultBase(var mSentFromPackage: String?)
 
     private class FakePendingResultArgs(mSentFromPackage: String?) : FakePendingResultBase(mSentFromPackage)
+
+    private class FakeNewIntentItem(val mIntents: MutableList<Any?>)
+
+    private interface FakeIActivityManager {
+        fun getRunningAppProcesses(): List<ActivityManager.RunningAppProcessInfo>
+    }
 }

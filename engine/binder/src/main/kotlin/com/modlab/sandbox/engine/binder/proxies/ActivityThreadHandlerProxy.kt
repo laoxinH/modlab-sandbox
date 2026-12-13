@@ -217,6 +217,7 @@ class ActivityThreadHandlerProxy(
     Handler.Callback {
     private val launchCallbackRef = AtomicReference(initialCallback)
     private val newIntentUnwrapperRef = AtomicReference(initialNewIntentUnwrapper)
+    private val guestClassLoaderRef = AtomicReference<ClassLoader?>(null)
     private val handlingMessage = AtomicBoolean(false)
 
     @Volatile
@@ -238,6 +239,12 @@ class ActivityThreadHandlerProxy(
         get() = newIntentUnwrapperRef.get()
         set(value) {
             newIntentUnwrapperRef.set(value)
+        }
+
+    var guestClassLoader: ClassLoader?
+        get() = guestClassLoaderRef.get()
+        set(value) {
+            guestClassLoaderRef.set(value)
         }
 
     override fun install(): BinderHookResult = when (val handlerResult = handlerAdapter.resolveMainHandler()) {
@@ -288,7 +295,8 @@ class ActivityThreadHandlerProxy(
 
     private fun handleExecuteTransaction(msg: Message): Boolean {
         val clientTransaction = msg.obj ?: return false
-        NewIntentTransactionUnwrapper.unwrapTransaction(clientTransaction, newIntentUnwrapperRef.get())
+        val guestLoader = guestClassLoaderRef.get()
+        NewIntentTransactionUnwrapper.unwrapTransaction(clientTransaction, newIntentUnwrapperRef.get(), guestLoader)
         val launchItem = handlerAdapter.extractLaunchActivityItem(clientTransaction) ?: return false
         val event = handlerAdapter.readLaunchEvent(clientTransaction, launchItem)
         val resolution = invokeLaunchCallback(event)
@@ -324,6 +332,10 @@ class ActivityThreadHandlerProxy(
         }
 
     private fun writeRewriteResult(launchItem: Any, intent: Intent?, activityInfo: ActivityInfo?) {
+        val guestLoader = guestClassLoaderRef.get()
+        if (intent != null && guestLoader != null) {
+            runCatching { intent.setExtrasClassLoader(guestLoader) }
+        }
         val writeResult = handlerAdapter.applyRewrite(launchItem, intent, activityInfo)
         if (writeResult is AppResult.Failure) {
             recordInvocationError(

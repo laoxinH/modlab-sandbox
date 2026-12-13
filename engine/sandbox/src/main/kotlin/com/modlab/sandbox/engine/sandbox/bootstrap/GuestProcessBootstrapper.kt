@@ -129,6 +129,7 @@ class GuestProcessBootstrapper(
 
         is AppResult.Success -> {
             contextClassLoaderSetter(envResult.data.classLoader)
+            binderStep.onGuestClassLoaderReady(envResult.data.classLoader)
             completed.add(GuestBootstrapStep.GUEST_CLASSLOADER_AND_CONTEXT)
             runFromStep5(request, completed, ioStatus, binderReport, envResult.data, onStageChanged)
         }

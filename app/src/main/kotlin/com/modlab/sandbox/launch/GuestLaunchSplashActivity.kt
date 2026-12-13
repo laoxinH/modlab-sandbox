@@ -38,7 +38,21 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
+
+internal class IdempotentFinishGuard {
+    private val finished = AtomicBoolean(false)
+
+    fun tryMarkFinishing(isAlreadyFinishing: Boolean = false): Boolean =
+        !isAlreadyFinishing && finished.compareAndSet(false, true)
+
+    fun reset() {
+        finished.set(false)
+    }
+
+    fun hasRequestedFinish(): Boolean = finished.get()
+}
 
 private enum class SplashHandoffPhase {
     PREWARMING,
@@ -63,6 +77,7 @@ class GuestLaunchSplashActivity : ComponentActivity() {
         GuestLaunchSplashState.Launching(PHASE_PREPARING, LaunchStage.PREPARING_ENVIRONMENT.progress),
     )
     private val handoffPhase = MutableStateFlow(SplashHandoffPhase.PREWARMING)
+    private val finishGuard = IdempotentFinishGuard()
     private var highestProgress: Float = 0f
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -70,7 +85,9 @@ class GuestLaunchSplashActivity : ComponentActivity() {
         val initialRequest = parseLaunchRequest(intent)
         if (initialRequest == null) {
             logger.w(TAG, "Refusing to show launch splash for missing or invalid request")
-            finish()
+            if (finishGuard.tryMarkFinishing(isFinishing)) {
+                finish()
+            }
             return
         }
         activeRequest = initialRequest
@@ -108,6 +125,9 @@ class GuestLaunchSplashActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         val nextRequest = parseLaunchRequest(intent) ?: return
+        if (!isFinishing) {
+            finishGuard.reset()
+        }
         handoffPhase.value = SplashHandoffPhase.PREWARMING
         highestProgress = 0f
         splashState = GuestLaunchSplashState.Launching(PHASE_PREPARING, LaunchStage.PREPARING_ENVIRONMENT.progress)
@@ -197,10 +217,9 @@ class GuestLaunchSplashActivity : ComponentActivity() {
     }
 
     private fun finishWithFade() {
-        if (!isFinishing) {
-            finish()
-            overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, android.R.anim.fade_in, android.R.anim.fade_out)
-        }
+        if (!finishGuard.tryMarkFinishing(isAlreadyFinishing = isFinishing)) return
+        finish()
+        overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, android.R.anim.fade_in, android.R.anim.fade_out)
     }
 
     companion object {

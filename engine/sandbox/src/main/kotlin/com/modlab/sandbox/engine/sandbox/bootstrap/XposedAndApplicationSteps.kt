@@ -147,12 +147,19 @@ class DefaultGuestApplicationLauncher(
         isolateSubprocessWebViewDirectory(request)
         installLifecyclePatchers(application, request)
         val providerCount = installGuestProviders(application, environment, request.resolvedProcessName)
-        StaticReceiverRegistrar.registerStaticReceivers(application, environment, request.resolvedProcessName)
+        // Follow AOSP handleBindApplication: if attachBaseContext or an early ContentProvider
+        // swapped ActivityThread.mInitialApplication to the real Application subclass, invoke
+        // lifecycle hooks and Application.onCreate() on that active instance.
+        val activeApplication = stateBinder.currentInitialApplication() ?: application
+        if (activeApplication !== application) {
+            installLifecyclePatchers(activeApplication, request)
+        }
+        StaticReceiverRegistrar.registerStaticReceivers(activeApplication, environment, request.resolvedProcessName)
         xposedServiceHandshakeInjector?.injectIfDeclared(request, environment)
         onBeforeApplicationCreate(request, environment)
-        callApplicationOnCreate(application)
+        callApplicationOnCreate(activeApplication)
         onApplicationReady()
-        GuestApplicationSession(application = application, installedProviderCount = providerCount)
+        GuestApplicationSession(application = activeApplication, installedProviderCount = providerCount)
     }
 
     internal fun isolateSubprocessWebViewDirectory(request: GuestBootstrapRequest) {

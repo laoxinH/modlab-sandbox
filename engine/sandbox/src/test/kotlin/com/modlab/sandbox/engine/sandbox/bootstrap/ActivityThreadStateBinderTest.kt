@@ -5,11 +5,14 @@ import android.content.Context
 import android.content.pm.ApplicationInfo
 import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.core.error.EngineError
+import com.modlab.sandbox.engine.sandbox.pkg.VirtualPackageRecord
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
 import io.mockk.verifyOrder
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertInstanceOf
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Test
 
 class ActivityThreadStateBinderTest {
@@ -80,5 +83,52 @@ class ActivityThreadStateBinderTest {
             adapter.bindOuterContext(guestCtx, app)
             adapter.bindActivityThreadApplication(app)
         }
+    }
+
+    @Test
+    fun `DefaultGuestApplicationLauncher invokes onCreate on swapped mInitialApplication`() {
+        val shellApp = mockk<Application>(relaxed = true)
+        val realApp = mockk<Application>(relaxed = true)
+        val adapter = mockk<ActivityThreadBindingAdapter>(relaxed = true)
+        every { adapter.clearActivityThreadInitialApplication() } returns AppResult.Success(Unit)
+        every { adapter.bindLoadedApkApplication(any(), any()) } returns AppResult.Success(Unit)
+        every { adapter.bindOuterContext(any(), any()) } returns AppResult.Success(Unit)
+        every { adapter.bindActivityThreadApplication(any()) } returns AppResult.Success(Unit)
+        every { adapter.readActivityThreadInitialApplication() } returns realApp
+
+        val factory = mockk<android.app.AppComponentFactory>()
+        every { factory.instantiateApplication(any(), "com.example.ShellApp") } returns shellApp
+
+        val record = VirtualPackageRecord(
+            packageName = "com.example.wrapped",
+            label = "Wrapped",
+            versionName = "1.0",
+            versionCode = 1L,
+            baseApkPath = "/tmp/base.apk",
+            nativeLibDir = "/tmp/lib",
+            applicationClassName = "com.example.ShellApp",
+        )
+        val environment = GuestEnvironment(
+            packageRecord = record,
+            applicationInfo = ApplicationInfo().apply { packageName = record.packageName },
+            classLoader = ClassLoader.getSystemClassLoader(),
+            loadedApk = Any(),
+            guestContext = mockk(relaxed = true),
+            appComponentFactory = factory,
+        )
+        val request = GuestBootstrapRequest(
+            hostPackageName = "com.modlab.sandbox",
+            packageRecord = record,
+            slotIndex = 0,
+            sandboxRoot = "/tmp/sandbox",
+        )
+
+        val launcher = DefaultGuestApplicationLauncher(stateBinder = ActivityThreadStateBinder(adapter))
+        val result = launcher.launchApplication(request, environment)
+
+        val session = assertInstanceOf(AppResult.Success::class.java, result).data as GuestApplicationSession
+        assertSame(realApp, session.application)
+        verify(exactly = 1) { realApp.onCreate() }
+        verify(exactly = 0) { shellApp.onCreate() }
     }
 }

@@ -289,7 +289,7 @@ class VirtualActiveServices(
 
             is AppResult.Success -> res.data
         }
-        val candidate = ActiveGuestService(service = created)
+        val candidate = ActiveGuestService(service = created, guestClassLoader = report.environment.classLoader)
         val existing = activeServices.putIfAbsent(key, candidate)
         if (existing != null) return existing
         val createdOk = runCatching { created.onCreate() }.onFailure { cause ->
@@ -303,7 +303,10 @@ class VirtualActiveServices(
         val unwrapped = stubIntent?.let { (intentRewriter.unwrapStubIntent(it) as? AppResult.Success)?.data }
             ?: return null
         val key = ServiceKey(unwrapped.envelope.targetPackageName, unwrapped.envelope.targetClassName)
-        return activeServices[key]?.let { ResolvedGuestService(key, it, unwrapped.targetIntent) }
+        return activeServices[key]?.let { record ->
+            runCatching { unwrapped.targetIntent.setExtrasClassLoader(record.guestClassLoader) }
+            ResolvedGuestService(key, record, unwrapped.targetIntent)
+        }
     }
 
     private fun destroyAndRemove(key: ServiceKey, record: ActiveGuestService) {
@@ -317,6 +320,7 @@ class VirtualActiveServices(
 
     private class ActiveGuestService(
         val service: Service,
+        val guestClassLoader: ClassLoader,
         val started: AtomicBoolean = AtomicBoolean(false),
         val bindCount: AtomicInteger = AtomicInteger(0),
     )

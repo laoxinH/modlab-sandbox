@@ -51,7 +51,9 @@ class SandboxPackageInstaller(
         userId: Int = VirtualApp.DEFAULT_USER_ID,
     ): AppResult<VirtualPackageRecord> {
         provisionGuestDirectories(packageName, userId)
-        nativeLibExtractor.purgeConflictingLibraries(File(pathLayout.nativeLibDir(userId, packageName)))
+        val libDir = File(pathLayout.nativeLibDir(userId, packageName))
+        nativeLibExtractor.purgeConflictingLibraries(libDir)
+        nativeLibExtractor.hardenExtractedLibrariesReadOnly(libDir)
         val baseApk = pathLayout.baseApkPath(userId, packageName)
         val splits = AndroidApkPackageParser.discoverSplitApks(baseApk)
         val iconPath = pathLayout.appIconFile(userId, packageName).takeIf { it.isFile }?.absolutePath
@@ -312,8 +314,9 @@ class SandboxPackageInstaller(
             if (!linked) {
                 source.copyTo(dest, overwrite = true)
             }
-            if (dest.extension == "apk") {
-                dest.setReadOnly()
+            when (dest.extension) {
+                "apk" -> dest.setReadOnly()
+                "so" -> NativeLibExtractor.hardenReadOnlyLibraryFile(dest)
             }
         }
     }

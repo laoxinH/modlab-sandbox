@@ -190,6 +190,9 @@ class GuestSlotRuntimeCoordinator(
                     targetClassName = envelope.targetClassName,
                     userId = envelope.userId,
                 )
+                runCatching {
+                    unwrapped.targetIntent.setExtrasClassLoader(bootstrapResult.data.environment.classLoader)
+                }
                 LaunchActivityResolution.Rewrite(
                     targetIntent = unwrapped.targetIntent,
                     targetActivityInfo = activityInfo,

@@ -101,9 +101,39 @@ object VirtualBroadcastReceiverSupport {
         )
     }
 
+    /**
+     * Implemented by internal receiver adapters that carry an explicit guest [ClassLoader] so
+     * [VirtualBroadcastReceiverWrapper] can bind `Intent.setExtrasClassLoader` before unparceling.
+     */
+    interface GuestClassLoaderAware {
+        fun guestClassLoader(): ClassLoader?
+    }
+
+    internal fun resolveGuestClassLoader(delegate: BroadcastReceiver, context: Context?): ClassLoader? {
+        val hostLoader = VirtualBroadcastReceiverSupport::class.java.classLoader
+        if (delegate is GuestClassLoaderAware) {
+            val explicit = delegate.guestClassLoader()
+            if (isGuestClassLoader(explicit, hostLoader)) return explicit
+        }
+        val delegateLoader = delegate.javaClass.classLoader
+        if (isGuestClassLoader(delegateLoader, hostLoader)) {
+            return delegateLoader
+        }
+        val contextLoader = runCatching { context?.classLoader }.getOrNull()
+        return contextLoader.takeIf { isGuestClassLoader(it, hostLoader) }
+    }
+
+    private fun isGuestClassLoader(candidate: ClassLoader?, hostLoader: ClassLoader?): Boolean {
+        if (candidate == null || candidate === hostLoader) return false
+        val systemLoader = runCatching { ClassLoader.getSystemClassLoader() }.getOrNull()
+        val bootLoader = String::class.java.classLoader
+        return candidate !== systemLoader && candidate !== bootLoader
+    }
+
     internal class VirtualBroadcastReceiverWrapper(val delegate: BroadcastReceiver) : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             val pendingResult = readPendingResultField(this)
+            bindGuestExtrasClassLoader(context, intent)
             val virtualSender = extractAndStripVirtualSender(intent)
             if (!virtualSender.isNullOrBlank()) {
                 patchPendingResultSender(pendingResult, virtualSender)
@@ -117,6 +147,12 @@ object VirtualBroadcastReceiverSupport {
                 val updatedPending = readPendingResultField(delegate)
                 writePendingResultField(this, updatedPending)
             }
+        }
+
+        private fun bindGuestExtrasClassLoader(context: Context?, intent: Intent?) {
+            if (intent == null) return
+            val guestLoader = resolveGuestClassLoader(delegate, context) ?: return
+            runCatching { intent.setExtrasClassLoader(guestLoader) }
         }
 
         private fun extractAndStripVirtualSender(intent: Intent?): String? {

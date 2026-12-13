@@ -1,7 +1,9 @@
 package com.modlab.sandbox.engine.binder.proxies
 
+import android.app.ActivityManager
 import android.content.Intent
 import android.os.IBinder
+import android.os.Process
 import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.core.error.EngineError
 import com.modlab.sandbox.engine.binder.AbstractBinderProxy
@@ -31,6 +33,7 @@ class ActivityManagerProxy(
     private val intentDelegate: ActivityServiceIntentDelegate? = null,
     private val contentProviderResolutionDelegate: ContentProviderResolutionDelegate? = null,
     coldStartConfig: ContentProviderColdStartConfig = ContentProviderColdStartConfig(),
+    private val myPidProvider: () -> Int = { Process.myPid() },
 ) : AbstractBinderProxy(
     serviceName = SERVICE_NAME,
     binderContext = binderContext,
@@ -69,9 +72,12 @@ class ActivityManagerProxy(
             "setServiceForeground",
             "checkPermission",
             "checkUriPermission",
-            "getRunningAppProcesses",
             "getServices",
             interceptor = RewriteArgsInterceptor(),
+        )
+        registerInterceptor(
+            "getRunningAppProcesses",
+            interceptor = MethodInterceptor { interceptGetRunningAppProcesses(it) },
         )
         registerInterceptors(
             "getContentProvider",
@@ -82,9 +88,26 @@ class ActivityManagerProxy(
 
     private fun interceptRegisterReceiver(invocation: InvocationContext): Any? {
         BroadcastPermissionSanitizer.stripCustomRegisterReceiverPermission(invocation.args)
+        BroadcastPermissionSanitizer.ensureReceiverExportFlag(invocation.args)
         VirtualBroadcastReceiverSupport.wrapRegisteredReceiver(invocation.args)
         invocation.rewriteArgs()
         return invocation.proceed()
+    }
+
+    private fun interceptGetRunningAppProcesses(invocation: InvocationContext): Any? {
+        invocation.rewriteArgs()
+        val result = invocation.proceed()
+        val processes = result as? List<*> ?: return result
+        val currentPid = myPidProvider()
+        val targetProcessName = binderContext.guestProcessName.ifBlank { binderContext.guestPackageName }
+        for (entry in processes) {
+            val info = entry as? ActivityManager.RunningAppProcessInfo ?: continue
+            if (info.pid == currentPid) {
+                info.processName = targetProcessName
+                info.pkgList = arrayOf(binderContext.guestPackageName)
+            }
+        }
+        return result
     }
 
     private fun interceptIntentDispatch(invocation: InvocationContext): Any? {

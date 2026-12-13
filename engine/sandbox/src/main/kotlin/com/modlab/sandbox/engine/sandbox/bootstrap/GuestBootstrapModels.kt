@@ -101,6 +101,8 @@ fun interface NativeIoBootstrapStep {
 /** Step 3: Install ~15 core SystemService Binder proxies and mount `ActivityThread.mH` callback. */
 fun interface BinderProxyBootstrapStep {
     fun installProxies(request: GuestBootstrapRequest): AppResult<BinderInstallReport>
+
+    fun onGuestClassLoaderReady(classLoader: ClassLoader) = Unit
 }
 
 /** Step 4: Construct guest `LoadedApk`, `PathClassLoader`, and isolated `ContextImpl`. */

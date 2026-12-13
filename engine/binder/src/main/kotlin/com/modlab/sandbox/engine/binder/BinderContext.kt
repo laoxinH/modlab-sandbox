@@ -12,6 +12,7 @@ data class BinderContext(
     val hostUid: Int = UNSET_UID,
     val authorityMappings: Map<String, String> = emptyMap(),
     val onDiagnostic: (EngineError.Binder) -> Unit = {},
+    val guestProcessName: String = guestPackageName,
 ) {
     /**
      * Constructs an [EngineError.Binder], enriches it with identity metadata, and emits it to [onDiagnostic].

@@ -151,6 +151,23 @@ class NativeLibExtractor {
         }.sorted()
     }
 
+    /**
+     * Hardens previously extracted `.so` files in [libDir] to read-only (`r-x`, non-writable) so
+     * Android 17+ (`SDK >= 37`) never emits `Attempt to load writable file` warnings or rejects
+     * `dlopen` on future Android releases.
+     */
+    fun hardenExtractedLibrariesReadOnly(libDir: File): Int {
+        if (!libDir.isDirectory) return 0
+        var hardenedCount = 0
+        libDir.listFiles { f -> f.isFile && f.name.endsWith(".so") }?.forEach { soFile ->
+            if (soFile.canWrite()) {
+                hardenReadOnlyLibraryFile(soFile)
+                hardenedCount++
+            }
+        }
+        return hardenedCount
+    }
+
     private fun extractFromSingleApk(
         apk: File,
         outputDir: File,
@@ -201,11 +218,13 @@ class NativeLibExtractor {
         }
         outputDir.mkdirs()
         val outFile = File(outputDir, soName)
+        if (outFile.exists()) {
+            outFile.setWritable(true)
+        }
         zip.getInputStream(entry).use { input ->
             outFile.outputStream().use { output -> input.copyTo(output) }
         }
-        outFile.setReadable(true, false)
-        outFile.setExecutable(true, false)
+        hardenReadOnlyLibraryFile(outFile)
         state.extracted.add(outFile)
         if (!isElf16KbAligned(outFile)) {
             state.unaligned.add(soName)
@@ -346,6 +365,13 @@ class NativeLibExtractor {
 
     companion object {
         const val PAGE_SIZE_16KB = 16_384L
+
+        internal fun hardenReadOnlyLibraryFile(file: File) {
+            file.setReadable(true, false)
+            file.setExecutable(true, false)
+            file.setWritable(false, false)
+            file.setReadOnly()
+        }
         const val CODE_NO_APK_INPUT = "ENG_PKG_NO_APK"
         const val CODE_APK_UNREADABLE = "ENG_PKG_APK_UNREADABLE"
         const val CODE_EXTRACT_IO_FAILED = "ENG_PKG_LIB_EXTRACT"

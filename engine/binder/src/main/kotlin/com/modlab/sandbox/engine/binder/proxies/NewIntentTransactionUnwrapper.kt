@@ -21,32 +21,50 @@ internal object NewIntentTransactionUnwrapper {
     private const val NEW_INTENT_ITEM_CLASS = "android.app.servertransaction.NewIntentItem"
     private const val REFERRER_INTENT_CLASS = "com.android.internal.content.ReferrerIntent"
 
-    fun unwrapTransaction(clientTransaction: Any, unwrapper: NewIntentUnwrapper?): Int {
-        if (unwrapper == null) return 0
+    fun unwrapTransaction(
+        clientTransaction: Any,
+        unwrapper: NewIntentUnwrapper?,
+        guestClassLoader: ClassLoader? = null,
+    ): Int {
+        if (unwrapper == null && guestClassLoader == null) return 0
         val items = readTransactionItems(clientTransaction) ?: return 0
         var unwrappedCount = 0
         for (item in items) {
             if (item != null && item.javaClass.name == NEW_INTENT_ITEM_CLASS) {
-                unwrappedCount += unwrapNewIntentItem(item, unwrapper)
+                unwrappedCount += unwrapNewIntentItem(item, unwrapper, guestClassLoader)
             }
         }
         return unwrappedCount
     }
 
     @Suppress("UNCHECKED_CAST")
-    internal fun unwrapNewIntentItem(newIntentItem: Any, unwrapper: NewIntentUnwrapper): Int {
+    internal fun unwrapNewIntentItem(
+        newIntentItem: Any,
+        unwrapper: NewIntentUnwrapper?,
+        guestClassLoader: ClassLoader? = null,
+    ): Int {
         val rawList = readFieldOrNull(newIntentItem, newIntentItem.javaClass, "mIntents") as? MutableList<Any?>
             ?: return 0
         var count = 0
         for (index in rawList.indices) {
-            val existing = rawList[index] as? Intent
-            val targetIntent = existing?.let { runCatching { unwrapper.unwrap(it) }.getOrNull() }
-            if (existing != null && targetIntent != null) {
-                rawList[index] = preserveReferrerIfNeeded(existing, targetIntent)
+            val existing = rawList[index] as? Intent ?: continue
+            val targetIntent = unwrapper?.let { runCatching { it.unwrap(existing) }.getOrNull() }
+            if (targetIntent != null) {
+                bindExtrasClassLoader(targetIntent, guestClassLoader)
+                val delivered = preserveReferrerIfNeeded(existing, targetIntent)
+                bindExtrasClassLoader(delivered, guestClassLoader)
+                rawList[index] = delivered
                 count++
+            } else {
+                bindExtrasClassLoader(existing, guestClassLoader)
             }
         }
         return count
+    }
+
+    private fun bindExtrasClassLoader(intent: Intent, guestClassLoader: ClassLoader?) {
+        if (guestClassLoader == null) return
+        runCatching { intent.setExtrasClassLoader(guestClassLoader) }
     }
 
     private fun preserveReferrerIfNeeded(original: Intent, unwrapped: Intent): Intent {

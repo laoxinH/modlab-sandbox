@@ -43,7 +43,9 @@ class VirtualActiveServicesTest {
     fun `onBind instantiates guest Service once and returns its real IBinder`() {
         val carrier = InMemoryCarrier()
         val rewriter = StubIntentRewriter("com.modlab.sandbox", carrier)
+        val guestLoader = object : ClassLoader(null) {}
         val report = mockk<GuestBootstrapReport>(relaxed = true)
+        every { report.environment.classLoader } returns guestLoader
         val hostService = mockk<Service>(relaxed = true)
         val guestService = mockk<Service>(relaxed = true)
         val guestBinder = mockk<IBinder>(relaxed = true)
@@ -88,16 +90,22 @@ class VirtualActiveServicesTest {
 
         dispatcher.onUnbind(0, hostService, stubIntent)
         assertTrue(dispatcher.isServiceActive("tv.danmaku.bili", "com.bilibili.VideoDownloadService"))
+        dispatcher.onRebind(0, hostService, stubIntent)
+        dispatcher.onUnbind(0, hostService, stubIntent)
         dispatcher.onUnbind(0, hostService, stubIntent)
         assertFalse(dispatcher.isServiceActive("tv.danmaku.bili", "com.bilibili.VideoDownloadService"))
+        verify(exactly = 1) { guestService.onRebind(targetIntent) }
         verify(exactly = 1) { guestService.onDestroy() }
+        verify(atLeast = 5) { targetIntent.setExtrasClassLoader(guestLoader) }
     }
 
     @Test
     fun `onStartCommand and stopVirtualService isolate sibling services on same StubService`() {
         val carrier = InMemoryCarrier()
         val rewriter = StubIntentRewriter("com.modlab.sandbox", carrier)
+        val guestLoader = object : ClassLoader(null) {}
         val report = mockk<GuestBootstrapReport>(relaxed = true)
+        every { report.environment.classLoader } returns guestLoader
         val hostService = mockk<Service>(relaxed = true)
         val serviceA = mockk<Service>(relaxed = true)
         val serviceB = mockk<Service>(relaxed = true)

@@ -143,6 +143,39 @@ class NativeLibExtractorTest {
         assertTrue(File(libDir, "libijk.so").isFile)
     }
 
+    @Test
+    fun `extracted native libraries are read-only and support safe overwrite and legacy hardening`(
+        @TempDir tempDir: File,
+    ) {
+        val apk = File(tempDir, "readonly.apk")
+        createZip(
+            apk,
+            mapOf("lib/arm64-v8a/libguest.so" to buildMinimalArm64Elf(pageAlign = 16_384L)),
+        )
+        val outDir = File(tempDir, "lib/arm64-v8a")
+
+        val first = extractor.extractArm64Libraries(listOf(apk), outDir, "com.example.app")
+        assertInstanceOf(AppResult.Success::class.java, first)
+        val soFile = File(outDir, "libguest.so")
+        assertTrue(soFile.isFile)
+        assertFalse(soFile.canWrite(), "Extracted .so must be read-only for Android 17+ compliance")
+
+        // Re-extracting over an existing read-only .so must succeed and re-harden read-only.
+        val second = extractor.extractArm64Libraries(listOf(apk), outDir, "com.example.app")
+        assertInstanceOf(AppResult.Success::class.java, second)
+        assertFalse(soFile.canWrite())
+
+        // Legacy writable .so files in libDir must be hardened on hydration.
+        val legacyWritable = File(outDir, "liblegacy_writable.so").apply {
+            writeBytes(buildMinimalArm64Elf(pageAlign = 16_384L))
+            setWritable(true)
+        }
+        assertTrue(legacyWritable.canWrite())
+        assertEquals(1, extractor.hardenExtractedLibrariesReadOnly(outDir))
+        assertFalse(legacyWritable.canWrite())
+        assertEquals(0, extractor.hardenExtractedLibrariesReadOnly(outDir))
+    }
+
     private fun createZip(dest: File, entries: Map<String, ByteArray>) {
         ZipOutputStream(dest.outputStream()).use { zos ->
             entries.forEach { (name, bytes) ->

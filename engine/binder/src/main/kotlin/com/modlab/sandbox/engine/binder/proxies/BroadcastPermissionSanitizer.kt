@@ -1,5 +1,6 @@
 package com.modlab.sandbox.engine.binder.proxies
 
+import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 
@@ -29,6 +30,28 @@ internal object BroadcastPermissionSanitizer {
             }
         }
         return modified
+    }
+
+    /**
+     * Ensures `IActivityManager.registerReceiver*` specifies [Context.RECEIVER_EXPORTED] or
+     * [Context.RECEIVER_NOT_EXPORTED] when a guest app targeting SDK < 34 calls legacy
+     * `registerReceiver(receiver, filter)` inside a `targetSdk >= 34` host process.
+     */
+    fun ensureReceiverExportFlag(args: Array<Any?>): Boolean {
+        val filterIndex = args.indexOfFirst { it is IntentFilter }
+        val intIndicesAfterFilter = if (filterIndex >= 0) {
+            ((filterIndex + 1) until args.size).filter { args[it] is Int }
+        } else {
+            emptyList()
+        }
+        val flagsIndex = intIndicesAfterFilter.takeIf { it.size >= 2 }?.last()
+        val currentFlags = flagsIndex?.let { args[it] as Int }
+        val exportMask = Context.RECEIVER_EXPORTED or Context.RECEIVER_NOT_EXPORTED
+        val needsExportFlag = flagsIndex != null && currentFlags != null && (currentFlags and exportMask) == 0
+        if (needsExportFlag) {
+            args[flagsIndex] = currentFlags or Context.RECEIVER_EXPORTED
+        }
+        return needsExportFlag
     }
 
     /**

@@ -7,9 +7,14 @@ import com.modlab.sandbox.shortcut.SandboxShortcutPinHelper
 import io.mockk.every
 import io.mockk.mockk
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 
 class GuestLaunchSplashRequestTest {
     @Test
@@ -100,5 +105,44 @@ class GuestLaunchSplashRequestTest {
             GuestLaunchSplashActivity.PHASE_FIRST_FRAME,
             GuestLaunchSplashActivity.stageToMessage(LaunchStage.FIRST_FRAME_RENDERED),
         )
+    }
+
+    @Test
+    fun `IdempotentFinishGuard triggers at most once under concurrent finish callbacks`() {
+        val guard = IdempotentFinishGuard()
+        assertFalse(guard.tryMarkFinishing(isAlreadyFinishing = true))
+        assertFalse(guard.hasRequestedFinish())
+
+        val threads = 12
+        val startGate = CountDownLatch(1)
+        val doneGate = CountDownLatch(threads)
+        val finishCount = AtomicInteger(0)
+        val pool = Executors.newFixedThreadPool(threads)
+        try {
+            repeat(threads) {
+                pool.execute {
+                    try {
+                        startGate.await()
+                        if (guard.tryMarkFinishing(isAlreadyFinishing = false)) {
+                            finishCount.incrementAndGet()
+                        }
+                    } finally {
+                        doneGate.countDown()
+                    }
+                }
+            }
+            startGate.countDown()
+            doneGate.await()
+        } finally {
+            pool.shutdownNow()
+        }
+
+        assertEquals(1, finishCount.get())
+        assertTrue(guard.hasRequestedFinish())
+        assertFalse(guard.tryMarkFinishing(isAlreadyFinishing = false))
+
+        guard.reset()
+        assertFalse(guard.hasRequestedFinish())
+        assertTrue(guard.tryMarkFinishing(isAlreadyFinishing = false))
     }
 }

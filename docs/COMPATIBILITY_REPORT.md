@@ -2,7 +2,7 @@
 
 ## 1. 测试环境与工程基线
 
-| 项目 | 实测配置（Phase 6B / `v0.7.0-beta1` 最新基线） |
+| 项目 | 实测配置（Phase 6C / `v0.7.1-beta2` 最新基线） |
 | :--- | :--- |
 | **真机型号** | Google Pixel 10 Pro XL（`mustang`） |
 | **操作系统** | Android 17 / API 37（`CP3A.261005.005`） |
@@ -32,6 +32,7 @@
 | **Tier 3** | AlipayHK (`hk.alipay.wallet`) | — | **PASS** | `:p0` 冷启零崩溃，正常加载资源并渲染 `AlipayHK · 點指支付 咁簡單` 主欢迎页 |
 | **加固边界** | 网易云音乐 (`com.netease.cloudmusic`) | — | **预期边界（商业加固壳）** | 网易易盾壳 `com.netease.nis.wrapper.MyApplication.onCreate` 发生递归 `StackOverflowError`（与酷安 `libnesec.so` 同属易盾商业加固边界） |
 | **加固边界** | MT 管理器 (`bin.mt.plus.canary`) | Canary | **预期边界（原生 DEX 混淆壳）** | 已补齐 AOSP API 29+ `AppComponentFactory.instantiateClassLoader`，其自定义原生壳 `l.ᩳܺ` / `l.ۙۖ.<clinit>()` 在校验环境后拒绝注册 JNI（`UnsatisfiedLinkError`），属商业原生壳反虚拟化边界 |
+| **加固边界** | 迅雷 (`com.xunlei.downloadprovider`) | `25.1.50.136` (`targetSdk=30`) | **部分就绪（SecNeo 壳内状态缺口）** | 经 Phase 6C 修复后已彻底消除 `BadParcelableException`、`.so` 可写告警、`Duplicate finish request` 与 Android 14+ `RECEIVER_EXPORTED` `SecurityException`；`libDexHelper.so`（SecNeo/Bangcle 壳）与 `BrothersApplication` 均可运行，但在 `LaunchActivity2 → MainTabActivity` 时仍因壳内私有 `XPanSpf` 初始化依赖（`q40.a.getUserId()` 为 `null`）退出 |
 
 ---
 
@@ -124,3 +125,19 @@
 - **诊断报告 SAF 导出与 SDK 开发者体验**：
   - 诊断页新增「保存 JSON 文件 (SAF)」并支持附带当前过滤后的 Xposed 模块日志，实机成功写入 `/sdcard/Download/modlab-diagnostics-*.json`（`4,134 B`）；
   - `sdk:hook-dsl` 新增零依赖 `RemotePreferencesDsl` 并于 `samples/xposed-demo-module` 复用，同步沉淀根目录 `README.md` 与 `docs/MODULE_DEV_GUIDE.md`。
+
+### 6.4 Phase 6C（`v0.7.1-beta2` 稳定性与 Android 17+ 前瞻加固）
+- **构建产物与门禁**：`./gradlew spotlessApply verifyAll --no-daemon`（938 tasks 全绿）+ `./gradlew :app:assembleReleaseVerify --no-daemon`（`versionName = 0.7.1-beta2` / `versionCode = 8`，**8/8 `.so` 16KB `0x4000` 对齐**，**0 `libbytehook.so`**）。
+- **广播与 Intent 客体 `ClassLoader` 全链路绑定**：
+  - `VirtualBroadcastReceiverSupport.VirtualBroadcastReceiverWrapper.onReceive` 在读取/剥离内部 extra 之前优先绑定客体 `ClassLoader`（严格排除宿主/系统 `ClassLoader`），并保持 `mPendingResult` / `goAsync()` 完整透传；
+  - 同步在 `ActivityThreadHandlerProxy`、`NewIntentTransactionUnwrapper`、`DefaultBinderProxyBootstrapStep`、`GuestSlotRuntimeCoordinator` 与 `VirtualActiveServices`（覆盖 `onStartCommand`/`onBind`/`onRebind`/`onUnbind`）全链路绑定客体 `extrasClassLoader`，根治自定义 `Serializable`/`Parcelable` extra 触发的 `BadParcelableException`。
+- **客体 `.so` 只读权限加固（Android 17–18+ 前瞻红线）**：
+  - `NativeLibExtractor` 解压与覆写 `.so` 时先 `setWritable(true)` 写盘后立即加固为只读可执行（`r-x` / `!canWrite()`），并在 `SandboxPackageInstaller.hydrateInstalledPackage`、`defaultHardLinkOrCopy` 与 `ModuleRuntimeAssetPreparer` 命中缓存时自动补齐历史可写 `.so` 只读权限；实机回归微信、QQ、B 站与迅雷 `Attempt to load writable file` 告警全部降至 **0**。
+- **跨进程进程名、AOSP `mInitialApplication` 替换与 Android 14+ 广播导出标志兜底**：
+  - `ActivityManagerProxy.getRunningAppProcesses()` 对当前进程 `RunningAppProcessInfo` 改写 `processName = guestProcessName` 与 `pkgList = [guestPackageName]`；
+  - `DefaultGuestApplicationLauncher` 对齐 AOSP `handleBindApplication`，在 `installGuestProviders()` 后读取最新 `ActivityThread.mInitialApplication` 并向其派发 `onCreate()`；
+  - `BroadcastPermissionSanitizer.ensureReceiverExportFlag()` 按参数类型自动为 `targetSdk <= 33` 客体缺失导出标志的 `registerReceiver*` 调用补齐 `Context.RECEIVER_EXPORTED`，消除宿主 `targetSdk = 35` 下的 `SecurityException`；
+  - `GuestLaunchSplashActivity` 引入 `AtomicBoolean` 驱动的 `IdempotentFinishGuard`，实机回归 `Duplicate finish request` 告警降至 **0**。
+- **微信 `JavaBinder` 异常取证结论**：
+  - 实机捕获完整堆栈为 `za6.e0: lateinit property udrCallback has not been initialized`（`hk5.l.onCallBackFailAsync ← com.tencent.mm.udr.y0.invoke ← com.tencent.mm.ipcinvoker.d0.c ← jp0.e.onTransact`，Client PID `:p0` → Server PID `:p1`），证实该异常为微信自身跨进程 `IPCInvoker` 在未登录态 UDR 检查失败回调中的内部未初始化字段异常，并非容器 Binder/Service 代理缺陷（也侧面印证 `:p0 ↔ :p1` 跨进程 Binder 通道正常）。
+- **四应用 Android 17 真机最终回归**：微信（`:p0`/`:p1` 渲染 Earth 欢迎页）、QQ（`:p0` 登录页）、B 站（`:p0`/`:p1`/`:p2` 首页）均为 `writableWarnings = 0`、`duplicateFinish = 0`、`fatalLines = 0`。

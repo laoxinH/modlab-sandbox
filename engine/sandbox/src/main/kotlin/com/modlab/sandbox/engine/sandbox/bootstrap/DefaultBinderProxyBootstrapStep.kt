@@ -51,8 +51,16 @@ class DefaultBinderProxyBootstrapStep(
     @Volatile
     private var activeRegistry: BinderProxyRegistry? = null
 
+    @Volatile
+    private var guestClassLoader: ClassLoader? = null
+
     fun markGuestApplicationReady(ready: Boolean) {
         guestAppReady.set(ready)
+    }
+
+    override fun onGuestClassLoaderReady(classLoader: ClassLoader) {
+        guestClassLoader = classLoader
+        handlerHolder.current()?.guestClassLoader = classLoader
     }
 
     fun currentRegistry(): BinderProxyRegistry? = activeRegistry
@@ -71,9 +79,7 @@ class DefaultBinderProxyBootstrapStep(
         val binderContext = createBinderContext(request)
         val delegates = BinderProxyDelegates(
             activityLaunchCallback = createLaunchCallback(virtualDelegate),
-            newIntentUnwrapper = NewIntentUnwrapper { stubIntent ->
-                (intentRewriter.unwrapStubIntent(stubIntent) as? AppResult.Success)?.data?.targetIntent
-            },
+            newIntentUnwrapper = NewIntentUnwrapper(::unwrapNewIntentWithGuestLoader),
             sharedActivityThreadHandlerProxy = handlerHolder.current(),
             activityStartIntentDelegate = router.createStartActivityDelegate(),
             activityServiceIntentDelegate = router.createServiceIntentDelegate(),
@@ -91,7 +97,10 @@ class DefaultBinderProxyBootstrapStep(
         registry.getTypedProxy(
             ActivityThreadHandlerProxy.SERVICE_NAME,
             ActivityThreadHandlerProxy::class.java,
-        )?.let(handlerHolder::rememberIfAbsent)
+        )?.let { handlerProxy ->
+            handlerHolder.rememberIfAbsent(handlerProxy)
+            guestClassLoader?.let { handlerProxy.guestClassLoader = it }
+        }
         val report = registry.installAll()
         activeRegistry = registry
         installSecondaryServiceFallback(binderContext, registry)
@@ -149,6 +158,7 @@ class DefaultBinderProxyBootstrapStep(
     private fun createBinderContext(request: GuestBootstrapRequest): BinderContext = BinderContext(
         hostPackageName = request.hostPackageName,
         guestPackageName = request.packageRecord.packageName,
+        guestProcessName = request.resolvedProcessName,
         userId = request.packageRecord.userId,
         hostUid = request.hostUid,
         authorityMappings = intentRewriter.currentAuthorityMappings(),
@@ -184,6 +194,14 @@ class DefaultBinderProxyBootstrapStep(
         }
     }
 
+    private fun unwrapNewIntentWithGuestLoader(stubIntent: android.content.Intent): android.content.Intent? {
+        val target = (intentRewriter.unwrapStubIntent(stubIntent) as? AppResult.Success)?.data?.targetIntent
+        if (target != null) {
+            guestClassLoader?.let { loader -> runCatching { target.setExtrasClassLoader(loader) } }
+        }
+        return target
+    }
+
     private fun createLaunchCallback(virtualDelegate: SandboxVirtualPackageDelegate): ActivityLaunchCallback =
         ActivityLaunchCallback { event -> resolveLaunchEvent(event, virtualDelegate) }
 
@@ -215,6 +233,7 @@ class DefaultBinderProxyBootstrapStep(
             userId = env.userId,
         )
         val activityInfo = comp?.let { virtualDelegate.toActivityInfo(it, virtualDelegate.toApplicationInfo(pkg)) }
+        guestClassLoader?.let { loader -> runCatching { unwrapped.targetIntent.setExtrasClassLoader(loader) } }
         GuestContextIdentityPatcher.recordActiveGuestActivity(env.targetPackageName, env.targetClassName)
         return if (!guestAppReady.get()) {
             LaunchActivityResolution.DeferAndRequeue(
