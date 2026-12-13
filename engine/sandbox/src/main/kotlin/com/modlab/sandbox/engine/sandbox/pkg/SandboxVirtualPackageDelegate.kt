@@ -204,6 +204,7 @@ class SandboxVirtualPackageDelegate(
                 splitPublicSourceDirs = record.splitApkPaths.toTypedArray()
             }
             nativeLibraryDir = record.nativeLibDir
+            assignPrimaryCpuAbi(this, PRIMARY_CPU_ABI)
             dataDir = pathLayout?.dataDir(record.userId, record.packageName) ?: record.nativeLibDir
             deviceProtectedDataDir = pathLayout?.deDataDir(record.userId, record.packageName) ?: dataDir
             assignCredentialProtectedDataDir(this, dataDir)
@@ -397,6 +398,13 @@ class SandboxVirtualPackageDelegate(
         reflector.setFieldValue(field, appInfo, resolvedDataDir)
     }
 
+    private fun assignPrimaryCpuAbi(appInfo: ApplicationInfo, abi: String) {
+        val field =
+            (reflector.findField(ApplicationInfo::class.java, "primaryCpuAbi") as? AppResult.Success)
+                ?.data ?: return
+        reflector.setFieldValue(field, appInfo, abi)
+    }
+
     private fun methodToComponentKind(methodName: String): VirtualComponentKind? = when (methodName) {
         "getActivityInfo" -> VirtualComponentKind.ACTIVITY
         "getServiceInfo" -> VirtualComponentKind.SERVICE
@@ -415,6 +423,7 @@ class SandboxVirtualPackageDelegate(
 
     companion object {
         private const val TAG = "VirtualPkgDelegate"
+        private const val PRIMARY_CPU_ABI = "arm64-v8a"
 
         internal fun resolvePackageInstallTimestampMs(baseApkPath: String): Long {
             val modified = java.io.File(baseApkPath).takeIf { it.isFile }?.lastModified() ?: 0L

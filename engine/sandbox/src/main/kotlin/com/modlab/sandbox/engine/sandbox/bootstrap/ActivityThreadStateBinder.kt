@@ -23,6 +23,8 @@ interface ActivityThreadBindingAdapter {
         classLoader: ClassLoader,
     ): AppResult<Unit>
 
+    fun updateLoadedApkClassLoader(loadedApk: Any, classLoader: ClassLoader): AppResult<Unit> = AppResult.Success(Unit)
+
     fun updateLoadedApkAppComponentFactory(loadedApk: Any, appComponentFactory: Any?): AppResult<Unit> =
         AppResult.Success(Unit)
 
@@ -39,6 +41,8 @@ interface ActivityThreadBindingAdapter {
     fun bindActivityThreadApplication(application: Application): AppResult<Unit>
 
     fun clearActivityThreadInitialApplication(): AppResult<Unit> = AppResult.Success(Unit)
+
+    fun clearActivityThreadAllApplications(): AppResult<Unit> = AppResult.Success(Unit)
 
     fun readActivityThreadInitialApplication(): Application? = null
 
@@ -69,6 +73,11 @@ class AndroidActivityThreadBindingAdapter(private val reflector: HiddenApiReflec
         applicationInfo.publicSourceDir?.let { writeFieldIfPresent(loadedApk, "mResDir", it) }
         applicationInfo.dataDir?.let { writeFieldIfPresent(loadedApk, "mDataDir", it) }
     }
+
+    override fun updateLoadedApkClassLoader(loadedApk: Any, classLoader: ClassLoader): AppResult<Unit> =
+        runBinding(UNKNOWN_PKG, CODE_BIND_LOADED_APK) {
+            writeFieldIfPresent(loadedApk, "mClassLoader", classLoader)
+        }
 
     override fun updateLoadedApkAppComponentFactory(loadedApk: Any, appComponentFactory: Any?): AppResult<Unit> =
         if (appComponentFactory == null) {
@@ -145,6 +154,14 @@ class AndroidActivityThreadBindingAdapter(private val reflector: HiddenApiReflec
         runBinding(UNKNOWN_PKG, CODE_BIND_INITIAL_APP) {
             val activityThread = currentActivityThread()
             writeFieldIfPresent(activityThread, "mInitialApplication", null)
+        }
+
+    @Suppress("UNCHECKED_CAST")
+    override fun clearActivityThreadAllApplications(): AppResult<Unit> =
+        runBinding(UNKNOWN_PKG, CODE_BIND_INITIAL_APP) {
+            val activityThread = currentActivityThread()
+            val allApps = readField(activityThread, "mAllApplications") as? MutableList<Application>
+            allApps?.clear()
         }
 
     override fun readActivityThreadInitialApplication(): Application? = runCatching {
@@ -251,7 +268,36 @@ class ActivityThreadStateBinder(
         }
     }
 
+    fun bindLoadedApkRegistration(
+        loadedApk: Any?,
+        applicationInfo: ApplicationInfo,
+        processName: String = applicationInfo.processName ?: applicationInfo.packageName,
+    ): AppResult<Unit> = if (loadedApk == null) {
+        AppResult.Success(Unit)
+    } else {
+        when (val packagesResult = adapter.registerLoadedApkInPackages(applicationInfo.packageName, loadedApk)) {
+            is AppResult.Failure -> packagesResult
+            is AppResult.Success -> adapter.updateBoundApplication(loadedApk, applicationInfo, processName)
+        }
+    }
+
+    fun updateLoadedApkClassLoader(loadedApk: Any?, classLoader: ClassLoader): AppResult<Unit> =
+        if (loadedApk == null) AppResult.Success(Unit) else adapter.updateLoadedApkClassLoader(loadedApk, classLoader)
+
+    fun updateLoadedApkAppComponentFactory(loadedApk: Any?, appComponentFactory: Any?): AppResult<Unit> =
+        if (loadedApk == null || appComponentFactory == null) {
+            AppResult.Success(Unit)
+        } else {
+            adapter.updateLoadedApkAppComponentFactory(loadedApk, appComponentFactory)
+        }
+
     fun clearInitialApplication(): AppResult<Unit> = adapter.clearActivityThreadInitialApplication()
+
+    fun clearHostApplicationState(): AppResult<Unit> {
+        val initialRes = adapter.clearActivityThreadInitialApplication()
+        if (initialRes is AppResult.Failure) return initialRes
+        return adapter.clearActivityThreadAllApplications()
+    }
 
     fun updateBoundApplicationProviders(providers: List<ProviderInfo>): AppResult<Unit> =
         adapter.updateBoundApplicationProviders(providers)

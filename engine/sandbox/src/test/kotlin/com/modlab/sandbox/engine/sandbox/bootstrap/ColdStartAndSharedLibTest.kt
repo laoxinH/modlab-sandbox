@@ -94,6 +94,7 @@ class ColdStartAndSharedLibTest {
                 AppResult.Success(hostContext)
         }
         val stateBinder = mockk<ActivityThreadStateBinder>(relaxed = true)
+        every { stateBinder.clearHostApplicationState() } returns AppResult.Success(Unit)
         every { stateBinder.bindLoadedApkState(any(), any(), any(), any(), any()) } returns AppResult.Success(Unit)
 
         val builder = DefaultGuestEnvironmentBuilder(

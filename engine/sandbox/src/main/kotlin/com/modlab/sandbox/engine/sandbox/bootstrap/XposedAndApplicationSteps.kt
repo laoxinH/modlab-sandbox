@@ -135,16 +135,19 @@ class DefaultGuestApplicationLauncher(
         request: GuestBootstrapRequest,
         environment: GuestEnvironment,
     ): GuestApplicationSession {
-        val application = createGuestApplication(environment)
         val guestProviders = buildProviderInfos(environment, request.resolvedProcessName)
         // Follow exact AOSP LoadedApk.makeApplicationInner / handleBindApplication order:
-        // 1) Sync mBoundApplication.providers to guest providers before attachBaseContext;
-        // 2) Clear mInitialApplication & run Application.attach(guestContext);
+        // 1) Sync mBoundApplication.providers & clear host mInitialApplication before instantiateApplication;
+        // 2) Instantiate guest Application via AppComponentFactory & run Application.attach(guestContext);
         // 3) Bind LoadedApk.mApplication & ActivityThread.mInitialApplication (preserving swaps);
         // 4) Install remaining mBoundApplication.providers and dispatch callApplicationOnCreate.
         stateBinder.updateBoundApplicationProviders(guestProviders)
-        stateBinder.clearInitialApplication()
-        attachBaseContext(application, environment.guestContext)
+        stateBinder.clearHostApplicationState()
+        val instrumentation = resolveInstrumentation()
+        val (application, alreadyAttached) = instantiateGuestApplication(environment, instrumentation)
+        if (!alreadyAttached) {
+            attachBaseContext(application, environment.guestContext)
+        }
         val remainingProviders = stateBinder.readBoundApplicationProviders()
         val wrapperDeferredProviders = isDeferredByWrapper(guestProviders, remainingProviders)
         val postAttachApp = resolvePostAttachApplication(
@@ -223,7 +226,7 @@ class DefaultGuestApplicationLauncher(
         webViewSuffixSetter(suffix)
     }
 
-    private fun callApplicationOnCreate(application: Application) {
+    private fun resolveInstrumentation(): android.app.Instrumentation? {
         val atClass = (reflector.findClass(ACTIVITY_THREAD_CLASS) as? AppResult.Success)?.data
         val currentMethod = atClass?.let {
             (reflector.findMethod(it, "currentActivityThread") as? AppResult.Success)?.data
@@ -234,12 +237,16 @@ class DefaultGuestApplicationLauncher(
         val instrField = atClass?.let {
             (reflector.findField(it, "mInstrumentation") as? AppResult.Success)?.data
         }
-        val instrumentation = if (activityThread != null && instrField != null) {
+        return if (activityThread != null && instrField != null) {
             (reflector.getFieldValue(instrField, activityThread) as? AppResult.Success)?.data
                 as? android.app.Instrumentation
         } else {
             null
         }
+    }
+
+    private fun callApplicationOnCreate(application: Application) {
+        val instrumentation = resolveInstrumentation()
         if (instrumentation != null) {
             instrumentation.callApplicationOnCreate(application)
         } else {
@@ -280,6 +287,23 @@ class DefaultGuestApplicationLauncher(
                 )
             },
         )
+    }
+
+    private fun instantiateGuestApplication(
+        environment: GuestEnvironment,
+        instrumentation: android.app.Instrumentation?,
+    ): Pair<Application, Boolean> {
+        val className = environment.packageRecord.applicationClassName?.takeIf { it.isNotBlank() }
+        if (instrumentation != null && (className != null || environment.appComponentFactory != null)) {
+            val resolvedName = className ?: Application::class.java.name
+            val created = instrumentation.newApplication(
+                environment.classLoader,
+                resolvedName,
+                environment.guestContext,
+            )
+            return created to true
+        }
+        return createGuestApplication(environment) to false
     }
 
     private fun createGuestApplication(environment: GuestEnvironment): Application {

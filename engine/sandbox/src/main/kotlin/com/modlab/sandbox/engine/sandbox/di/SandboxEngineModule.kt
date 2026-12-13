@@ -201,12 +201,14 @@ object SandboxEngineModule {
         componentResolver: VirtualComponentResolver,
         reflector: HiddenApiReflector,
         stateBinder: ActivityThreadStateBinder,
+        logger: ModLabLogger,
     ): DefaultGuestEnvironmentBuilder = DefaultGuestEnvironmentBuilder(
         hostContext = context,
         packageStore = packageStore,
         componentResolver = componentResolver,
         frameworkBridge = AndroidGuestFrameworkBridge(reflector),
         stateBinder = stateBinder,
+        logger = logger,
     )
 
     @Provides
