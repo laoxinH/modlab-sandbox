@@ -118,6 +118,14 @@ class ActivityManagerProxy(
         val effectiveMethodName = resolveIntentDispatchMethodName(invocation.method.name, invocation.args)
         val anyIntentRewrittenByDelegate = delegate != null &&
             applyIntentDelegate(invocation.args, effectiveMethodName, delegate)
+        if (!anyIntentRewrittenByDelegate && invocation.method.name.startsWith("bind")) {
+            ExternalServiceConnectionSupport.wrapExternalServiceConnection(
+                args = invocation.args,
+                hostPackageName = binderContext.hostPackageName,
+                guestPackageName = binderContext.guestPackageName,
+                onDiagnostic = binderContext.onDiagnostic,
+            )
+        }
         val options = if (anyIntentRewrittenByDelegate) {
             RewriteOptions.PACKAGE_AND_ATTRIBUTION_ONLY
         } else {
