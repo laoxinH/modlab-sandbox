@@ -359,6 +359,37 @@ class DiagnosticsViewModelTest {
 
     private fun DiagnosticsUiState.metric(id: DiagnosticMetricId): DiagnosticMetricItem = metrics.first { it.id == id }
 
+    @Test
+    fun `save diagnostic json emits SaveToDocument with filtered logs when filters are active`() =
+        runTest(testDispatcher) {
+            fakeProvider.setXposedLogs(
+                listOf(
+                    logEntry(id = 1L, module = "com.mod.alpha", message = "alpha ok"),
+                    logEntry(id = 2L, module = "com.mod.beta", message = "beta err", level = XposedLogLevel.ERROR),
+                ),
+            )
+            fakeProvider.setCustomDiagnosticJson("""{"schemaVersion":1,"activeSlotCount":1}""")
+            val viewModel = DiagnosticsViewModel(fakeProvider, dispatchers)
+            advanceUntilIdle()
+
+            viewModel.onEvent(DiagnosticsUiEvent.SelectModuleFilter("com.mod.beta"))
+            viewModel.effects.test {
+                viewModel.onEvent(DiagnosticsUiEvent.SaveDiagnosticJson)
+                advanceUntilIdle()
+
+                val effect = awaitItem() as DiagnosticsUiEffect.SaveToDocument
+                assertTrue(effect.suggestedFileName.startsWith("modlab-diagnostics-"))
+                assertTrue(effect.suggestedFileName.endsWith(".json"))
+                assertTrue(effect.json.contains("\"filteredXposedLogCount\": 1"))
+                assertTrue(effect.json.contains("com.mod.beta"))
+                assertFalse(effect.json.contains("alpha ok"))
+                cancelAndIgnoreRemainingEvents()
+            }
+
+            viewModel.onEvent(DiagnosticsUiEvent.ReportSaveSuccess("report.json"))
+            assertEquals("已保存诊断报告：report.json", viewModel.uiState.value.snackbarMessage)
+        }
+
     private fun healthSnapshot(
         hiddenApi: Boolean = true,
         nativeIo: Boolean = true,

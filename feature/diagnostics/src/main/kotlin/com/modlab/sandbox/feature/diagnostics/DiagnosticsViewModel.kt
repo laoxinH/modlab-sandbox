@@ -51,8 +51,10 @@ class DiagnosticsViewModel @Inject constructor(
     fun onEvent(event: DiagnosticsUiEvent) {
         when (event) {
             DiagnosticsUiEvent.ExportDiagnosticJson -> exportJson(afterExport = PostExportAction.PREVIEW_ONLY)
+            DiagnosticsUiEvent.SaveDiagnosticJson -> handleSaveRequest()
             DiagnosticsUiEvent.CopyDiagnosticJson -> handleCopyRequest()
             DiagnosticsUiEvent.ShareDiagnosticJson -> handleShareRequest()
+            is DiagnosticsUiEvent.ReportSaveSuccess -> handleSaveSuccess(event.displayName)
             DiagnosticsUiEvent.ToggleJsonPreview -> togglePreview()
             is DiagnosticsUiEvent.ReportActionError -> reportActionError(event.error)
             DiagnosticsUiEvent.DismissErrorBanner -> mutableUiState.update { it.copy(bannerError = null) }
@@ -133,6 +135,15 @@ class DiagnosticsViewModel @Inject constructor(
         }
     }
 
+    private fun handleSaveRequest() {
+        exportJson(afterExport = PostExportAction.SAVE)
+    }
+
+    private fun handleSaveSuccess(displayName: String?) {
+        val message = if (displayName.isNullOrBlank()) MSG_SAVED else "已保存诊断报告：$displayName"
+        mutableUiState.update { it.copy(snackbarMessage = message) }
+    }
+
     private fun handleCopyRequest() {
         val existingJson = mutableUiState.value.exportedJson
         if (existingJson != null) {
@@ -166,9 +177,20 @@ class DiagnosticsViewModel @Inject constructor(
         }
     }
 
-    private fun handleExportSuccess(json: String, afterExport: PostExportAction) {
+    private fun handleExportSuccess(rawJson: String, afterExport: PostExportAction) {
+        val json = DiagnosticsExportFormatter.enrichExportPayload(rawJson, mutableUiState.value)
         val snackbar = when (afterExport) {
             PostExportAction.PREVIEW_ONLY -> MSG_EXPORTED
+
+            PostExportAction.SAVE -> {
+                mutableEffects.tryEmit(
+                    DiagnosticsUiEffect.SaveToDocument(
+                        suggestedFileName = DiagnosticsExportFormatter.suggestedExportFileName(),
+                        json = json,
+                    ),
+                )
+                null
+            }
 
             PostExportAction.COPY -> {
                 mutableEffects.tryEmit(DiagnosticsUiEffect.CopyToClipboard(json))
@@ -215,6 +237,7 @@ class DiagnosticsViewModel @Inject constructor(
 
     private enum class PostExportAction {
         PREVIEW_ONLY,
+        SAVE,
         COPY,
         SHARE,
     }
@@ -222,6 +245,7 @@ class DiagnosticsViewModel @Inject constructor(
     companion object {
         private const val EFFECT_BUFFER_CAPACITY = 4
         const val MSG_EXPORTED = "诊断 JSON 已生成"
+        const val MSG_SAVED = "诊断报告 JSON 已保存"
         const val MSG_COPIED = "诊断 JSON 已复制到剪贴板"
         const val MSG_EXPORTED_AND_COPIED = "诊断 JSON 已生成并复制到剪贴板"
         const val MSG_LOGS_COPIED = "过滤后的模块日志已复制到剪贴板"

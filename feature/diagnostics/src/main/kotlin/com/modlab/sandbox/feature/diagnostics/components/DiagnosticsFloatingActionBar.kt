@@ -120,6 +120,14 @@ private fun ExportOptionsMenu(expanded: Boolean, onDismiss: () -> Unit, onEvent:
         onDismissRequest = onDismiss,
     ) {
         DropdownMenuItem(
+            text = { Text(text = "保存 JSON 文件 (SAF)") },
+            leadingIcon = { Icon(imageVector = ModLabIcons.Download, contentDescription = null) },
+            onClick = {
+                onDismiss()
+                onEvent(DiagnosticsUiEvent.SaveDiagnosticJson)
+            },
+        )
+        DropdownMenuItem(
             text = { Text(text = "导出并复制 JSON") },
             leadingIcon = { Icon(imageVector = ModLabIcons.ContentCopy, contentDescription = null) },
             onClick = {

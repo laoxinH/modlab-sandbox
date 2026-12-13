@@ -208,6 +208,7 @@ class ActivityThreadHandlerProxy(
     serviceManagerHook: ServiceManagerHook = ServiceManagerHook.Default,
     private val handlerAdapter: ActivityThreadHandlerAdapter = DefaultActivityThreadHandlerAdapter,
     initialCallback: ActivityLaunchCallback = ActivityLaunchCallback.PASS_THROUGH,
+    initialNewIntentUnwrapper: NewIntentUnwrapper? = null,
 ) : AbstractBinderProxy(
     serviceName = SERVICE_NAME,
     binderContext = binderContext,
@@ -215,6 +216,7 @@ class ActivityThreadHandlerProxy(
 ),
     Handler.Callback {
     private val launchCallbackRef = AtomicReference(initialCallback)
+    private val newIntentUnwrapperRef = AtomicReference(initialNewIntentUnwrapper)
     private val handlingMessage = AtomicBoolean(false)
 
     @Volatile
@@ -230,6 +232,12 @@ class ActivityThreadHandlerProxy(
         get() = launchCallbackRef.get()
         set(value) {
             launchCallbackRef.set(value)
+        }
+
+    var newIntentUnwrapper: NewIntentUnwrapper?
+        get() = newIntentUnwrapperRef.get()
+        set(value) {
+            newIntentUnwrapperRef.set(value)
         }
 
     override fun install(): BinderHookResult = when (val handlerResult = handlerAdapter.resolveMainHandler()) {
@@ -279,11 +287,9 @@ class ActivityThreadHandlerProxy(
     }
 
     private fun handleExecuteTransaction(msg: Message): Boolean {
-        val clientTransaction = msg.obj
-        val launchItem = clientTransaction?.let { handlerAdapter.extractLaunchActivityItem(it) }
-        if (clientTransaction == null || launchItem == null) {
-            return false
-        }
+        val clientTransaction = msg.obj ?: return false
+        NewIntentTransactionUnwrapper.unwrapTransaction(clientTransaction, newIntentUnwrapperRef.get())
+        val launchItem = handlerAdapter.extractLaunchActivityItem(clientTransaction) ?: return false
         val event = handlerAdapter.readLaunchEvent(clientTransaction, launchItem)
         val resolution = invokeLaunchCallback(event)
         return resolution != null && applyResolution(msg, launchItem, resolution)

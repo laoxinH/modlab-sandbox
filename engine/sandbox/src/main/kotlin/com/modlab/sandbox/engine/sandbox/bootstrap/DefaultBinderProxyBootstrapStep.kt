@@ -16,6 +16,7 @@ import com.modlab.sandbox.engine.binder.LaunchActivityResolution
 import com.modlab.sandbox.engine.binder.ServiceManagerFallbackHook
 import com.modlab.sandbox.engine.binder.ServiceManagerHook
 import com.modlab.sandbox.engine.binder.proxies.ActivityThreadHandlerProxy
+import com.modlab.sandbox.engine.binder.proxies.NewIntentUnwrapper
 import com.modlab.sandbox.engine.sandbox.ipc.GuestControlChannel
 import com.modlab.sandbox.engine.sandbox.ipc.toDomain
 import com.modlab.sandbox.engine.sandbox.path.SandboxPathLayout
@@ -70,6 +71,9 @@ class DefaultBinderProxyBootstrapStep(
         val binderContext = createBinderContext(request)
         val delegates = BinderProxyDelegates(
             activityLaunchCallback = createLaunchCallback(virtualDelegate),
+            newIntentUnwrapper = NewIntentUnwrapper { stubIntent ->
+                (intentRewriter.unwrapStubIntent(stubIntent) as? AppResult.Success)?.data?.targetIntent
+            },
             sharedActivityThreadHandlerProxy = handlerHolder.current(),
             activityStartIntentDelegate = router.createStartActivityDelegate(),
             activityServiceIntentDelegate = router.createServiceIntentDelegate(),
@@ -211,6 +215,7 @@ class DefaultBinderProxyBootstrapStep(
             userId = env.userId,
         )
         val activityInfo = comp?.let { virtualDelegate.toActivityInfo(it, virtualDelegate.toApplicationInfo(pkg)) }
+        GuestContextIdentityPatcher.recordActiveGuestActivity(env.targetPackageName, env.targetClassName)
         return if (!guestAppReady.get()) {
             LaunchActivityResolution.DeferAndRequeue(
                 updatedIntent = unwrapped.targetIntent,

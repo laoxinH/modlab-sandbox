@@ -11,6 +11,7 @@ import com.modlab.sandbox.engine.sandbox.process.StubIntentRewriter
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -99,5 +100,35 @@ class GuestSlotProcessRouterExternalIntentTest {
             every { scheme } returns "https"
         }
         assertFalse(router.isExternalSystemIntent(internalExplicitIntent))
+    }
+
+    @Test
+    fun `strips FLAG_ACTIVITY_SINGLE_TOP only on outer stub envelope when switching guest Activity classes`() {
+        var capturedFlags = 0
+        val recordingCarrier = object : com.modlab.sandbox.engine.sandbox.process.IntentCarrierBridge {
+            override fun wrapIntoStubIntent(
+                targetIntent: Intent,
+                envelope: com.modlab.sandbox.engine.sandbox.process.StubIntentEnvelope,
+            ): Intent {
+                capturedFlags = envelope.flags
+                return mockk(relaxed = true)
+            }
+
+            override fun unwrapFromStubIntent(stubIntent: Intent) = null
+
+            override fun readTargetComponent(intent: Intent) = "com.guest.app" to "com.guest.app.SecondActivity"
+
+            override fun readAction(intent: Intent) = null
+
+            override fun readFlags(intent: Intent) = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val rewriter = StubIntentRewriter("com.modlab.sandbox", recordingCarrier)
+        val intent = mockk<Intent>(relaxed = true)
+
+        rewriter.rewriteActivityIntent(intent, slotIndex = 0, stripOuterSingleTop = true)
+        assertEquals(Intent.FLAG_ACTIVITY_CLEAR_TOP, capturedFlags)
+
+        rewriter.rewriteActivityIntent(intent, slotIndex = 0, stripOuterSingleTop = false)
+        assertEquals(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP, capturedFlags)
     }
 }

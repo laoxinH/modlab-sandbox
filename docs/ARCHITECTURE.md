@@ -109,6 +109,17 @@ POSIX IO 回调（33 符号含 close）& 不可变路径快照 & /proc 虚拟化
 - **Android 15–17 现代系统兼容性细节**：
   - 宿主 Manifest 补齐 `DETECT_SCREEN_CAPTURE` / `DETECT_SCREEN_RECORDING` / `MODIFY_AUDIO_SETTINGS`，`ActivityTaskManagerProxy` / `WindowManagerProxy` 对屏幕捕获/录屏回调做通用 `SecurityException` 安全降级；`WindowManagerProxy` 清空 `sWindowSession` 防止旧会话复用触发 Toast/窗口崩溃；多进程客体子进程自动调用 `WebView.setDataDirectorySuffix`。
 
+### 4.8 Phase 6B 主流兼容性加固、诊断 SAF 导出与发布工程化（`v0.7.0-beta1`）
+- **通用生命周期与 Stub 复用加固**：
+  - `NewIntentTransactionUnwrapper`：在 `ActivityThreadHandlerProxy` 中拦截 `EXECUTE_TRANSACTION` 内的 `NewIntentItem` / `ReferrerIntent`，自动将 Stub 包装的 `Intent` 还原为真实客体 `Intent` 与 extras，确保 `singleTop` Activity 的 `onNewIntent()`（含通知点击 `PendingIntent`）完整收到原始参数。
+  - 跨虚拟 Activity 类 `FLAG_ACTIVITY_SINGLE_TOP` 自动剥离：`GuestContextIdentityPatcher` 追踪进程内当前活跃客体 Activity 类名，当客体从 Activity A 携带 `FLAG_ACTIVITY_SINGLE_TOP` 跳转至不同的 Activity B（共用 `StubActivity$PN`）时，`GuestSlotProcessRouter` + `StubIntentRewriter` 自动剥离外层 `FLAG_ACTIVITY_SINGLE_TOP`，彻底消除 AMS 误判 `START_DELIVERED_TO_TOP` 导致的循环重投。
+  - AOSP API 29+ `AppComponentFactory.instantiateClassLoader`：`DefaultGuestEnvironmentBuilder` 在构建 `LoadedApk` 前调用客体 `AppComponentFactory.instantiateClassLoader(baseClassLoader, appInfo)`；`ModLabSandboxAppController.installStagedPackage` 在覆盖重装已有包前主动强停活跃槽位，防止进程继续持有已被 unlink 的旧 `base.apk` fd。
+- **诊断报告 SAF 导出与 `sdk:hook-dsl` 扩展**：
+  - `feature:diagnostics` 新增 `DiagnosticsExportFormatter` 与 `ActivityResultContracts.CreateDocument("application/json")` 导出流，在保留一键系统分享的同时支持通过 SAF 将含引擎健康、16KB 对齐及当前过滤后 Xposed 日志的脱敏 JSON 持久化至设备存储。
+  - `sdk:hook-dsl` 提供零三方依赖的 `RemotePreferencesDsl`（`remoteBoolean`/`remoteString`/`remoteInt` 等安全读取扩展），配套 `docs/MODULE_DEV_GUIDE.md` 模块开发指南与根目录 `README.md`。
+- **安全 Release 签名模板与 CI 门禁**：
+  - `app/build.gradle.kts` 支持从环境变量或 gitignored `local.properties` 按需读取 `MODLAB_SIGNING_*`（缺失时安全回退），仓库零硬编码密钥；`.github/workflows/ci.yml` 自动执行 `spotlessCheck verifyAll`、顺序构建 `:app:assembleReleaseVerify` 与跨平台 Python ELF64 16KB 对齐 + 零 `libbytehook.so` 断言。
+
 ---
 
 ## 5. `build-logic` 约定插件体系

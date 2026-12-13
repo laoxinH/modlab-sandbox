@@ -69,6 +69,7 @@ class StubIntentRewriter(
         targetClassName: String? = null,
         userId: Int = VirtualApp.DEFAULT_USER_ID,
         isTranslucent: Boolean = false,
+        stripOuterSingleTop: Boolean = false,
     ): AppResult<Intent> = rewriteComponentIntent(
         targetIntent = targetIntent,
         slotIndex = slotIndex,
@@ -77,6 +78,7 @@ class StubIntentRewriter(
         targetClassName = targetClassName,
         userId = userId,
         isTranslucent = isTranslucent,
+        stripOuterSingleTop = stripOuterSingleTop,
     )
 
     fun rewriteServiceIntent(
@@ -161,6 +163,7 @@ class StubIntentRewriter(
         targetClassName: String?,
         userId: Int,
         isTranslucent: Boolean,
+        stripOuterSingleTop: Boolean = false,
     ): AppResult<Intent> {
         val componentPair = carrier.readTargetComponent(targetIntent)
         val resolvedPkg = targetPackageName ?: componentPair?.first.orEmpty()
@@ -169,6 +172,12 @@ class StubIntentRewriter(
         if (validationError != null) return AppResult.Failure(validationError)
 
         val stubClass = resolveStubClassName(componentType, slotIndex, isTranslucent)
+        val rawFlags = carrier.readFlags(targetIntent)
+        val outerFlags = if (stripOuterSingleTop) {
+            rawFlags and Intent.FLAG_ACTIVITY_SINGLE_TOP.inv()
+        } else {
+            rawFlags
+        }
         val envelope = StubIntentEnvelope(
             slotIndex = slotIndex,
             componentType = componentType,
@@ -178,7 +187,7 @@ class StubIntentRewriter(
             targetClassName = resolvedClass,
             userId = userId,
             action = carrier.readAction(targetIntent),
-            flags = carrier.readFlags(targetIntent),
+            flags = outerFlags,
         )
         return runCatchingResult(
             errorMapper = { cause ->

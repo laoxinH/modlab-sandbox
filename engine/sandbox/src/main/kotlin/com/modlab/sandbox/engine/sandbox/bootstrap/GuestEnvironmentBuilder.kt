@@ -170,7 +170,9 @@ class DefaultGuestEnvironmentBuilder(
 
         val dexPath = record.allApkPaths().joinToString(separator = File.pathSeparator)
         val parentLoader = hostContext.classLoader?.parent ?: ClassLoader.getSystemClassLoader()
-        val classLoader = frameworkBridge.createClassLoader(dexPath, record.nativeLibDir, parentLoader)
+        val baseClassLoader = frameworkBridge.createClassLoader(dexPath, record.nativeLibDir, parentLoader)
+        val factory = instantiateAppComponentFactory(record.appComponentFactory, baseClassLoader)
+        val classLoader = resolveFactoryClassLoader(factory, baseClassLoader, appInfo)
 
         return when (val loadedApkResult = frameworkBridge.createLoadedApk(appInfo, classLoader)) {
             is AppResult.Failure -> loadedApkResult
@@ -181,6 +183,7 @@ class DefaultGuestEnvironmentBuilder(
                 appInfo = appInfo,
                 classLoader = classLoader,
                 loadedApk = loadedApkResult.data,
+                appComponentFactory = factory,
             )
         }
     }
@@ -191,6 +194,7 @@ class DefaultGuestEnvironmentBuilder(
         appInfo: ApplicationInfo,
         classLoader: ClassLoader,
         loadedApk: Any?,
+        appComponentFactory: AppComponentFactory?,
     ): AppResult<GuestEnvironment> {
         val bindResult = stateBinder.bindLoadedApkState(
             loadedApk = loadedApk,
@@ -208,7 +212,6 @@ class DefaultGuestEnvironmentBuilder(
                     hostPackageName = hostContext.packageName,
                     hostUid = appInfo.uid,
                 )
-                val factory = instantiateAppComponentFactory(record.appComponentFactory, classLoader)
                 AppResult.Success(
                     GuestEnvironment(
                         packageRecord = record,
@@ -216,11 +219,22 @@ class DefaultGuestEnvironmentBuilder(
                         classLoader = classLoader,
                         loadedApk = loadedApk,
                         guestContext = ctxResult.data,
-                        appComponentFactory = factory,
+                        appComponentFactory = appComponentFactory,
                     ),
                 )
             }
         }
+    }
+
+    private fun resolveFactoryClassLoader(
+        factory: AppComponentFactory?,
+        baseClassLoader: ClassLoader,
+        appInfo: ApplicationInfo,
+    ): ClassLoader {
+        if (factory == null) return baseClassLoader
+        return runCatchingResult {
+            factory.instantiateClassLoader(baseClassLoader, appInfo)
+        }.let { result -> (result as? AppResult.Success)?.data ?: baseClassLoader }
     }
 
     private fun instantiateAppComponentFactory(className: String?, classLoader: ClassLoader): AppComponentFactory? {

@@ -284,6 +284,7 @@ class ModLabSandboxAppController @Inject constructor(
 
             is AppResult.Success -> {
                 val record = stageResult.data
+                coreCoordinator.stopPackage(record.packageName, userId)
                 val storeResult = packageStore.put(record)
                 if (storeResult is AppResult.Failure) {
                     packageInstaller.cleanupPackageFiles(record.packageName, userId)

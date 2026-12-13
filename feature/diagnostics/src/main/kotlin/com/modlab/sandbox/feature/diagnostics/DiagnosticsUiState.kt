@@ -79,9 +79,13 @@ sealed interface DiagnosticsUiEvent {
 
     data object ExportDiagnosticJson : DiagnosticsUiEvent
 
+    data object SaveDiagnosticJson : DiagnosticsUiEvent
+
     data object CopyDiagnosticJson : DiagnosticsUiEvent
 
     data object ShareDiagnosticJson : DiagnosticsUiEvent
+
+    data class ReportSaveSuccess(val displayName: String? = null) : DiagnosticsUiEvent
 
     data object ToggleJsonPreview : DiagnosticsUiEvent
 
@@ -114,4 +118,6 @@ sealed interface DiagnosticsUiEffect {
     data class CopyLogsToClipboard(val text: String) : DiagnosticsUiEffect
 
     data class ShareDiagnosticJson(val json: String) : DiagnosticsUiEffect
+
+    data class SaveToDocument(val suggestedFileName: String, val json: String) : DiagnosticsUiEffect
 }

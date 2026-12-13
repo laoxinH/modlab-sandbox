@@ -24,14 +24,22 @@ android {
 
     defaultConfig {
         applicationId = "com.modlab.sandbox"
-        versionCode = 1
-        versionName = "0.1.0-alpha01"
+        versionCode = 7
+        versionName = "0.7.0-beta1"
     }
 
-    val keystorePath = resolveSigningProperty("MODLAB_KEYSTORE_PATH")
-    val keystorePassword = resolveSigningProperty("MODLAB_KEYSTORE_PASSWORD")
-    val keyAliasName = resolveSigningProperty("MODLAB_KEY_ALIAS")
-    val keyPasswordValue = resolveSigningProperty("MODLAB_KEY_PASSWORD")
+    val keystorePath =
+        resolveSigningProperty("MODLAB_SIGNING_STORE_FILE")
+            ?: resolveSigningProperty("MODLAB_KEYSTORE_PATH")
+    val keystorePassword =
+        resolveSigningProperty("MODLAB_SIGNING_STORE_PASSWORD")
+            ?: resolveSigningProperty("MODLAB_KEYSTORE_PASSWORD")
+    val keyAliasName =
+        resolveSigningProperty("MODLAB_SIGNING_KEY_ALIAS")
+            ?: resolveSigningProperty("MODLAB_KEY_ALIAS")
+    val keyPasswordValue =
+        resolveSigningProperty("MODLAB_SIGNING_KEY_PASSWORD")
+            ?: resolveSigningProperty("MODLAB_KEY_PASSWORD")
     val hasReleaseSigning =
         keystorePath != null &&
             keystorePassword != null &&

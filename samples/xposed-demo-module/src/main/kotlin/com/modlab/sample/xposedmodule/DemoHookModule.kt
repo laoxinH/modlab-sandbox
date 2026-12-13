@@ -3,6 +3,8 @@ package com.modlab.sample.xposedmodule
 import android.util.Log
 import com.modlab.sandbox.sdk.hookdsl.findClassOrNull
 import com.modlab.sandbox.sdk.hookdsl.findMethodOrNull
+import com.modlab.sandbox.sdk.hookdsl.remoteBoolean
+import com.modlab.sandbox.sdk.hookdsl.remoteString
 import com.modlab.sandbox.sdk.hookdsl.returnConstant
 import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface
@@ -27,12 +29,19 @@ class DemoHookModule : XposedModule() {
         }
     }
 
-    internal fun resolveConfiguredBanner(): String = runCatching {
-        val prefs = getRemotePreferences(DemoXposedConfig.PREFS_GROUP)
-        val customEnabled = prefs.getBoolean(DemoXposedConfig.KEY_CUSTOM_BANNER_ENABLED, false)
-        val customText = prefs.getString(DemoXposedConfig.KEY_CUSTOM_BANNER_TEXT, null)
-        DemoXposedConfig.resolveEffectiveBanner(customEnabled, customText)
-    }.getOrDefault(HOOKED_BANNER)
+    internal fun resolveConfiguredBanner(): String {
+        val customEnabled = remoteBoolean(
+            group = DemoXposedConfig.PREFS_GROUP,
+            key = DemoXposedConfig.KEY_CUSTOM_BANNER_ENABLED,
+            defaultValue = false,
+        )
+        val customText = remoteString(
+            group = DemoXposedConfig.PREFS_GROUP,
+            key = DemoXposedConfig.KEY_CUSTOM_BANNER_TEXT,
+            defaultValue = null,
+        )
+        return DemoXposedConfig.resolveEffectiveBanner(customEnabled, customText)
+    }
 
     companion object {
         const val TAG = "ModLabXposedDemo"

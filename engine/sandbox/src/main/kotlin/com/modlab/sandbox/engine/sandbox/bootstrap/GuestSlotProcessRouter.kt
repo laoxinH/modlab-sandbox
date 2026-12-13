@@ -239,6 +239,10 @@ internal class GuestSlotProcessRouter(
             targetProcessName = resolved.processName,
             userId = request.packageRecord.userId,
         )
+        val active = GuestContextIdentityPatcher.activeGuestActivity
+        val stripOuterSingleTop = targetSlot == request.slotIndex &&
+            active != null &&
+            (active.first != resolved.packageName || active.second != resolved.className)
         val rewritten = intentRewriter.rewriteActivityIntent(
             targetIntent = intent,
             slotIndex = targetSlot,
@@ -246,6 +250,7 @@ internal class GuestSlotProcessRouter(
             targetClassName = resolved.className,
             userId = request.packageRecord.userId,
             isTranslucent = resolved.isTranslucent,
+            stripOuterSingleTop = stripOuterSingleTop,
         )
         return (rewritten as? AppResult.Success)?.data
     }

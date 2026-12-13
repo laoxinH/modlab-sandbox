@@ -20,6 +20,7 @@ import com.modlab.sandbox.engine.binder.proxies.InputMethodManagerProxy
 import com.modlab.sandbox.engine.binder.proxies.JobInfoDelegate
 import com.modlab.sandbox.engine.binder.proxies.JobSchedulerProxy
 import com.modlab.sandbox.engine.binder.proxies.LocaleManagerProxy
+import com.modlab.sandbox.engine.binder.proxies.NewIntentUnwrapper
 import com.modlab.sandbox.engine.binder.proxies.NotificationIconConverter
 import com.modlab.sandbox.engine.binder.proxies.NotificationManagerProxy
 import com.modlab.sandbox.engine.binder.proxies.PackageManagerProxy
@@ -40,6 +41,7 @@ import java.util.concurrent.ConcurrentHashMap
  */
 data class BinderProxyDelegates(
     val activityLaunchCallback: ActivityLaunchCallback = ActivityLaunchCallback.PASS_THROUGH,
+    val newIntentUnwrapper: NewIntentUnwrapper? = null,
     val sharedActivityThreadHandlerProxy: ActivityThreadHandlerProxy? = null,
     val activityServiceIntentDelegate: ActivityServiceIntentDelegate? = null,
     val activityStartIntentDelegate: ActivityStartIntentDelegate? = null,
@@ -217,10 +219,12 @@ class BinderProxyRegistry(private val binderContext: BinderContext) {
             ),
             delegates.sharedActivityThreadHandlerProxy?.also { existing ->
                 existing.launchCallback = delegates.activityLaunchCallback
+                existing.newIntentUnwrapper = delegates.newIntentUnwrapper
             } ?: ActivityThreadHandlerProxy(
                 binderContext = binderContext,
                 serviceManagerHook = serviceManagerHook,
                 initialCallback = delegates.activityLaunchCallback,
+                initialNewIntentUnwrapper = delegates.newIntentUnwrapper,
             ),
         )
 

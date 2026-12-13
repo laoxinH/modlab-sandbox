@@ -2,7 +2,7 @@
 
 ## 1. 测试环境与工程基线
 
-| 项目 | 实测配置（Phase 6A 最新基线） |
+| 项目 | 实测配置（Phase 6B / `v0.7.0-beta1` 最新基线） |
 | :--- | :--- |
 | **真机型号** | Google Pixel 10 Pro XL（`mustang`） |
 | **操作系统** | Android 17 / API 37（`CP3A.261005.005`） |
@@ -27,6 +27,11 @@
 | **Tier 3** | Applist Detector / Native Test++ (`icu.nullptr.applistdetector` / `nativetest`) | — | **PASS（白盒基线）** | 稳定运行不闪退，完成白盒检测基线记录（`/proc/self/maps` 可见 `libbytehook.so`/`libshadowhook.so`，作为二期 `LspltBackend` 切换基准） |
 | **Tier 4** | Telegram (`org.telegram.messenger`) | `13.4.6` | **PASS** | 多 Split APK 完整导入、无黑屏/闪退；`ManifestIntentFilterParser` 正确解析 `<activity-alias>`，`:pN` 稳定进入 `org.telegram.ui.LaunchActivity`（`"Your phone number"` 登录页） |
 | **Tier 4** | 哔哩哔哩 (`tv.danmaku.bili`) | `9.3.0` | **PASS（深度场景全通）** | 1. 首页信息流（`MainActivityV2`）与视频详情页（`StoryVideoActivity` / `UnitedBizDetailsActivity`）稳定流畅；<br>2. **视频与音频播放**：硬件 HEVC 解码 + `AudioFlinger` 活跃音轨（44.1/48kHz，`Underruns=0`，累计播音 >90s）；<br>3. **透明登录弹窗与输入法**：`TranslucentVertexActivity` 自动命中 `StubTranslucentActivity$P0` 保持透明背景，点击手机号框 `mInputShown=true` 瞬时拉起 Gboard 数字键盘，零 5 秒 ANR、零 `IClipboard`/`InputMethod` 拒绝；<br>4. **外部缓存 IO 隔离**：`CreateDirectoryException` 降至 0，沙盒 `external/Android/data/tv.danmaku.bili/cache/` 实时生成 `ImagePipeLine/`、`default/`、`okretro/` |
+| **Tier 4** | 微信 (`com.tencent.mm`) | 6 Split APKs | **PASS** | 6 Split APK 完整导入，`:p0` / `:p1` / `:p2` 三进程槽位同步冷启零崩溃；跨虚拟 Activity 类自动剥离外层 `FLAG_ACTIVITY_SINGLE_TOP` 消除 AMS `START_DELIVERED_TO_TOP` 死循环，稳定渲染 `手机号登录` 页面 |
+| **Tier 4** | QQ (`com.tencent.mobileqq`) | — | **PASS** | 首次导入即直达 `:p0` 完整渲染登录页（`手机号登录` / `账密登录` / `注册账号`），零 Java/Native 崩溃 |
+| **Tier 3** | AlipayHK (`hk.alipay.wallet`) | — | **PASS** | `:p0` 冷启零崩溃，正常加载资源并渲染 `AlipayHK · 點指支付 咁簡單` 主欢迎页 |
+| **加固边界** | 网易云音乐 (`com.netease.cloudmusic`) | — | **预期边界（商业加固壳）** | 网易易盾壳 `com.netease.nis.wrapper.MyApplication.onCreate` 发生递归 `StackOverflowError`（与酷安 `libnesec.so` 同属易盾商业加固边界） |
+| **加固边界** | MT 管理器 (`bin.mt.plus.canary`) | Canary | **预期边界（原生 DEX 混淆壳）** | 已补齐 AOSP API 29+ `AppComponentFactory.instantiateClassLoader`，其自定义原生壳 `l.ᩳܺ` / `l.ۙۖ.<clinit>()` 在校验环境后拒绝注册 JNI（`UnsatisfiedLinkError`），属商业原生壳反虚拟化边界 |
 
 ---
 
@@ -105,3 +110,17 @@
 - **通知点击直达与跨容器系统选择器加固**：`ActivityManagerProxy` 补齐 `getIntentSender*` `Intent[]` 改写至 `StubActivity$PN`；`NotificationManagerProxy` + `NotificationSanitizer` + `GuestNotificationIconConverter` 将客体通知图标位图化并做策略异常安全降级；`GuestSlotProcessRouter` 显式放行 `ACTION_GET_CONTENT` / `ACTION_OPEN_DOCUMENT` / `ACTION_PICK` / `PICK_IMAGES` / 外部 `http`/`https` 链接（全部补齐 JVM 单元测试）。
 - **黄金示范模块闭环（实机通过）**：升级 `samples:xposed-demo-module` v1.1.0（新增 `DemoXposedProvider` 与 `DemoSettingsActivity`），在「模块」页手动本地导入 `xposed-demo-module-v1.1.apk` 后自动部署入盒并展示「沙盒内」+「管理页」；点击「管理页」在 `:p0` 沙盒内即时收到 `IXposedService`（`ModLab Sandbox (API 102) · 已激活`），开启「启用自定义 Banner 文案」写入 `RemotePreferences` 后启动 `guest-demo`，页面与 logcat 同步确认 `Hook Status Banner = HOOKED_WITH_REMOTE_PREFS_102`、`FilesDir IO Probe = OK`、`Remote Provider Probe = REMOTE_CP_OK`。
 - **UI 细节打磨（实机通过）**：统一 `ModLabSearchBar` 占位符单行省略截断，并将诊断页「模块日志」搜索栏替换为 `ModLabSearchBar`（`搜索日志 / Tag / 包名`），实机确认单行齐平、无换行撑高。
+
+### 6.3 Phase 6B（`v0.7.0-beta1`）
+- **构建产物与门禁**：`./gradlew spotlessApply verifyAll --no-daemon`（938 tasks 全绿）+ `./gradlew :app:assembleReleaseVerify --no-daemon`（`versionName = 0.7.0-beta1` / `versionCode = 7`，**5.37 MB**，R8 混淆与资源压缩全通，**8/8 `.so` 16KB `0x4000` 对齐**，**0 `libbytehook.so`**）；同步落地 `.github/workflows/ci.yml`（含便携式 Python ELF64 16KB + 零 `libbytehook.so` 断言）与可选 `MODLAB_SIGNING_*` Release 签名模板。
+- **主流应用矩阵拓展（Android 17 / `releaseVerify` 实机验收）**：
+  - **微信 (`com.tencent.mm`)**：实测发现共享 `StubActivity$PN` 时跨不同虚拟 Activity 类保留 `FLAG_ACTIVITY_SINGLE_TOP` 会触发 AMS `START_DELIVERED_TO_TOP` 循环；落地通用跨类 `FLAG_ACTIVITY_SINGLE_TOP` 自动剥离后，微信 6 Split APKs + 三进程槽位（`:p0`/`:p1`/`:p2`）零崩溃直达 `手机号登录` 页。
+  - **QQ (`com.tencent.mobileqq`)** 与 **AlipayHK (`hk.alipay.wallet`)**：均一次通过冷启动与首屏渲染，零 Java/Native 崩溃。
+  - **商业加固壳客观边界**：网易云音乐（易盾 `com.netease.nis.wrapper.MyApplication`）与 MT 管理器（原生混淆壳 `l.ᩳܺ` / `l.ۙۖ.<clinit>()`）均已定位并记录为商业反虚拟化壳边界（同时顺手补齐了标准 AOSP API 29+ `AppComponentFactory.instantiateClassLoader` 与重装覆盖 APK 自动停槽防护）。
+- **高频跨容器场景实机闭环（`samples:guest-demo` v1.1 + Android 17 系统交互）**：
+  - **沙盒通知弹出与点击直达**：`NotificationSanitizer` + `GuestNotificationIconConverter` 成功将客体矢量小图标位图化（`Icon(typ=BITMAP size=59x59)`）无异常展示在系统通知栏；新增 `NewIntentTransactionUnwrapper` 解包 `ClientTransaction` 中的 `NewIntentItem` 后，点击系统通知栏卡片直接唤起客体并完整透传 extras，页面与 logcat 实证 **`NOTIFICATION_CLICKED_OK (from_notification=true)`**。
+  - **系统文件选择器（SAF）**：触发 `ACTION_OPEN_DOCUMENT` 拉起 Android 17 系统 Files 选择器并成功回传可读 `content://` URI（`PICKER_OK uri=content://com.android.providers.downloads.documents/document/msf%3A920 bytes=33434108`）。
+  - **外部浏览器跳转**：触发 `ACTION_VIEW https://example.com` 成功放行至宿主机 Chrome（`BROWSER_LAUNCHED_OK`）。
+- **诊断报告 SAF 导出与 SDK 开发者体验**：
+  - 诊断页新增「保存 JSON 文件 (SAF)」并支持附带当前过滤后的 Xposed 模块日志，实机成功写入 `/sdcard/Download/modlab-diagnostics-*.json`（`4,134 B`）；
+  - `sdk:hook-dsl` 新增零依赖 `RemotePreferencesDsl` 并于 `samples/xposed-demo-module` 复用，同步沉淀根目录 `README.md` 与 `docs/MODULE_DEV_GUIDE.md`。

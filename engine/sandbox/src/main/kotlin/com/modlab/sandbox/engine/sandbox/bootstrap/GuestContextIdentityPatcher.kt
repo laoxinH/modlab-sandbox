@@ -18,6 +18,15 @@ import com.modlab.sandbox.core.error.AppResult
  * present the host's valid UID+package attribution to `system_server` and `audioserver`.
  */
 object GuestContextIdentityPatcher {
+    @Volatile
+    var activeGuestActivity: Pair<String, String>? = null
+        internal set
+
+    fun recordActiveGuestActivity(packageName: String, className: String) {
+        if (packageName.isNotBlank() && className.isNotBlank()) {
+            activeGuestActivity = packageName to className
+        }
+    }
     fun patchContext(
         context: Context?,
         hostPackageName: String,
@@ -51,15 +60,19 @@ object GuestContextIdentityPatcher {
             object : Application.ActivityLifecycleCallbacks {
                 override fun onActivityPreCreated(activity: Activity, savedInstanceState: Bundle?) {
                     patchContext(activity, hostPackageName, hostUid, reflector)
+                    recordActiveGuestActivity(activity.packageName, activity.javaClass.name)
                 }
 
                 override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {
                     patchContext(activity, hostPackageName, hostUid, reflector)
+                    recordActiveGuestActivity(activity.packageName, activity.javaClass.name)
                 }
 
                 override fun onActivityStarted(activity: Activity) = Unit
 
-                override fun onActivityResumed(activity: Activity) = Unit
+                override fun onActivityResumed(activity: Activity) {
+                    recordActiveGuestActivity(activity.packageName, activity.javaClass.name)
+                }
 
                 override fun onActivityPaused(activity: Activity) = Unit
 

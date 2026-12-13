@@ -1,0 +1,110 @@
+name: ModLab Sandbox CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify-and-build:
+    name: Verify Quality Gates, Build releaseVerify & Check 16KB Alignment
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Android SDK & NDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android NDK 29 (fallback NDK 27)
+        shell: bash
+        run: |
+          set -euo pipefail
+          yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          NDK_PKG="$(sdkmanager --list 2>/dev/null | grep -oE 'ndk;29\.[0-9]+\.[0-9]+' | sort -V | tail -n 1 || true)"
+          if [ -z "$NDK_PKG" ]; then
+            NDK_PKG="$(sdkmanager --list 2>/dev/null | grep -oE 'ndk;27\.[0-9]+\.[0-9]+' | sort -V | tail -n 1 || true)"
+          fi
+          echo "Installing Android NDK package: ${NDK_PKG:-default}"
+          if [ -n "$NDK_PKG" ]; then
+            sdkmanager --install "$NDK_PKG"
+          fi
+
+      - name: Setup Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Run Spotless & Full Quality Gate (verifyAll)
+        run: ./gradlew spotlessCheck verifyAll --no-daemon
+
+      - name: Assemble R8 releaseVerify APK
+        run: ./gradlew :app:assembleReleaseVerify --no-daemon
+
+      - name: Verify 16KB (0x4000) ELF Alignment & Zero libbytehook.so
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import struct
+          import sys
+          import zipfile
+          from pathlib import Path
+
+          apk_path = Path("app/build/outputs/apk/releaseVerify/app-releaseVerify.apk")
+          if not apk_path.is_file():
+              sys.exit(f"Missing APK artifact: {apk_path}")
+
+          MIN_ALIGN = 0x4000
+          checked = 0
+          failures = []
+          with zipfile.ZipFile(apk_path, "r") as zf:
+              so_entries = sorted(n for n in zf.namelist() if n.startswith("lib/") and n.endswith(".so"))
+              if not so_entries:
+                  sys.exit("No .so libraries found inside APK")
+              for entry in so_entries:
+                  name = Path(entry).name
+                  if "bytehook" in name.lower():
+                      failures.append(f"Forbidden library packaged in default LSPLT APK: {entry}")
+                  data = zf.read(entry)
+                  if len(data) < 64 or data[:4] != b"\x7fELF" or data[4] != 2:
+                      failures.append(f"Non-ELF64 library: {entry}")
+                      continue
+                  e_phoff = struct.unpack_from("<Q", data, 32)[0]
+                  e_phentsize, e_phnum = struct.unpack_from("<HH", data, 54)
+                  aligns = []
+                  for i in range(e_phnum):
+                      off = e_phoff + i * e_phentsize
+                      p_type = struct.unpack_from("<I", data, off)[0]
+                      if p_type == 1:  # PT_LOAD
+                          p_align = struct.unpack_from("<Q", data, off + 48)[0]
+                          aligns.append(p_align)
+                  checked += 1
+                  if not aligns or any(a < MIN_ALIGN for a in aligns):
+                      failures.append(f"4KB unaligned PT_LOAD in {entry}: {[hex(a) for a in aligns]}")
+                  else:
+                      print(f"[16KB OK] {entry} ({', '.join(hex(a) for a in aligns)})")
+
+          print(f"Verified {checked} arm64-v8a shared libraries ({apk_path.stat().st_size:,} bytes APK).")
+          if failures:
+              for msg in failures:
+                  print(f"ERROR: {msg}", file=sys.stderr)
+              sys.exit(1)
+          PY
+
+      - name: Upload releaseVerify APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: modlab-sandbox-releaseVerify-apk
+          path: app/build/outputs/apk/releaseVerify/app-releaseVerify.apk
+          retention-days: 14

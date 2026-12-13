@@ -166,4 +166,24 @@ class NotificationAndPendingIntentTest {
         assertEquals("com.modlab.sandbox", receivedCallingPkg)
         assertSame(externalPickerIntent, receivedIntent)
     }
+
+    @Test
+    fun `unwraps stub Intent inside NewIntentItem mIntents list for onNewIntent delivery`() {
+        val wrappedStubIntent = mockk<Intent>(relaxed = true)
+        val unwrappedGuestIntent = mockk<Intent>(relaxed = true)
+        val fakeNewIntentItem = object {
+            @Suppress("unused")
+            val mIntents: MutableList<Intent> = mutableListOf(wrappedStubIntent)
+        }
+
+        val count = com.modlab.sandbox.engine.binder.proxies.NewIntentTransactionUnwrapper.unwrapNewIntentItem(
+            newIntentItem = fakeNewIntentItem,
+            unwrapper = com.modlab.sandbox.engine.binder.proxies.NewIntentUnwrapper { incoming ->
+                if (incoming === wrappedStubIntent) unwrappedGuestIntent else null
+            },
+        )
+
+        assertEquals(1, count)
+        assertSame(unwrappedGuestIntent, fakeNewIntentItem.mIntents.first())
+    }
 }
