@@ -12,6 +12,7 @@ set(MODLAB_IO_SOURCES
     path_redirector.cpp
     posix_io_callbacks.cpp
     posix_io_hooks.cpp
+    posix_syscall_hook.cpp
     proc_content_filter.cpp
     proc_virtualizer.cpp
     seccomp_raw_syscall.cpp

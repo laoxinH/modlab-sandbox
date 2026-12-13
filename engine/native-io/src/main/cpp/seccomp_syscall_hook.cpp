@@ -36,6 +36,10 @@
 #define SECCOMP_FILTER_FLAG_TSYNC 1
 #endif
 
+#ifndef __NR_openat2
+#define __NR_openat2 437
+#endif
+
 #ifndef __NR_faccessat2
 #define __NR_faccessat2 439
 #endif
@@ -226,18 +230,7 @@ void HandlePathAtSyscallAsyncSafe(
     regs[0] = static_cast<std::uint64_t>(rc);
 }
 
-void SigsysHandler(int sig, siginfo_t* info, void* ucontext) noexcept {
-    if (info == nullptr || ucontext == nullptr || info->si_code != SYS_SECCOMP) {
-        if ((g_prev_sigaction.sa_flags & SA_SIGINFO) != 0 && g_prev_sigaction.sa_sigaction != nullptr) {
-            g_prev_sigaction.sa_sigaction(sig, info, ucontext);
-        } else if (g_prev_sigaction.sa_handler != nullptr &&
-                   g_prev_sigaction.sa_handler != SIG_DFL &&
-                   g_prev_sigaction.sa_handler != SIG_IGN) {
-            g_prev_sigaction.sa_handler(sig);
-        }
-        return;
-    }
-
+void DispatchSeccompSigsys(siginfo_t* info, void* ucontext) noexcept {
     auto* uc = static_cast<ucontext_t*>(ucontext);
     std::uint64_t* regs = reinterpret_cast<std::uint64_t*>(uc->uc_mcontext.regs);
     const long nr = static_cast<long>(info->si_syscall);
@@ -258,6 +251,7 @@ void SigsysHandler(int sig, siginfo_t* info, void* ucontext) noexcept {
         case __NR_readlinkat:
             HandleReadlinkatAsyncSafe(*snap, regs);
             return;
+        case __NR_openat2:
         case __NR_faccessat:
         case __NR_faccessat2:
         case __NR_newfstatat:
@@ -269,6 +263,27 @@ void SigsysHandler(int sig, siginfo_t* info, void* ucontext) noexcept {
                 nr, static_cast<long>(regs[0]), static_cast<long>(regs[1]), static_cast<long>(regs[2]),
                 static_cast<long>(regs[3]), static_cast<long>(regs[4]), static_cast<long>(regs[5])));
             return;
+    }
+}
+
+bool SigsysSpecialHandler(int /*sig*/, siginfo_t* info, void* ucontext) noexcept {
+    if (info == nullptr || ucontext == nullptr || info->si_code != SYS_SECCOMP) {
+        return false;
+    }
+    DispatchSeccompSigsys(info, ucontext);
+    return true;
+}
+
+void SigsysHandler(int sig, siginfo_t* info, void* ucontext) noexcept {
+    if (SigsysSpecialHandler(sig, info, ucontext)) {
+        return;
+    }
+    if ((g_prev_sigaction.sa_flags & SA_SIGINFO) != 0 && g_prev_sigaction.sa_sigaction != nullptr) {
+        g_prev_sigaction.sa_sigaction(sig, info, ucontext);
+    } else if (g_prev_sigaction.sa_handler != nullptr &&
+               g_prev_sigaction.sa_handler != SIG_DFL &&
+               g_prev_sigaction.sa_handler != SIG_IGN) {
+        g_prev_sigaction.sa_handler(sig);
     }
 }
 
@@ -297,12 +312,9 @@ int SeccompSyscallHook::Install(std::string_view guest_cmdline, bool debug) noex
         return kStatusHookInstallFailed;
     }
 
-    struct sigaction sa = {};
-    sa.sa_sigaction = SigsysHandler;
-    sigemptyset(&sa.sa_mask);
-    sa.sa_flags = SA_SIGINFO | SA_NODEFER;
-    if (sigaction(SIGSYS, &sa, &g_prev_sigaction) != 0) {
-        __android_log_print(ANDROID_LOG_ERROR, kLogTag, "sigaction(SIGSYS) failed errno=%d", errno);
+    bool used_sigchain = false;
+    if (!InstallSeccompSigsysHandler(SigsysSpecialHandler, SigsysHandler, &g_prev_sigaction, &used_sigchain)) {
+        __android_log_print(ANDROID_LOG_ERROR, kLogTag, "SIGSYS handler install failed errno=%d", errno);
         return kStatusHookInstallFailed;
     }
 
@@ -323,33 +335,23 @@ int SeccompSyscallHook::Install(std::string_view guest_cmdline, bool debug) noex
         rc = syscall(SYS_seccomp, SECCOMP_SET_MODE_FILTER, 0, &prog);
         if (rc != 0) {
             const int fallback_err = errno;
-            sigaction(SIGSYS, &g_prev_sigaction, nullptr);
+            UninstallSeccompSigsysHandler(SigsysSpecialHandler, &g_prev_sigaction, used_sigchain);
             __android_log_print(
-                ANDROID_LOG_ERROR,
-                kLogTag,
-                "seccomp filter install failed (tsync=%d fallback_errno=%d)",
-                tsync_err,
-                fallback_err);
+                ANDROID_LOG_ERROR, kLogTag,
+                "seccomp filter install failed (tsync=%d fallback_errno=%d)", tsync_err, fallback_err);
             return kStatusHookInstallFailed;
         }
         __android_log_print(
-            ANDROID_LOG_WARN,
-            kLogTag,
-            "seccomp TSYNC unavailable (%d); installed single-thread filter",
-            tsync_err);
+            ANDROID_LOG_WARN, kLogTag, "seccomp TSYNC unavailable (%d); installed single-thread filter", tsync_err);
     }
 
     g_allow_range_count.store(static_cast<std::uint32_t>(allow_ranges.size()), std::memory_order_release);
     g_installed.store(true, std::memory_order_release);
     __android_log_print(
-        ANDROID_LOG_INFO,
-        kLogTag,
-        "ARM64 seccomp-bpf installed (insns=%zu allowRanges=%zu rules=%u hideTokens=%u debug=%d)",
-        filter.size(),
-        allow_ranges.size(),
-        static_cast<unsigned>(snap->rule_count),
-        static_cast<unsigned>(snap->hide_token_count),
-        debug ? 1 : 0);
+        ANDROID_LOG_INFO, kLogTag,
+        "ARM64 seccomp-bpf installed (insns=%zu allowRanges=%zu sigchain=%d rules=%u hideTokens=%u debug=%d)",
+        filter.size(), allow_ranges.size(), used_sigchain ? 1 : 0,
+        static_cast<unsigned>(snap->rule_count), static_cast<unsigned>(snap->hide_token_count), debug ? 1 : 0);
     return kStatusOk;
 #endif
 }

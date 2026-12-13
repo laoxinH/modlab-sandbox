@@ -2,6 +2,7 @@
 
 #include "path_redirector.h"
 #include "plt_hook_backend.h"
+#include "posix_syscall_hook.h"
 #include "proc_virtualizer.h"
 
 #include <array>
@@ -342,7 +343,9 @@ const std::array<SymbolHookSpec, kPosixHookSpecCount> kHookSpecs{{
     {"__open_2", reinterpret_cast<void*>(&HookOpen2)},
     {"openat", reinterpret_cast<void*>(&HookOpenat)},
     {"openat64", reinterpret_cast<void*>(&HookOpenat64)},
+    {"__openat_2", reinterpret_cast<void*>(&HookOpenat2Fortify)},
     {"fopen", reinterpret_cast<void*>(&HookFopen)},
+    {"fopen64", reinterpret_cast<void*>(&HookFopen64)},
     {"close", reinterpret_cast<void*>(&HookClose)},
     {"access", reinterpret_cast<void*>(&HookAccess)},
     {"faccessat", reinterpret_cast<void*>(&HookFaccessat)},
@@ -355,6 +358,8 @@ const std::array<SymbolHookSpec, kPosixHookSpecCount> kHookSpecs{{
     {"statx", reinterpret_cast<void*>(&HookStatx)},
     {"statvfs", reinterpret_cast<void*>(&HookStatvfs)},
     {"statvfs64", reinterpret_cast<void*>(&HookStatvfs64)},
+    {"statfs", reinterpret_cast<void*>(&HookStatfs)},
+    {"statfs64", reinterpret_cast<void*>(&HookStatfs64)},
     {"unlink", reinterpret_cast<void*>(&HookUnlink)},
     {"remove", reinterpret_cast<void*>(&HookRemove)},
     {"rmdir", reinterpret_cast<void*>(&HookRmdir)},
@@ -371,6 +376,7 @@ const std::array<SymbolHookSpec, kPosixHookSpecCount> kHookSpecs{{
     {"fchmodat", reinterpret_cast<void*>(&HookFchmodat)},
     {"opendir", reinterpret_cast<void*>(&HookOpendir)},
     {"execve", reinterpret_cast<void*>(&HookExecve)},
+    {"syscall", reinterpret_cast<void*>(&HookSyscall)},
 }};
 
 }  // namespace
