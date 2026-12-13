@@ -6,6 +6,24 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [1.1.0] - 2026-12-13
+
+### Added
+- **Read-Only `android.os.SharedMemory` Large IPC Transport (`SandboxIpcPayloadCodec`)**: Transparently switches `SandboxIpcProvider` / `AndroidGuestIpcClient` responses above 128 KB from inline Binder strings to `PROT_READ`-locked `SharedMemory` file descriptors with bounded server-side reaper and strict client `unmap`/`close`, plus positive and 10 s negative-TTL caching on `fetchVirtualPackage`, eliminating Binder `DeadObjectException` on large multi-component apps (> 500 KB manifests such as WeChat, Coolapk, and Arknights).
+- **`JobScheduler` / `WorkManager` Virtualization (`StubJobService$P0..P15`)**: Added `StubJobService` (`BIND_JOB_SERVICE`) manifest generation, Parcel-cloned `GuestJobInfoRewriter` (reversible 31-bit per-slot `jobId` bijection, non-persisted virtual jobs, `unwrapPendingJob`), `VirtualJobDispatcher` forwarding `onStartJob`/`onStopJob` to guest `JobService` instances, and `JobSchedulerProxy` integration.
+- **Standard Android Framework Shared Library Support**: Declared optional `<uses-library android:name="org.apache.http.legacy" android:required="false" />` in host `AndroidManifest.xml` and appended available framework compatibility JARs (`/system/framework/org.apache.http.legacy.jar`) to guest `ApplicationInfo.sharedLibraryFiles` and `PathClassLoader` `dexPath` in `DefaultGuestEnvironmentBuilder`, resolving `NoClassDefFoundError` for legacy HTTP clients (such as Meituan).
+- **Linux `PR_SET_DUMPABLE` Alignment for Debuggable Guests & `/proc` Thread Consistency**: Synchronized `prctl(PR_SET_DUMPABLE, 1)` during `DefaultNativeIoBootstrapStep` strictly when a guest APK's own manifest declares `ApplicationInfo.FLAG_DEBUGGABLE` (matching Android Zygote `/proc/self/mem` permissions without affecting release apps); unified `/proc/thread-self/*` and `/proc/{self,<pid>}/task/<tid>/*` filtering across PLT and `seccomp`, bridged cross-layer virtual FD masking in `readlink`, and added relative `dirfd` resolution to `seccomp` `readlinkat`.
+
+### Fixed
+- **Cold-Start First-Screen Exit (`START_TASK_TO_FRONT` / Splash→Main Transitions)**: Assigned per-target outer `action` (`buildActivityFilterAction`) for `StubComponentType.ACTIVITY`, stripped `FLAG_ACTIVITY_NEW_TASK` on outer stub intents for in-slot Activity-to-Activity launches without `CLEAR_TASK`/`MULTIPLE_TASK` (preserving original guest `EXTRA_TARGET_FLAGS`), and debounced `GuestTaskDescriptionPatcher.onLastActivityFinished` by 500 ms with generation checks, resolving cold-start first-screen exits on Quark Browser and Splash→Main router apps.
+- **Android 15–17 Legacy Read-Only `Settings` Degradation**: Quietly returns an empty `Bundle()` in `ContentProviderProxy` when Android 15–17 rejects restricted legacy `GET_secure`/`GET_global`/`GET_system` keys on `settings` provider calls.
+- **Host Package Hiding Exemption for Framework Provider Loader**: Exempted `ActivityThread.installProvider`/`installContentProviders` call frames in `SandboxStealthPackageHelper` so `StubContentProvider$PN` loads cleanly with zero `Unable to get context for package` warnings when package hiding is enabled.
+
+### Changed
+- Bumped `ModLabVersion` (`1.1.0` / `versionCode = 110`), `app` `versionName`, `sdk:hook-dsl` Maven publication (`com.modlab.sandbox:hook-dsl:1.1.0`), `samples/module-template`, `README.md`, `docs/MODULE_DEV_GUIDE.md`, and `docs/COMPATIBILITY_REPORT.md`.
+
+---
+
 ## [1.0.1] - 2026-12-13
 
 ### Added

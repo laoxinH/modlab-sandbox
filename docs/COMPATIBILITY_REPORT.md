@@ -209,3 +209,20 @@
   - **PASS — 明日方舟（`com.hypergryph.arknights` v2.8.01）**：自动路由至 `StubLandscapeActivity$P0`（`com.u8.sdk.U8UnityContext`，`mLastOrientation=0` / `ROTATION_90`），第 0 帧自动横屏、Unity 3D 与资源加载/下载弹窗清晰全屏、刘海区无拉伸裁剪、0 崩溃。
   - **PASS — 酷安（`com.coolapk.market`，单应用隐身 ON）**：修复 `HookRemove` 后同意隐私协议并执行 `am force-stop` 重启验证，隐私协议**不再复现**，直达头条首页与图片流，0 崩溃。
   - **PASS — 哔哩哔哩（`tv.danmaku.bili`）& 迅雷（`com.xunlei.downloadprovider`）**：并发 RELRO 修复后冷启 `MainActivityV2` / `StoryVideoActivity` / `UnitedBizDetailsActivity` 与 `MainTabActivity` 全程 0 崩溃。
+
+---
+
+### `v1.1.0` 大载荷 `SharedMemory` IPC、`JobScheduler` 虚拟化与冷启/保真度加固验收（2026-12-13）
+
+- **核心新增与通用加固**：
+  - **`SharedMemory` 大载荷跨进程 IPC（`SandboxIpcPayloadCodec`）**：> 128 KB 载荷自动通过只读 `android.os.SharedMemory` FD 传输并严格 `unmap`/`close`，配合 `fetchVirtualPackage` 正向缓存与 10 秒负向 TTL，彻底消除大包体客体在 `SandboxIpcProvider` 的 Binder `DeadObjectException`。
+  - **`JobScheduler` / `WorkManager` 虚拟化**：`StubManifestGeneratorPlugin` 新增 `StubJobService$P0..P15`（`BIND_JOB_SERVICE`），通过 `GuestJobInfoRewriter`（Parcel 克隆 + 可逆 31 位 `jobId` 双射）、`VirtualJobDispatcher` 与 `JobSchedulerProxy` 完成客体后台作业虚拟调度。
+  - **Android 15–17 旧只读 `Settings` 降级与 Provider 加载豁免**：`ContentProviderProxy` 对受限只读 `settings` 查询静默降级返回空 `Bundle()`；`SandboxStealthPackageHelper` 豁免 `ActivityThread.installProvider` 帧，消除隐身开启时的宿主 Provider 上下文告警。
+  - **冷启首屏防闪退 / 退出修复**：为 `StubComponentType.ACTIVITY` 外层 Stub Intent 分配按目标类区分的唯一 `action`（`buildActivityFilterAction`），同槽位 Activity→Activity 且无 `CLEAR_TASK`/`MULTIPLE_TASK` 时剥离外层 `FLAG_ACTIVITY_NEW_TASK`（消除 AMS `result code=3` `START_TASK_TO_FRONT` 吞页），并在 `GuestTaskDescriptionPatcher` 中为 `onLastActivityFinished` 增加 500 ms 代次防抖。
+  - **框架共享库与调试态/proc 保真度对齐**：接入 `/system/framework/org.apache.http.legacy.jar` 至客体 `sharedLibraryFiles`/`dexPath`；仅对自身声明 `ApplicationInfo.FLAG_DEBUGGABLE` 的客体同步 `prctl(PR_SET_DUMPABLE, 1)` 还原 Zygote 语义；统一 `/proc/thread-self/*` 与 `/proc/{self,<pid>}/task/<tid>/*` 过滤、PLT/seccomp 跨层虚拟 FD 查表及 `seccomp` `readlinkat` 相对 `dirfd` 解析。
+- **Android 17（Pixel 10 Pro XL / SDK 37）R8 `releaseVerify` 实测矩阵**：
+  - **`SharedMemory` 大载荷实测**：微信（579 KB 载荷，28–46 ms 解码）、酷安 & 明日方舟（578 KB 载荷，29–59 ms 解码），全程 **0 `DeadObjectException`**；酷安 `WorkManager` 作业成功调度至 `StubJobService$P0` 并进入 `READY` 状态（`dumpsys jobscheduler` 实证，0 报错）。
+  - **PASS — 美团（`com.sankuai.meituan`）**：接入 `org.apache.http.legacy` 共享框架库后，冷启零 `NoClassDefFoundError`，一次直达 `MainActivity` 首页并完整渲染图文信息流。
+  - **PASS — 夸克浏览器（`com.quark.browser`）**：修复外层 `FLAG_ACTIVITY_NEW_TASK` 与 `filterEquals` 冲突后，消除冷启首屏 `result code=3` 退出，一次冷启直达 `com.ucpro.BrowserActivity`。
+  - **PASS — Native Test ++（`icu.nullptr.nativetest` `Mean Minotaur -32-`，按应用隐身 + seccomp ON）**：同步 `FLAG_DEBUGGABLE` `PR_SET_DUMPABLE` 与 `/proc/thread-self` 一致性后，消除 `inotify_add_watch("/proc/self/mem")` `EACCES` 中止，零崩溃完整运行并渲染 **`Conventional Tests (8)`** 检测报告页。
+  - **PASS — 主流回归（5/5 一次冷启全绿）**：哔哩哔哩（`tv.danmaku.bili`）、微信（`com.tencent.mm`）、QQ（`com.tencent.mobileqq`）、酷安（`com.coolapk.market`）、明日方舟（`com.hypergryph.arknights`，自动横屏 `StubLandscapeActivity$P0`）均 0 崩溃、0 首屏闪退。
