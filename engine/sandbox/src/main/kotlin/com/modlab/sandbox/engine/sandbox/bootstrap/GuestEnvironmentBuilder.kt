@@ -201,6 +201,7 @@ class DefaultGuestEnvironmentBuilder(
             applicationInfo = appInfo,
             classLoader = classLoader,
             processName = targetProcessName,
+            appComponentFactory = appComponentFactory,
         )
         if (bindResult is AppResult.Failure) return bindResult
         return when (val ctxResult = frameworkBridge.createIsolatedContext(loadedApk, hostContext)) {

@@ -28,6 +28,7 @@ class DiagnosticsViewModel @Inject constructor(
     private val mutableUiState = MutableStateFlow(
         diagnosticsProvider.health.value
             .toDiagnosticsUiState()
+            .copy(processSlots = diagnosticsProvider.processSlots.value)
             .withUpdatedXposedLogs(diagnosticsProvider.xposedLogs.value),
     )
     val uiState: StateFlow<DiagnosticsUiState> = mutableUiState.asStateFlow()
@@ -46,6 +47,11 @@ class DiagnosticsViewModel @Inject constructor(
                 mutableUiState.update { current -> current.withUpdatedXposedLogs(logs) }
             }
         }
+        viewModelScope.launch(dispatchers.main) {
+            diagnosticsProvider.processSlots.collect { slots ->
+                mutableUiState.update { current -> current.copy(processSlots = slots) }
+            }
+        }
     }
 
     fun onEvent(event: DiagnosticsUiEvent) {
@@ -59,7 +65,15 @@ class DiagnosticsViewModel @Inject constructor(
             is DiagnosticsUiEvent.ReportActionError -> reportActionError(event.error)
             DiagnosticsUiEvent.DismissErrorBanner -> mutableUiState.update { it.copy(bannerError = null) }
             DiagnosticsUiEvent.ConsumeSnackbar -> mutableUiState.update { it.copy(snackbarMessage = null) }
+            is DiagnosticsUiEvent.SlotEvent -> handleSlotEvent(event)
             is DiagnosticsUiEvent.LogEvent -> handleLogEvent(event)
+        }
+    }
+
+    private fun handleSlotEvent(event: DiagnosticsUiEvent.SlotEvent) {
+        when (event) {
+            is DiagnosticsUiEvent.StopSlot -> stopSingleSlot(event.slotIndex)
+            DiagnosticsUiEvent.StopAllActiveSlots -> stopAllActiveSlots()
         }
     }
 
@@ -229,6 +243,55 @@ class DiagnosticsViewModel @Inject constructor(
         }
     }
 
+    private fun stopSingleSlot(slotIndex: Int) {
+        if (slotIndex in mutableUiState.value.stoppingSlotIndices) return
+        viewModelScope.launch(dispatchers.main) {
+            mutableUiState.update { it.copy(stoppingSlotIndices = it.stoppingSlotIndices + slotIndex) }
+            val result = withContext(dispatchers.io) { diagnosticsProvider.stopSlot(slotIndex) }
+            mutableUiState.update { current ->
+                val remaining = current.stoppingSlotIndices - slotIndex
+                when (result) {
+                    is AppResult.Success -> current.copy(
+                        stoppingSlotIndices = remaining,
+                        snackbarMessage = "已终止槽位 :p$slotIndex",
+                    )
+
+                    is AppResult.Failure -> current.copy(
+                        stoppingSlotIndices = remaining,
+                        bannerError = result.error,
+                        snackbarMessage = ModLabErrorFormatter.toSnackbarMessage(result.error),
+                    )
+                }
+            }
+        }
+    }
+
+    private fun stopAllActiveSlots() {
+        if (mutableUiState.value.isStoppingAllSlots) return
+        viewModelScope.launch(dispatchers.main) {
+            mutableUiState.update { it.copy(isStoppingAllSlots = true) }
+            val result = withContext(dispatchers.io) { diagnosticsProvider.stopAllActiveSlots() }
+            mutableUiState.update { current ->
+                when (result) {
+                    is AppResult.Success -> current.copy(
+                        isStoppingAllSlots = false,
+                        snackbarMessage = if (result.data > 0) {
+                            "已停止全部 ${result.data} 个运行中槽位"
+                        } else {
+                            MSG_NO_ACTIVE_SLOTS
+                        },
+                    )
+
+                    is AppResult.Failure -> current.copy(
+                        isStoppingAllSlots = false,
+                        bannerError = result.error,
+                        snackbarMessage = ModLabErrorFormatter.toSnackbarMessage(result.error),
+                    )
+                }
+            }
+        }
+    }
+
     private fun togglePreview() {
         mutableUiState.update { current ->
             current.copy(isJsonPreviewExpanded = !current.isJsonPreviewExpanded)
@@ -251,5 +314,6 @@ class DiagnosticsViewModel @Inject constructor(
         const val MSG_LOGS_COPIED = "过滤后的模块日志已复制到剪贴板"
         const val MSG_NO_LOGS_TO_COPY = "当前没有可复制的模块日志"
         const val MSG_LOGS_CLEARED = "模块日志已清空"
+        const val MSG_NO_ACTIVE_SLOTS = "当前无运行中的沙盒进程槽"
     }
 }

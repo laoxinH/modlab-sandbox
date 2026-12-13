@@ -11,6 +11,7 @@ import com.modlab.sandbox.core.testing.TestDispatcherProvider
 import com.modlab.sandbox.core.testing.TestFixtures
 import com.modlab.sandbox.engine.api.SandboxAppController
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
@@ -450,7 +451,15 @@ class AppsViewModelTest {
             val moduleController = com.modlab.sandbox.core.testing.FakeXposedModuleController(
                 initialModules = listOf(TestFixtures.xposedModule(packageName = "com.xp.mod", name = "Module")),
             )
-            val viewModel = AppsViewModel(controller, preferencesRepository, moduleController, dispatchers)
+            val viewModel = AppsViewModel(
+                sandboxAppController = controller,
+                userPreferencesRepository = preferencesRepository,
+                appStealthPolicyRepository = null,
+                dispatchers = dispatchers,
+                modulePackagesFlow = moduleController.observeModules().map { list ->
+                    list.mapTo(linkedSetOf()) { it.packageName }
+                },
+            )
             advanceUntilIdle()
 
             assertFalse(viewModel.uiState.value.showModulesInAppList)

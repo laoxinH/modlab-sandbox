@@ -306,6 +306,56 @@ class SandboxCoreCoordinator(
         return firstFailure ?: AppResult.Success(Unit)
     }
 
+    suspend fun stopSlot(slotIndex: Int, resetCrashLoop: Boolean = true): AppResult<Unit> {
+        val current = slotPool.getSlot(slotIndex)
+        return when {
+            current == null -> slotPool.releaseSlot(slotIndex)
+
+            current.state == ProcessSlotState.IDLE -> AppResult.Success(Unit)
+
+            else -> when (val releaseResult = slotPool.releaseSlot(slotIndex)) {
+                is AppResult.Failure -> releaseResult
+                is AppResult.Success -> terminateReleasedSlot(slotIndex, current, resetCrashLoop)
+            }
+        }
+    }
+
+    private fun terminateReleasedSlot(
+        slotIndex: Int,
+        current: ProcessSlotSnapshot,
+        resetCrashLoop: Boolean,
+    ): AppResult<Unit> {
+        intentRewriter.clearAuthoritiesForSlot(slotIndex)
+        if (resetCrashLoop) {
+            onSlotManuallyStopped(slotIndex)
+        }
+        logger.i(
+            TAG,
+            "Stopping individual guest process slot",
+            mapOf(
+                "slot" to slotIndex.toString(),
+                "packageName" to current.packageName.orEmpty(),
+                "processName" to current.effectiveProcessName.orEmpty(),
+                "pid" to (current.pid?.toString() ?: "none"),
+            ),
+        )
+        return processLauncher.terminateSlotProcess(slotIndex, current.pid)
+    }
+
+    suspend fun stopAllActiveSlots(resetCrashLoop: Boolean = true): AppResult<Int> {
+        val activeSlots = slotPool.observeSlots().value.filter { it.state != ProcessSlotState.IDLE }
+        if (activeSlots.isEmpty()) return AppResult.Success(0)
+        var stoppedCount = 0
+        var firstFailure: AppResult.Failure? = null
+        for (slot in activeSlots) {
+            when (val res = stopSlot(slot.slotIndex, resetCrashLoop = resetCrashLoop)) {
+                is AppResult.Success -> stoppedCount++
+                is AppResult.Failure -> if (firstFailure == null) firstFailure = res
+            }
+        }
+        return firstFailure ?: AppResult.Success(stoppedCount)
+    }
+
     suspend fun markSlotProcessRunning(slotIndex: Int, pid: Int): AppResult<ProcessSlotSnapshot> =
         slotPool.markRunning(slotIndex, pid)
 

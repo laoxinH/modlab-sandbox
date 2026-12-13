@@ -1,5 +1,6 @@
 package com.modlab.sandbox.di
 
+import com.modlab.sandbox.core.data.repository.AppStealthPolicyRepository
 import com.modlab.sandbox.core.data.repository.SandboxAppRepository
 import com.modlab.sandbox.core.data.repository.UserPreferencesRepository
 import com.modlab.sandbox.core.data.repository.XposedModuleRepository
@@ -233,13 +234,21 @@ class CoreDataSharedPublicDirectoriesProvider @Inject constructor(
 }
 
 @Singleton
-class CoreDataStealthPolicyProvider @Inject constructor(private val preferencesRepository: UserPreferencesRepository) :
-    StealthPolicyProvider {
+class CoreDataStealthPolicyProvider @Inject constructor(
+    private val preferencesRepository: UserPreferencesRepository,
+    private val appStealthPolicyRepository: AppStealthPolicyRepository,
+) : StealthPolicyProvider {
     override suspend fun getStealthPolicy(): StealthPolicy =
         when (val result = preferencesRepository.observePreferences().first()) {
             is AppResult.Success -> result.data.stealthPolicy
             is AppResult.Failure -> StealthPolicy()
         }
+
+    override suspend fun getStealthPolicyForApp(packageName: String, userId: Int): StealthPolicy {
+        val globalPolicy = getStealthPolicy()
+        val override = (appStealthPolicyRepository.getOverrideForApp(packageName, userId) as? AppResult.Success)?.data
+        return override?.resolveEffectivePolicy(globalPolicy) ?: globalPolicy
+    }
 }
 
 @Singleton

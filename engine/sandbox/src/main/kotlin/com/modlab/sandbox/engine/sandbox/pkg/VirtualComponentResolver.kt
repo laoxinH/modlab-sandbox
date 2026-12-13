@@ -35,11 +35,15 @@ class VirtualComponentResolver @Inject constructor(private val packageStore: Vir
         if (pkgResult is AppResult.Failure) return pkgResult
         val pkg = (pkgResult as AppResult.Success).data
         val activities = pkg.components.filter { it.kind == VirtualComponentKind.ACTIVITY }
-        val launcher = activities.firstOrNull { component ->
+        val isLauncher: (VirtualComponentRecord) -> Boolean = { component ->
             component.intentFilters.any { filter ->
                 ACTION_MAIN in filter.actions && CATEGORY_LAUNCHER in filter.categories
             }
-        } ?: activities.firstOrNull()
+        }
+        val launcher = activities.firstOrNull { it.enabled && isLauncher(it) }
+            ?: activities.firstOrNull(isLauncher)
+            ?: activities.firstOrNull { it.enabled }
+            ?: activities.firstOrNull()
         return if (launcher != null) {
             AppResult.Success(launcher)
         } else {

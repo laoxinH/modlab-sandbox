@@ -45,6 +45,7 @@ import com.modlab.sandbox.feature.diagnostics.components.DiagnosticJsonPreviewCa
 import com.modlab.sandbox.feature.diagnostics.components.DiagnosticMetricRow
 import com.modlab.sandbox.feature.diagnostics.components.DiagnosticsFloatingActionBar
 import com.modlab.sandbox.feature.diagnostics.components.HealthOverviewCard
+import com.modlab.sandbox.feature.diagnostics.components.ProcessSlotsTabContent
 import com.modlab.sandbox.feature.diagnostics.components.XposedLogTabContent
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
@@ -64,7 +65,7 @@ fun DiagnosticsScreen(
         topBar = {
             ModLabTopAppBar(
                 title = "诊断中心",
-                subtitle = "引擎健康监测与模块日志",
+                subtitle = "引擎健康、进程槽与模块日志",
                 scrollBehavior = scrollBehavior,
             )
         },
@@ -77,11 +78,18 @@ fun DiagnosticsScreen(
         ) {
             DiagnosticsTabSwitcher(
                 selectedTab = uiState.selectedTab,
+                activeSlotCount = uiState.activeManagedSlots.size,
                 logCount = uiState.xposedLogs.size,
                 onSelectTab = { onEvent(DiagnosticsUiEvent.SelectTab(it)) },
             )
             when (uiState.selectedTab) {
                 DiagnosticsTab.HEALTH -> DiagnosticsHealthTab(
+                    uiState = uiState,
+                    onEvent = onEvent,
+                    modifier = Modifier.weight(1f),
+                )
+
+                DiagnosticsTab.PROCESS_SLOTS -> ProcessSlotsTabContent(
                     uiState = uiState,
                     onEvent = onEvent,
                     modifier = Modifier.weight(1f),
@@ -99,7 +107,12 @@ fun DiagnosticsScreen(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun DiagnosticsTabSwitcher(selectedTab: DiagnosticsTab, logCount: Int, onSelectTab: (DiagnosticsTab) -> Unit) {
+private fun DiagnosticsTabSwitcher(
+    selectedTab: DiagnosticsTab,
+    activeSlotCount: Int,
+    logCount: Int,
+    onSelectTab: (DiagnosticsTab) -> Unit,
+) {
     val tabs = DiagnosticsTab.entries
     SingleChoiceSegmentedButtonRow(
         modifier = Modifier
@@ -111,8 +124,16 @@ private fun DiagnosticsTabSwitcher(selectedTab: DiagnosticsTab, logCount: Int, o
     ) {
         tabs.forEachIndexed { index, tab ->
             val selected = selectedTab == tab
-            val icon = if (tab == DiagnosticsTab.HEALTH) ModLabIcons.HealthAndSafety else ModLabIcons.Terminal
-            val label = if (tab == DiagnosticsTab.HEALTH) "引擎健康" else "模块日志 ($logCount)"
+            val icon = when (tab) {
+                DiagnosticsTab.HEALTH -> ModLabIcons.HealthAndSafety
+                DiagnosticsTab.PROCESS_SLOTS -> ModLabIcons.Memory
+                DiagnosticsTab.XPOSED_LOGS -> ModLabIcons.Terminal
+            }
+            val label = when (tab) {
+                DiagnosticsTab.HEALTH -> "健康"
+                DiagnosticsTab.PROCESS_SLOTS -> "进程槽 ($activeSlotCount)"
+                DiagnosticsTab.XPOSED_LOGS -> "日志 ($logCount)"
+            }
             SegmentedButton(
                 selected = selected,
                 onClick = { onSelectTab(tab) },
@@ -122,7 +143,9 @@ private fun DiagnosticsTabSwitcher(selectedTab: DiagnosticsTab, logCount: Int, o
                         Icon(imageVector = icon, contentDescription = null)
                     }
                 },
-            ) { Text(text = label) }
+            ) {
+                Text(text = label, maxLines = 1)
+            }
         }
     }
 }
@@ -184,7 +207,13 @@ private fun DiagnosticsContentList(uiState: DiagnosticsUiState, onEvent: (Diagno
         item(key = "metrics_section") {
             DiagnosticsMetricsGroup(
                 metrics = uiState.metrics,
-                onMetricClick = { onEvent(DiagnosticsUiEvent.ExportDiagnosticJson) },
+                onMetricClick = { metric ->
+                    if (metric.id == DiagnosticMetricId.PROCESS_SLOTS) {
+                        onEvent(DiagnosticsUiEvent.SelectTab(DiagnosticsTab.PROCESS_SLOTS))
+                    } else {
+                        onEvent(DiagnosticsUiEvent.ExportDiagnosticJson)
+                    }
+                },
             )
         }
         item(key = "json_preview") {
@@ -201,7 +230,10 @@ private fun DiagnosticsContentList(uiState: DiagnosticsUiState, onEvent: (Diagno
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun DiagnosticsMetricsGroup(metrics: List<DiagnosticMetricItem>, onMetricClick: () -> Unit) {
+private fun DiagnosticsMetricsGroup(
+    metrics: List<DiagnosticMetricItem>,
+    onMetricClick: (DiagnosticMetricItem) -> Unit,
+) {
     Column(verticalArrangement = Arrangement.spacedBy(ModLabSpacing.Small)) {
         Text(
             text = "核心健康指标 (${metrics.size})",
@@ -215,7 +247,7 @@ private fun DiagnosticsMetricsGroup(metrics: List<DiagnosticMetricItem>, onMetri
                     metric = metric,
                     index = index,
                     count = metrics.size,
-                    onClick = onMetricClick,
+                    onClick = { onMetricClick(metric) },
                 )
             }
         }

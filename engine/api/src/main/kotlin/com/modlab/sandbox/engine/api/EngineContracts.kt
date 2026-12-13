@@ -2,6 +2,7 @@ package com.modlab.sandbox.engine.api
 
 import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.core.model.HostInstalledApp
+import com.modlab.sandbox.core.model.ManagedProcessSlot
 import com.modlab.sandbox.core.model.ModuleScope
 import com.modlab.sandbox.core.model.SandboxAppStorageStats
 import com.modlab.sandbox.core.model.SandboxBackupSummary
@@ -130,7 +131,13 @@ interface EngineDiagnosticsProvider {
 
     val xposedLogs: StateFlow<List<XposedLogEntry>>
 
+    val processSlots: StateFlow<List<ManagedProcessSlot>>
+
     fun clearXposedLogs()
+
+    suspend fun stopSlot(slotIndex: Int): AppResult<Unit>
+
+    suspend fun stopAllActiveSlots(): AppResult<Int>
 
     suspend fun exportDiagnosticJson(): AppResult<String>
 }

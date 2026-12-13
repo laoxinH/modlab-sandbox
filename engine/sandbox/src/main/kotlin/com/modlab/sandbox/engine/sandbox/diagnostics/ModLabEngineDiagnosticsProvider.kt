@@ -5,6 +5,9 @@ import android.system.OsConstants
 import com.modlab.sandbox.core.error.AppError
 import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.core.error.runCatchingResult
+import com.modlab.sandbox.core.model.ManagedProcessSlot
+import com.modlab.sandbox.core.model.ProcessSlotStatus
+import com.modlab.sandbox.core.model.VirtualApp
 import com.modlab.sandbox.core.model.XposedLogEntry
 import com.modlab.sandbox.engine.api.EngineDiagnosticsProvider
 import com.modlab.sandbox.engine.api.EngineHealthSnapshot
@@ -16,8 +19,11 @@ import com.modlab.sandbox.engine.sandbox.bootstrap.DefaultNativeIoEngineClient
 import com.modlab.sandbox.engine.sandbox.bootstrap.NativeIoEngineClient
 import com.modlab.sandbox.engine.sandbox.pkg.NativeLibExtractor
 import com.modlab.sandbox.engine.sandbox.pkg.PageAlignmentReport
+import com.modlab.sandbox.engine.sandbox.pkg.VirtualPackageStore
 import com.modlab.sandbox.engine.sandbox.process.ProcessSlotPool
 import com.modlab.sandbox.engine.sandbox.process.ProcessSlotSnapshot
+import com.modlab.sandbox.engine.sandbox.process.ProcessSlotState
+import com.modlab.sandbox.engine.sandbox.process.SandboxCoreCoordinator
 import com.modlab.sandbox.engine.sandbox.process.StubComponentNames
 import com.modlab.sandbox.engine.xposed.ModuleLoadReport
 import com.modlab.sandbox.engine.xposed.XposedRuntimeEngine
@@ -91,6 +97,8 @@ class ModLabEngineDiagnosticsProvider(
         )
     },
     private val xposedLogRingBuffer: XposedLogRingBuffer = XposedLogRingBuffer(),
+    private val coreCoordinator: SandboxCoreCoordinator? = null,
+    private val packageStore: VirtualPackageStore? = null,
     private val clock: () -> Long = System::currentTimeMillis,
 ) : EngineDiagnosticsProvider,
     BootstrapTelemetrySink {
@@ -101,12 +109,16 @@ class ModLabEngineDiagnosticsProvider(
         xposedRuntimeEngine: XposedRuntimeEngine,
         pageAlignmentProbe: PageAlignmentProbe,
         xposedLogRingBuffer: XposedLogRingBuffer,
+        coreCoordinator: SandboxCoreCoordinator,
+        packageStore: VirtualPackageStore,
     ) : this(
         slotPool = slotPool,
         nativeIoClient = nativeIoClient,
         xposedRuntimeEngine = xposedRuntimeEngine,
         pageAlignmentProbe = pageAlignmentProbe,
         xposedLogRingBuffer = xposedLogRingBuffer,
+        coreCoordinator = coreCoordinator,
+        packageStore = packageStore,
         clock = System::currentTimeMillis,
     )
 
@@ -126,6 +138,7 @@ class ModLabEngineDiagnosticsProvider(
     private var lastXposedReport: ModuleLoadReport? = null
 
     private val healthState = MutableStateFlow(computeSnapshot())
+    private val slotsState = MutableStateFlow(computeManagedSlots())
 
     init {
         slotPool.addSlotChangeListener { refresh() }
@@ -135,8 +148,28 @@ class ModLabEngineDiagnosticsProvider(
 
     override val xposedLogs: StateFlow<List<XposedLogEntry>> = xposedLogRingBuffer.logs
 
+    override val processSlots: StateFlow<List<ManagedProcessSlot>> = slotsState.asStateFlow()
+
     override fun clearXposedLogs() {
         xposedLogRingBuffer.clear()
+    }
+
+    override suspend fun stopSlot(slotIndex: Int): AppResult<Unit> {
+        val result = coreCoordinator?.stopSlot(slotIndex) ?: slotPool.releaseSlot(slotIndex)
+        refresh()
+        return result
+    }
+
+    override suspend fun stopAllActiveSlots(): AppResult<Int> {
+        val result = if (coreCoordinator != null) {
+            coreCoordinator.stopAllActiveSlots()
+        } else {
+            val active = slotPool.observeSlots().value.filter { it.isActive }
+            active.forEach { slotPool.releaseSlot(it.slotIndex) }
+            AppResult.Success(active.size)
+        }
+        refresh()
+        return result
     }
 
     fun recordXposedLogs(entries: List<XposedLogEntry>) {
@@ -146,7 +179,28 @@ class ModLabEngineDiagnosticsProvider(
     fun refresh(): EngineHealthSnapshot {
         val snapshot = computeSnapshot()
         healthState.value = snapshot
+        slotsState.value = computeManagedSlots()
         return snapshot
+    }
+
+    private fun computeManagedSlots(): List<ManagedProcessSlot> = slotPool.observeSlots().value.map { slot ->
+        val uid = slot.userId ?: VirtualApp.DEFAULT_USER_ID
+        val pkgRecord = slot.packageName?.let { pkg -> packageStore?.get(pkg, uid) }
+        ManagedProcessSlot(
+            slotIndex = slot.slotIndex,
+            status = when (slot.state) {
+                ProcessSlotState.IDLE -> ProcessSlotStatus.IDLE
+                ProcessSlotState.STARTING -> ProcessSlotStatus.STARTING
+                ProcessSlotState.RUNNING -> ProcessSlotStatus.RUNNING
+                ProcessSlotState.STOPPING -> ProcessSlotStatus.STOPPING
+            },
+            packageName = slot.packageName,
+            appLabel = pkgRecord?.label,
+            userId = uid,
+            processName = slot.effectiveProcessName,
+            pid = slot.pid,
+            startedAtMs = slot.allocatedAtMs,
+        )
     }
 
     override fun onHiddenApiExempted(exempted: Boolean) {

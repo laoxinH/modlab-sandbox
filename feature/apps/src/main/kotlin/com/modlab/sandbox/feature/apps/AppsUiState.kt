@@ -3,9 +3,12 @@ package com.modlab.sandbox.feature.apps
 import androidx.compose.runtime.Immutable
 import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.core.error.ModLabError
+import com.modlab.sandbox.core.model.AppStealthMode
+import com.modlab.sandbox.core.model.AppStealthPolicyOverride
 import com.modlab.sandbox.core.model.HostInstalledApp
 import com.modlab.sandbox.core.model.IconBadgePolicy
 import com.modlab.sandbox.core.model.SandboxAppStorageStats
+import com.modlab.sandbox.core.model.StealthPolicy
 import com.modlab.sandbox.core.model.VirtualApp
 import kotlinx.serialization.Serializable
 
@@ -70,6 +73,15 @@ data class AppStorageDialogState(
 }
 
 @Immutable
+data class AppStealthSheetState(
+    val app: VirtualApp,
+    val mode: AppStealthMode = AppStealthMode.FOLLOW_GLOBAL,
+    val customPolicy: StealthPolicy = StealthPolicy(),
+    val globalPolicy: StealthPolicy = StealthPolicy(),
+    val isSaving: Boolean = false,
+)
+
+@Immutable
 data class AppsUiState(
     val isLoading: Boolean = true,
     val isImporting: Boolean = false,
@@ -78,6 +90,8 @@ data class AppsUiState(
     val apps: List<VirtualApp> = emptyList(),
     val xposedModulePackages: Set<String> = emptySet(),
     val showModulesInAppList: Boolean = false,
+    val globalStealthPolicy: StealthPolicy = StealthPolicy(),
+    val customStealthOverrides: Map<String, AppStealthPolicyOverride> = emptyMap(),
     val filter: AppFilter = AppFilter.ALL,
     val searchQuery: String = "",
     val iconBadgePolicy: IconBadgePolicy = IconBadgePolicy(),
@@ -88,6 +102,7 @@ data class AppsUiState(
     val pendingRestoreConfirmApp: VirtualApp? = null,
     val backupProgress: BackupProgressState? = null,
     val storageDialog: AppStorageDialogState? = null,
+    val stealthSheet: AppStealthSheetState? = null,
     val bannerError: ModLabError? = null,
     val snackbar: AppsSnackbar? = null,
 ) {
@@ -200,6 +215,16 @@ sealed interface AppsUiEvent {
     data object CancelClearAppData : StorageEvent
 
     data object ConfirmClearAppData : StorageEvent
+
+    sealed interface StealthEvent : AppsUiEvent
+
+    data class OpenStealthPolicySheet(val app: VirtualApp) : StealthEvent
+
+    data object DismissStealthPolicySheet : StealthEvent
+
+    data class SelectAppStealthMode(val mode: AppStealthMode) : StealthEvent
+
+    data class UpdateAppStealthPolicy(val transform: (StealthPolicy) -> StealthPolicy) : StealthEvent
 
     data class RequestUninstall(val app: VirtualApp) : AppsUiEvent
 

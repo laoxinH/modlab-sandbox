@@ -2,11 +2,14 @@ package com.modlab.sandbox.di
 
 import app.cash.turbine.test
 import com.modlab.sandbox.core.data.preferences.UserPreferences
+import com.modlab.sandbox.core.data.repository.AppStealthPolicyRepository
 import com.modlab.sandbox.core.data.repository.SandboxAppRepository
 import com.modlab.sandbox.core.data.repository.UserPreferencesRepository
 import com.modlab.sandbox.core.data.repository.XposedModuleRepository
 import com.modlab.sandbox.core.error.AppError
 import com.modlab.sandbox.core.error.AppResult
+import com.modlab.sandbox.core.model.AppStealthMode
+import com.modlab.sandbox.core.model.AppStealthPolicyOverride
 import com.modlab.sandbox.core.model.IconBadgePolicy
 import com.modlab.sandbox.core.model.IconBadgePosition
 import com.modlab.sandbox.core.model.StealthPolicy
@@ -166,19 +169,38 @@ class CoreDataSandboxPersistenceAdapterTest {
     }
 
     @Test
-    fun `CoreDataStealthPolicyProvider reads UserPreferences stealthPolicy and falls back on failure`() = runTest {
+    fun `CoreDataStealthPolicyProvider resolves global policy and per-app overrides with fallback`() = runTest {
         val prefsRepo: UserPreferencesRepository = mockk()
-        val provider = CoreDataStealthPolicyProvider(prefsRepo)
-        val customPolicy = StealthPolicy(
+        val appStealthRepo: AppStealthPolicyRepository = mockk()
+        val provider = CoreDataStealthPolicyProvider(prefsRepo, appStealthRepo)
+        val globalPolicy = StealthPolicy(
             enabled = true,
             hideProcMapsAndMountInfo = true,
             spoofOriginalSignature = false,
             spoofedInstallerPackage = "com.android.vending",
         )
-        every { prefsRepo.observePreferences() } returns flowOf(
-            AppResult.Success(UserPreferences(stealthPolicy = customPolicy)),
+        val appOverridePolicy = StealthPolicy(
+            enabled = true,
+            hideProcMapsAndMountInfo = false,
+            spoofOriginalSignature = true,
+            spoofProcessAndCodePath = true,
         )
-        assertEquals(customPolicy, provider.getStealthPolicy())
+        every { prefsRepo.observePreferences() } returns flowOf(
+            AppResult.Success(UserPreferences(stealthPolicy = globalPolicy)),
+        )
+        coEvery { appStealthRepo.getOverrideForApp("com.example.custom", 0) } returns AppResult.Success(
+            AppStealthPolicyOverride(
+                packageName = "com.example.custom",
+                userId = 0,
+                mode = AppStealthMode.CUSTOM,
+                policy = appOverridePolicy,
+            ),
+        )
+        coEvery { appStealthRepo.getOverrideForApp("com.example.follow", 0) } returns AppResult.Success(null)
+
+        assertEquals(globalPolicy, provider.getStealthPolicy())
+        assertEquals(appOverridePolicy, provider.getStealthPolicyForApp("com.example.custom", 0))
+        assertEquals(globalPolicy, provider.getStealthPolicyForApp("com.example.follow", 0))
 
         every { prefsRepo.observePreferences() } returns flowOf(
             AppResult.Failure(TestFixtures.storageError(location = "datastore:user_preferences")),

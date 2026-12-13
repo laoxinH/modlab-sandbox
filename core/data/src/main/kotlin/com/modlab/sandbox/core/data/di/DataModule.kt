@@ -7,9 +7,12 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.preferencesDataStoreFile
 import androidx.room.Room
 import com.modlab.sandbox.core.data.local.ModLabDatabase
+import com.modlab.sandbox.core.data.local.dao.AppStealthPolicyDao
 import com.modlab.sandbox.core.data.local.dao.ModuleScopeDao
 import com.modlab.sandbox.core.data.local.dao.VirtualAppDao
 import com.modlab.sandbox.core.data.local.dao.XposedModuleDao
+import com.modlab.sandbox.core.data.repository.AppStealthPolicyRepository
+import com.modlab.sandbox.core.data.repository.DefaultAppStealthPolicyRepository
 import com.modlab.sandbox.core.data.repository.DefaultSandboxAppRepository
 import com.modlab.sandbox.core.data.repository.DefaultUserPreferencesRepository
 import com.modlab.sandbox.core.data.repository.DefaultXposedModuleRepository
@@ -41,6 +44,7 @@ object DataStorageModule {
             ModLabDatabase.MIGRATION_1_2,
             ModLabDatabase.MIGRATION_2_3,
             ModLabDatabase.MIGRATION_3_4,
+            ModLabDatabase.MIGRATION_4_5,
         )
         .build()
 
@@ -52,6 +56,9 @@ object DataStorageModule {
 
     @Provides
     fun provideModuleScopeDao(database: ModLabDatabase): ModuleScopeDao = database.moduleScopeDao()
+
+    @Provides
+    fun provideAppStealthPolicyDao(database: ModLabDatabase): AppStealthPolicyDao = database.appStealthPolicyDao()
 
     @Provides
     @Singleton
@@ -75,4 +82,8 @@ abstract class DataRepositoryModule {
     @Binds
     @Singleton
     abstract fun bindUserPreferencesRepository(impl: DefaultUserPreferencesRepository): UserPreferencesRepository
+
+    @Binds
+    @Singleton
+    abstract fun bindAppStealthPolicyRepository(impl: DefaultAppStealthPolicyRepository): AppStealthPolicyRepository
 }

@@ -3,6 +3,7 @@ package com.modlab.sandbox.engine.sandbox.bootstrap
 import android.app.Application
 import android.content.Context
 import android.content.pm.ApplicationInfo
+import android.content.pm.ProviderInfo
 import com.modlab.sandbox.core.common.reflection.HiddenApiReflector
 import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.core.error.EngineError
@@ -22,9 +23,18 @@ interface ActivityThreadBindingAdapter {
         classLoader: ClassLoader,
     ): AppResult<Unit>
 
+    fun updateLoadedApkAppComponentFactory(loadedApk: Any, appComponentFactory: Any?): AppResult<Unit> =
+        AppResult.Success(Unit)
+
     fun updateBoundApplication(loadedApk: Any, applicationInfo: ApplicationInfo, processName: String): AppResult<Unit>
 
+    fun updateBoundApplicationProviders(providers: List<ProviderInfo>): AppResult<Unit> = AppResult.Success(Unit)
+
+    fun readBoundApplicationProviders(): List<ProviderInfo>? = null
+
     fun bindLoadedApkApplication(loadedApk: Any, application: Application): AppResult<Unit>
+
+    fun readLoadedApkApplication(loadedApk: Any?): Application? = null
 
     fun bindActivityThreadApplication(application: Application): AppResult<Unit>
 
@@ -52,11 +62,22 @@ class AndroidActivityThreadBindingAdapter(private val reflector: HiddenApiReflec
         classLoader: ClassLoader,
     ): AppResult<Unit> = runBinding(applicationInfo.packageName, CODE_BIND_LOADED_APK) {
         writeFieldIfPresent(loadedApk, "mClassLoader", classLoader)
+        writeFieldIfPresent(loadedApk, "mDefaultClassLoader", classLoader)
+        writeFieldIfPresent(loadedApk, "mBaseClassLoader", classLoader)
         writeFieldIfPresent(loadedApk, "mApplicationInfo", applicationInfo)
         applicationInfo.sourceDir?.let { writeFieldIfPresent(loadedApk, "mAppDir", it) }
         applicationInfo.publicSourceDir?.let { writeFieldIfPresent(loadedApk, "mResDir", it) }
         applicationInfo.dataDir?.let { writeFieldIfPresent(loadedApk, "mDataDir", it) }
     }
+
+    override fun updateLoadedApkAppComponentFactory(loadedApk: Any, appComponentFactory: Any?): AppResult<Unit> =
+        if (appComponentFactory == null) {
+            AppResult.Success(Unit)
+        } else {
+            runBinding(UNKNOWN_PKG, CODE_BIND_LOADED_APK) {
+                writeFieldIfPresent(loadedApk, "mAppComponentFactory", appComponentFactory)
+            }
+        }
 
     override fun updateBoundApplication(
         loadedApk: Any,
@@ -70,10 +91,30 @@ class AndroidActivityThreadBindingAdapter(private val reflector: HiddenApiReflec
         writeFieldIfPresent(boundApp, "processName", processName)
     }
 
+    override fun updateBoundApplicationProviders(providers: List<ProviderInfo>): AppResult<Unit> =
+        runBinding(UNKNOWN_PKG, CODE_BIND_APP_DATA) {
+            val activityThread = currentActivityThread()
+            val boundApp = readField(activityThread, "mBoundApplication") ?: return@runBinding
+            writeFieldIfPresent(boundApp, "providers", ArrayList(providers))
+        }
+
+    @Suppress("UNCHECKED_CAST")
+    override fun readBoundApplicationProviders(): List<ProviderInfo>? = runCatching {
+        val activityThread = currentActivityThread()
+        val boundApp = readField(activityThread, "mBoundApplication") ?: return@runCatching null
+        (readField(boundApp, "providers") as? List<ProviderInfo>)?.toList()
+    }.getOrNull()
+
     override fun bindLoadedApkApplication(loadedApk: Any, application: Application): AppResult<Unit> =
         runBinding(safePackageName(application), CODE_BIND_APP_REF) {
             writeFieldIfPresent(loadedApk, "mApplication", application)
         }
+
+    override fun readLoadedApkApplication(loadedApk: Any?): Application? = if (loadedApk == null) {
+        null
+    } else {
+        runCatching { readField(loadedApk, "mApplication") as? Application }.getOrNull()
+    }
 
     @Suppress("UNCHECKED_CAST")
     override fun bindActivityThreadApplication(application: Application): AppResult<Unit> =
@@ -174,22 +215,35 @@ class ActivityThreadStateBinder(
         applicationInfo: ApplicationInfo,
         classLoader: ClassLoader,
         processName: String = applicationInfo.processName ?: applicationInfo.packageName,
+        appComponentFactory: Any? = null,
     ): AppResult<Unit> = if (loadedApk == null) {
         AppResult.Success(Unit)
     } else {
         when (val fieldsResult = adapter.updateLoadedApkFields(loadedApk, applicationInfo, classLoader)) {
             is AppResult.Failure -> fieldsResult
 
-            is AppResult.Success -> when (
-                val packagesResult = adapter.registerLoadedApkInPackages(applicationInfo.packageName, loadedApk)
-            ) {
-                is AppResult.Failure -> packagesResult
-                is AppResult.Success -> adapter.updateBoundApplication(loadedApk, applicationInfo, processName)
+            is AppResult.Success -> {
+                if (appComponentFactory != null) {
+                    adapter.updateLoadedApkAppComponentFactory(loadedApk, appComponentFactory)
+                }
+                when (
+                    val packagesResult = adapter.registerLoadedApkInPackages(applicationInfo.packageName, loadedApk)
+                ) {
+                    is AppResult.Failure -> packagesResult
+                    is AppResult.Success -> adapter.updateBoundApplication(loadedApk, applicationInfo, processName)
+                }
             }
         }
     }
 
     fun clearInitialApplication(): AppResult<Unit> = adapter.clearActivityThreadInitialApplication()
+
+    fun updateBoundApplicationProviders(providers: List<ProviderInfo>): AppResult<Unit> =
+        adapter.updateBoundApplicationProviders(providers)
+
+    fun readBoundApplicationProviders(): List<ProviderInfo>? = adapter.readBoundApplicationProviders()
+
+    fun currentLoadedApkApplication(loadedApk: Any?): Application? = adapter.readLoadedApkApplication(loadedApk)
 
     fun currentInitialApplication(): Application? = adapter.readActivityThreadInitialApplication()
 

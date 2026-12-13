@@ -17,6 +17,7 @@ data class StealthPolicy(
     val hideHostAndXposedPackages: Boolean = true,
     val spoofProcessAndCodePath: Boolean = true,
     val lazyLoadXposedRuntime: Boolean = true,
+    val interceptRawSyscall: Boolean = false,
     val spoofedInstallerPackage: String = DEFAULT_INSTALLER_PACKAGE,
 ) {
     val isProcHidingActive: Boolean
@@ -34,8 +35,35 @@ data class StealthPolicy(
     val isLazyXposedActive: Boolean
         get() = lazyLoadXposedRuntime
 
+    val isRawSyscallInterceptionActive: Boolean
+        get() = enabled && interceptRawSyscall
+
     companion object {
         const val DEFAULT_INSTALLER_PACKAGE = "com.android.vending"
+    }
+}
+
+enum class AppStealthMode {
+    FOLLOW_GLOBAL,
+    CUSTOM,
+}
+
+/**
+ * Per-app stealth policy override keyed by `(packageName, userId)`.
+ *
+ * When [mode] is [AppStealthMode.FOLLOW_GLOBAL], launch bundles inherit the global
+ * [StealthPolicy]; when [AppStealthMode.CUSTOM], [policy] overrides the global settings.
+ */
+data class AppStealthPolicyOverride(
+    val packageName: String,
+    val userId: Int = VirtualApp.DEFAULT_USER_ID,
+    val mode: AppStealthMode = AppStealthMode.FOLLOW_GLOBAL,
+    val policy: StealthPolicy = StealthPolicy(),
+    val updatedAtMs: Long = 0L,
+) {
+    fun resolveEffectivePolicy(globalPolicy: StealthPolicy): StealthPolicy = when (mode) {
+        AppStealthMode.FOLLOW_GLOBAL -> globalPolicy
+        AppStealthMode.CUSTOM -> policy
     }
 }
 

@@ -129,29 +129,40 @@ class DefaultGuestApplicationLauncher(
         },
     ) {
         val application = createGuestApplication(environment)
+        val guestProviders = buildProviderInfos(environment, request.resolvedProcessName)
         // Follow exact AOSP LoadedApk.makeApplicationInner / handleBindApplication order:
-        // 1) Clear mInitialApplication so BEFORE-attach hooks never see host or unattached App;
-        // 2) Run Application.attach(guestContext) so mBase and subclass attachBaseContext init;
-        // 3) Immediately bind LoadedApk.mApplication & ActivityThread.mInitialApplication;
-        // 4) Install providers and dispatch Instrumentation.callApplicationOnCreate(application).
+        // 1) Sync mBoundApplication.providers to guest providers before attachBaseContext so
+        //    wrappers that defer provider installation see guest providers (never host stubs);
+        // 2) Clear mInitialApplication & run Application.attach(guestContext);
+        // 3) Bind LoadedApk.mApplication & ActivityThread.mInitialApplication (preserving swaps);
+        // 4) Install remaining mBoundApplication.providers and dispatch callApplicationOnCreate.
+        stateBinder.updateBoundApplicationProviders(guestProviders)
         stateBinder.clearInitialApplication()
         attachBaseContext(application, environment.guestContext)
+        val remainingProviders = stateBinder.readBoundApplicationProviders()
+        val wrapperDeferredProviders = isDeferredByWrapper(guestProviders, remainingProviders)
+        val postAttachApp = resolvePostAttachApplication(
+            loadedApk = environment.loadedApk,
+            createdApplication = application,
+            wrapperDeferredProviders = wrapperDeferredProviders,
+        )
         val bindResult = stateBinder.bindApplicationState(
             loadedApk = environment.loadedApk,
-            application = application,
+            application = postAttachApp,
             guestContext = environment.guestContext,
         )
         if (bindResult is AppResult.Failure) {
             throw IllegalStateException(bindResult.error.message, bindResult.error.cause)
         }
         isolateSubprocessWebViewDirectory(request)
-        installLifecyclePatchers(application, request)
-        val providerCount = installGuestProviders(application, environment, request.resolvedProcessName)
-        // Follow AOSP handleBindApplication: if attachBaseContext or an early ContentProvider
-        // swapped ActivityThread.mInitialApplication to the real Application subclass, invoke
-        // lifecycle hooks and Application.onCreate() on that active instance.
-        val activeApplication = stateBinder.currentInitialApplication() ?: application
-        if (activeApplication !== application) {
+        installLifecyclePatchers(postAttachApp, request)
+        val providerCount = installResolvedProviders(postAttachApp, remainingProviders ?: guestProviders)
+        val activeApplication = resolveActiveApplication(
+            loadedApk = environment.loadedApk,
+            fallback = postAttachApp,
+            preserveWrapper = wrapperDeferredProviders,
+        )
+        if (activeApplication !== postAttachApp) {
             installLifecyclePatchers(activeApplication, request)
         }
         StaticReceiverRegistrar.registerStaticReceivers(activeApplication, environment, request.resolvedProcessName)
@@ -160,6 +171,38 @@ class DefaultGuestApplicationLauncher(
         callApplicationOnCreate(activeApplication)
         onApplicationReady()
         GuestApplicationSession(application = activeApplication, installedProviderCount = providerCount)
+    }
+
+    private fun isDeferredByWrapper(
+        guestProviders: List<ProviderInfo>,
+        remainingProviders: List<ProviderInfo>?,
+    ): Boolean = guestProviders.isNotEmpty() && remainingProviders != null && remainingProviders.isEmpty()
+
+    private fun resolvePostAttachApplication(
+        loadedApk: Any?,
+        createdApplication: Application,
+        wrapperDeferredProviders: Boolean,
+    ): Application = if (wrapperDeferredProviders) {
+        createdApplication
+    } else {
+        stateBinder.currentLoadedApkApplication(loadedApk)
+            ?: stateBinder.currentInitialApplication()
+            ?: createdApplication
+    }
+
+    private fun resolveActiveApplication(
+        loadedApk: Any?,
+        fallback: Application,
+        preserveWrapper: Boolean,
+    ): Application {
+        if (preserveWrapper) return fallback
+        val loadedAfterProviders = stateBinder.currentLoadedApkApplication(loadedApk)
+        val initialAfterProviders = stateBinder.currentInitialApplication()
+        return when {
+            loadedAfterProviders != null && loadedAfterProviders !== fallback -> loadedAfterProviders
+            initialAfterProviders != null && initialAfterProviders !== fallback -> initialAfterProviders
+            else -> loadedAfterProviders ?: initialAfterProviders ?: fallback
+        }
     }
 
     internal fun isolateSubprocessWebViewDirectory(request: GuestBootstrapRequest) {
@@ -255,18 +298,8 @@ class DefaultGuestApplicationLauncher(
         }
     }
 
-    private fun installGuestProviders(
-        application: Application,
-        environment: GuestEnvironment,
-        targetProcessName: String,
-    ): Int {
-        val providers = buildProviderInfos(environment, targetProcessName)
-        return if (providers.isEmpty()) {
-            0
-        } else {
-            invokeInstallContentProviders(application, providers)
-        }
-    }
+    private fun installResolvedProviders(application: Application, providers: List<ProviderInfo>): Int =
+        if (providers.isEmpty()) 0 else invokeInstallContentProviders(application, providers)
 
     internal fun buildProviderInfos(
         environment: GuestEnvironment,
@@ -280,6 +313,7 @@ class DefaultGuestApplicationLauncher(
         return environment.packageRecord.components
             .filter { component ->
                 component.kind == VirtualComponentKind.PROVIDER &&
+                    component.enabled &&
                     com.modlab.sandbox.engine.sandbox.process.ProcessSlotPool.normalizeProcessName(
                         pkgName,
                         component.processName,

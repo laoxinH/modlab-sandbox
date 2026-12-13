@@ -81,3 +81,34 @@ data class ModuleScopeEntity(
     @ColumnInfo(name = "user_id")
     val userId: Int = VirtualApp.DEFAULT_USER_ID,
 )
+
+@Entity(
+    tableName = "app_stealth_policies",
+    primaryKeys = ["package_name", "user_id"],
+)
+data class AppStealthPolicyEntity(
+    @ColumnInfo(name = "package_name")
+    val packageName: String,
+    @ColumnInfo(name = "user_id")
+    val userId: Int = VirtualApp.DEFAULT_USER_ID,
+    @ColumnInfo(name = "mode")
+    val mode: String,
+    @ColumnInfo(name = "enabled")
+    val enabled: Boolean = false,
+    @ColumnInfo(name = "hide_proc_maps_and_mount_info")
+    val hideProcMapsAndMountInfo: Boolean = true,
+    @ColumnInfo(name = "spoof_original_signature")
+    val spoofOriginalSignature: Boolean = true,
+    @ColumnInfo(name = "hide_host_and_xposed_packages")
+    val hideHostAndXposedPackages: Boolean = true,
+    @ColumnInfo(name = "spoof_process_and_code_path")
+    val spoofProcessAndCodePath: Boolean = true,
+    @ColumnInfo(name = "lazy_load_xposed_runtime")
+    val lazyLoadXposedRuntime: Boolean = true,
+    @ColumnInfo(name = "intercept_raw_syscall")
+    val interceptRawSyscall: Boolean = false,
+    @ColumnInfo(name = "spoofed_installer_package")
+    val spoofedInstallerPackage: String = com.modlab.sandbox.core.model.StealthPolicy.DEFAULT_INSTALLER_PACKAGE,
+    @ColumnInfo(name = "updated_at_ms")
+    val updatedAtMs: Long = 0L,
+)

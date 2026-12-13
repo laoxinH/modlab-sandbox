@@ -1,10 +1,14 @@
 package com.modlab.sandbox.core.data.mapper
 
+import com.modlab.sandbox.core.data.local.entity.AppStealthPolicyEntity
 import com.modlab.sandbox.core.data.local.entity.ModuleScopeEntity
 import com.modlab.sandbox.core.data.local.entity.VirtualAppEntity
 import com.modlab.sandbox.core.data.local.entity.XposedModuleEntity
+import com.modlab.sandbox.core.model.AppStealthMode
+import com.modlab.sandbox.core.model.AppStealthPolicyOverride
 import com.modlab.sandbox.core.model.ModuleScope
 import com.modlab.sandbox.core.model.ModuleSource
+import com.modlab.sandbox.core.model.StealthPolicy
 import com.modlab.sandbox.core.model.VirtualApp
 import com.modlab.sandbox.core.model.XposedModule
 
@@ -82,3 +86,35 @@ fun ModuleScope.toEntity(): ModuleScopeEntity = ModuleScopeEntity(
 
 private fun parseModuleSource(raw: String): ModuleSource =
     ModuleSource.entries.firstOrNull { it.name == raw } ?: ModuleSource.LOCAL_IMPORTED
+
+fun AppStealthPolicyEntity.toDomain(): AppStealthPolicyOverride = AppStealthPolicyOverride(
+    packageName = packageName,
+    userId = userId,
+    mode = AppStealthMode.entries.firstOrNull { it.name == mode } ?: AppStealthMode.FOLLOW_GLOBAL,
+    policy = StealthPolicy(
+        enabled = enabled,
+        hideProcMapsAndMountInfo = hideProcMapsAndMountInfo,
+        spoofOriginalSignature = spoofOriginalSignature,
+        hideHostAndXposedPackages = hideHostAndXposedPackages,
+        spoofProcessAndCodePath = spoofProcessAndCodePath,
+        lazyLoadXposedRuntime = lazyLoadXposedRuntime,
+        interceptRawSyscall = interceptRawSyscall,
+        spoofedInstallerPackage = spoofedInstallerPackage.ifBlank { StealthPolicy.DEFAULT_INSTALLER_PACKAGE },
+    ),
+    updatedAtMs = updatedAtMs,
+)
+
+fun AppStealthPolicyOverride.toEntity(nowMs: Long = updatedAtMs): AppStealthPolicyEntity = AppStealthPolicyEntity(
+    packageName = packageName,
+    userId = userId,
+    mode = mode.name,
+    enabled = policy.enabled,
+    hideProcMapsAndMountInfo = policy.hideProcMapsAndMountInfo,
+    spoofOriginalSignature = policy.spoofOriginalSignature,
+    hideHostAndXposedPackages = policy.hideHostAndXposedPackages,
+    spoofProcessAndCodePath = policy.spoofProcessAndCodePath,
+    lazyLoadXposedRuntime = policy.lazyLoadXposedRuntime,
+    interceptRawSyscall = policy.interceptRawSyscall,
+    spoofedInstallerPackage = policy.spoofedInstallerPackage.ifBlank { StealthPolicy.DEFAULT_INSTALLER_PACKAGE },
+    updatedAtMs = nowMs,
+)

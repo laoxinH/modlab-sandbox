@@ -97,7 +97,12 @@ object ManifestIntentFilterParser {
             }
 
             TAG_ACTIVITY_ALIAS -> {
-                val target = parser.getAndroidAttr("targetActivity") ?: parser.getAndroidAttr("name")
+                val isAliasEnabled = !parser.getAndroidAttr("enabled").equals("false", ignoreCase = true)
+                val target = if (isAliasEnabled) {
+                    parser.getAndroidAttr("targetActivity") ?: parser.getAndroidAttr("name")
+                } else {
+                    null
+                }
                 state.currentTargetClass = resolveTargetClass(packageName, target)
             }
 

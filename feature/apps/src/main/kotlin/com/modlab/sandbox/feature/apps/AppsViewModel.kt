@@ -3,6 +3,7 @@ package com.modlab.sandbox.feature.apps
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.modlab.sandbox.core.common.DispatcherProvider
+import com.modlab.sandbox.core.data.repository.AppStealthPolicyRepository
 import com.modlab.sandbox.core.data.repository.UserPreferencesRepository
 import com.modlab.sandbox.core.error.AppError
 import com.modlab.sandbox.core.error.AppResult
@@ -26,9 +27,10 @@ import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 @HiltViewModel
-class AppsViewModel private constructor(
+class AppsViewModel internal constructor(
     private val sandboxAppController: SandboxAppController,
     private val userPreferencesRepository: UserPreferencesRepository,
+    private val appStealthPolicyRepository: AppStealthPolicyRepository?,
     private val dispatchers: DispatcherProvider,
     private val modulePackagesFlow: Flow<Set<String>>,
 ) : ViewModel() {
@@ -36,11 +38,13 @@ class AppsViewModel private constructor(
     constructor(
         sandboxAppController: SandboxAppController,
         userPreferencesRepository: UserPreferencesRepository,
+        appStealthPolicyRepository: AppStealthPolicyRepository,
         moduleController: XposedModuleController,
         dispatchers: DispatcherProvider,
     ) : this(
         sandboxAppController = sandboxAppController,
         userPreferencesRepository = userPreferencesRepository,
+        appStealthPolicyRepository = appStealthPolicyRepository,
         dispatchers = dispatchers,
         modulePackagesFlow = moduleController.observeModules().map { list ->
             list.mapTo(linkedSetOf()) { it.packageName }
@@ -51,9 +55,19 @@ class AppsViewModel private constructor(
         sandboxAppController: SandboxAppController,
         userPreferencesRepository: UserPreferencesRepository,
         dispatchers: DispatcherProvider,
-    ) : this(sandboxAppController, userPreferencesRepository, dispatchers, emptyFlow())
+        appStealthPolicyRepository: AppStealthPolicyRepository? = null,
+    ) : this(sandboxAppController, userPreferencesRepository, appStealthPolicyRepository, dispatchers, emptyFlow())
     private val mutableUiState = MutableStateFlow(AppsUiState())
     val uiState: StateFlow<AppsUiState> = mutableUiState.asStateFlow()
+
+    private val importCoordinator = AppsImportCoordinator(
+        sandboxAppController = sandboxAppController,
+        dispatchers = dispatchers,
+        scope = viewModelScope,
+        uiState = mutableUiState,
+        onInfo = ::showInfo,
+        onError = ::recordError,
+    )
 
     private val backupCoordinator = AppsBackupCoordinator(
         sandboxAppController = sandboxAppController,
@@ -73,10 +87,20 @@ class AppsViewModel private constructor(
         onError = ::recordError,
     )
 
+    private val stealthCoordinator = AppsStealthCoordinator(
+        repository = appStealthPolicyRepository,
+        dispatchers = dispatchers,
+        scope = viewModelScope,
+        uiState = mutableUiState,
+        onInfo = ::showInfo,
+        onError = ::recordError,
+    )
+
     init {
         observeInstalledApps()
         observeIconBadgePolicy()
         observeModulePackages()
+        stealthCoordinator.observeOverrides()
     }
 
     private fun observeModulePackages() {
@@ -93,7 +117,15 @@ class AppsViewModel private constructor(
             storageCoordinator.handleEvent(event)
             return
         }
-        if (handleImportEvent(event) || handleCloneAndBackupEvent(event) || handleFilterAndFeedbackEvent(event)) return
+        if (event is AppsUiEvent.StealthEvent) {
+            stealthCoordinator.handleEvent(event)
+            return
+        }
+        if (importCoordinator.handleEvent(event) || handleCloneAndBackupEvent(event) ||
+            handleFilterAndFeedbackEvent(event)
+        ) {
+            return
+        }
         when (event) {
             is AppsUiEvent.LaunchApp -> launchApp(event.packageName, event.userId)
             is AppsUiEvent.ForceStopApp -> forceStopApp(event.packageName, event.userId)
@@ -157,22 +189,6 @@ class AppsViewModel private constructor(
         return true
     }
 
-    private fun handleImportEvent(event: AppsUiEvent): Boolean {
-        when (event) {
-            AppsUiEvent.OpenImportSourceChooser -> mutableUiState.update { it.copy(isImportSourceSheetOpen = true) }
-            AppsUiEvent.DismissImportSourceChooser -> mutableUiState.update { it.copy(isImportSourceSheetOpen = false) }
-            AppsUiEvent.OpenHostAppPicker -> openHostAppPicker()
-            AppsUiEvent.DismissHostAppPicker -> dismissHostAppPicker()
-            is AppsUiEvent.UpdateHostSearchQuery -> updateHostSearchQuery(event.query)
-            is AppsUiEvent.ToggleIncludeSystemApps -> toggleIncludeSystemApps(event.include)
-            is AppsUiEvent.ImportHostPackage -> importHostPackage(event.packageName)
-            is AppsUiEvent.ImportApkPath -> importApk(event.apkPath)
-            is AppsUiEvent.ImportFailed -> recordError(event.error)
-            else -> return false
-        }
-        return true
-    }
-
     private fun observeIconBadgePolicy() {
         viewModelScope.launch(dispatchers.main) {
             userPreferencesRepository
@@ -184,6 +200,8 @@ class AppsViewModel private constructor(
                             it.copy(
                                 iconBadgePolicy = result.data.iconBadgePolicy,
                                 showModulesInAppList = result.data.showModulesInAppList,
+                                globalStealthPolicy = result.data.stealthPolicy,
+                                stealthSheet = it.stealthSheet?.copy(globalPolicy = result.data.stealthPolicy),
                             )
                         }
                     }
@@ -228,125 +246,6 @@ class AppsViewModel private constructor(
                         )
                     }
                 }
-        }
-    }
-
-    private fun openHostAppPicker() {
-        val includeSystem = mutableUiState.value.hostPicker.includeSystemApps
-        mutableUiState.update { state ->
-            state.copy(
-                isImportSourceSheetOpen = false,
-                hostPicker = state.hostPicker.copy(isOpen = true, error = null),
-            )
-        }
-        loadHostInstalledApps(includeSystem)
-    }
-
-    private fun dismissHostAppPicker() {
-        mutableUiState.update { state ->
-            state.copy(hostPicker = state.hostPicker.copy(isOpen = false, error = null))
-        }
-    }
-
-    private fun updateHostSearchQuery(query: String) {
-        mutableUiState.update { state ->
-            state.copy(hostPicker = state.hostPicker.copy(searchQuery = query))
-        }
-    }
-
-    private fun toggleIncludeSystemApps(include: Boolean) {
-        mutableUiState.update { state ->
-            state.copy(hostPicker = state.hostPicker.copy(includeSystemApps = include, error = null))
-        }
-        loadHostInstalledApps(include)
-    }
-
-    private fun loadHostInstalledApps(includeSystemApps: Boolean) {
-        viewModelScope.launch(dispatchers.main) {
-            mutableUiState.update { state ->
-                state.copy(hostPicker = state.hostPicker.copy(isLoading = true, error = null))
-            }
-            val result = withContext(dispatchers.io) {
-                sandboxAppController.listHostInstalledApps(includeSystemApps = includeSystemApps)
-            }
-            when (result) {
-                is AppResult.Success -> mutableUiState.update { state ->
-                    state.copy(
-                        hostPicker = state.hostPicker.copy(
-                            isLoading = false,
-                            apps = result.data,
-                            error = null,
-                        ),
-                    )
-                }
-
-                is AppResult.Failure -> {
-                    mutableUiState.update { state ->
-                        state.copy(hostPicker = state.hostPicker.copy(isLoading = false, error = result.error))
-                    }
-                    recordError(result.error)
-                }
-            }
-        }
-    }
-
-    private fun importHostPackage(packageName: String) {
-        if (mutableUiState.value.isImporting) return
-        viewModelScope.launch(dispatchers.main) {
-            mutableUiState.update { state ->
-                state.copy(
-                    isImporting = true,
-                    hostPicker = state.hostPicker.copy(importingPackageName = packageName, error = null),
-                )
-            }
-            val result = withContext(dispatchers.io) {
-                sandboxAppController.installFromHostPackage(packageName)
-            }
-            handleHostImportResult(packageName, result)
-        }
-    }
-
-    private fun handleHostImportResult(packageName: String, result: AppResult<VirtualApp>) {
-        when (result) {
-            is AppResult.Success -> {
-                mutableUiState.update { state ->
-                    state.copy(
-                        isImporting = false,
-                        hostPicker = state.hostPicker.copy(
-                            importingPackageName = null,
-                            apps = state.hostPicker.apps.map { app ->
-                                if (app.packageName == packageName) app.copy(isAlreadyInSandbox = true) else app
-                            },
-                        ),
-                    )
-                }
-                showInfo("已导入 ${result.data.label}")
-            }
-
-            is AppResult.Failure -> {
-                mutableUiState.update { state ->
-                    state.copy(
-                        isImporting = false,
-                        hostPicker = state.hostPicker.copy(importingPackageName = null, error = result.error),
-                    )
-                }
-                recordError(result.error)
-            }
-        }
-    }
-
-    private fun importApk(apkPath: String) {
-        if (mutableUiState.value.isImporting) return
-        viewModelScope.launch(dispatchers.main) {
-            mutableUiState.update { it.copy(isImporting = true) }
-            val result = withContext(dispatchers.io) {
-                sandboxAppController.installFromApkPath(apkPath)
-            }
-            mutableUiState.update { it.copy(isImporting = false) }
-            when (result) {
-                is AppResult.Success -> showInfo("已导入 ${result.data.label}")
-                is AppResult.Failure -> recordError(result.error)
-            }
         }
     }
 

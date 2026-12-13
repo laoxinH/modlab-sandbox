@@ -51,7 +51,9 @@ fun AppListItem(
     onUninstall: () -> Unit,
     modifier: Modifier = Modifier,
     isXposedModule: Boolean = false,
+    hasCustomStealth: Boolean = false,
     onManageStorage: () -> Unit = {},
+    onConfigureStealth: () -> Unit = {},
 ) {
     ModLabSegmentedListItem(
         index = index,
@@ -71,6 +73,9 @@ fun AppListItem(
                 }
                 if (app.isClone) {
                     AppCloneBadge(label = "分身 ${app.userId}")
+                }
+                if (hasCustomStealth) {
+                    AppCloneBadge(label = "独立隐身")
                 }
             }
         },
@@ -95,6 +100,7 @@ fun AppListItem(
                 onExportBackup = onExportBackup,
                 onRestoreBackup = onRestoreBackup,
                 onManageStorage = onManageStorage,
+                onConfigureStealth = onConfigureStealth,
                 onUninstall = onUninstall,
             )
         },
@@ -175,6 +181,7 @@ private fun AppActionSplitButton(
     onExportBackup: () -> Unit,
     onRestoreBackup: () -> Unit,
     onManageStorage: () -> Unit,
+    onConfigureStealth: () -> Unit,
     onUninstall: () -> Unit,
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
@@ -229,6 +236,7 @@ private fun AppActionSplitButton(
             onExportBackup = onExportBackup,
             onRestoreBackup = onRestoreBackup,
             onManageStorage = onManageStorage,
+            onConfigureStealth = onConfigureStealth,
             onUninstall = onUninstall,
         )
     }
@@ -247,6 +255,7 @@ private fun AppOverflowMenu(
     onExportBackup: () -> Unit,
     onRestoreBackup: () -> Unit,
     onManageStorage: () -> Unit,
+    onConfigureStealth: () -> Unit,
     onUninstall: () -> Unit,
 ) {
     DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
@@ -305,6 +314,14 @@ private fun AppOverflowMenu(
             onClick = {
                 onDismiss()
                 onRestoreBackup()
+            },
+        )
+        DropdownMenuItem(
+            text = { Text(text = "隐身策略") },
+            leadingIcon = { Icon(imageVector = ModLabIcons.Shield, contentDescription = null) },
+            onClick = {
+                onDismiss()
+                onConfigureStealth()
             },
         )
         DropdownMenuItem(

@@ -83,6 +83,7 @@ private fun VirtualComponentRecord.toDto(): VirtualComponentDto = VirtualCompone
     initOrder = initOrder,
     multiprocess = multiprocess,
     isTranslucent = isTranslucent,
+    enabled = enabled,
     metaData = metaData.map { it.toDto() },
 )
 
@@ -116,6 +117,7 @@ private fun VirtualComponentDto.toDomain(): VirtualComponentRecord = VirtualComp
     initOrder = initOrder,
     multiprocess = multiprocess,
     isTranslucent = isTranslucent,
+    enabled = enabled,
     metaData = metaData.map { it.toDomain() },
 )
 
@@ -178,6 +180,7 @@ fun StealthPolicy.toDto(): StealthPolicyDto = StealthPolicyDto(
     hideHostAndXposedPackages = hideHostAndXposedPackages,
     spoofProcessAndCodePath = spoofProcessAndCodePath,
     lazyLoadXposedRuntime = lazyLoadXposedRuntime,
+    interceptRawSyscall = interceptRawSyscall,
     spoofedInstallerPackage = spoofedInstallerPackage,
 )
 
@@ -188,6 +191,7 @@ fun StealthPolicyDto.toDomain(): StealthPolicy = StealthPolicy(
     hideHostAndXposedPackages = hideHostAndXposedPackages,
     spoofProcessAndCodePath = spoofProcessAndCodePath,
     lazyLoadXposedRuntime = lazyLoadXposedRuntime,
+    interceptRawSyscall = interceptRawSyscall,
     spoofedInstallerPackage = spoofedInstallerPackage,
 )
 

@@ -190,6 +190,7 @@ class AndroidApkPackageParser(private val context: Context, private val pathLayo
             icon = icon,
             labelRes = labelRes,
             isTranslucent = isTranslucent,
+            enabled = enabled,
             metaData = extractMetaEntries(metaData),
         )
     }
@@ -210,6 +211,7 @@ class AndroidApkPackageParser(private val context: Context, private val pathLayo
             flags = flags,
             icon = icon,
             labelRes = labelRes,
+            enabled = enabled,
             metaData = extractMetaEntries(metaData),
         )
     }
@@ -234,6 +236,7 @@ class AndroidApkPackageParser(private val context: Context, private val pathLayo
             grantUriPermissions = grantUriPermissions,
             initOrder = initOrder,
             multiprocess = multiprocess,
+            enabled = enabled,
             metaData = extractMetaEntries(metaData),
         )
     }

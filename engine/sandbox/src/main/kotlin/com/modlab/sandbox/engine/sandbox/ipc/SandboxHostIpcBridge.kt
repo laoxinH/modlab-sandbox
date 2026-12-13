@@ -167,7 +167,7 @@ class SandboxHostIpcBridge(
         val modules = filterEnabledModulesForTarget(allModules, pkgRecord.packageName, userId)
         val scopes = loadScopesForTarget(pkgRecord.packageName, userId)
         val exemptPrefixes = loadSharedPublicDirectories().toAllExemptPrefixes(userId).sorted()
-        val stealthPolicy = loadStealthPolicy()
+        val stealthPolicy = loadStealthPolicy(pkgRecord.packageName, userId)
         val badgePolicy = loadIconBadgePolicy()
         val persistedApp = loadPersistedApp(pkgRecord.packageName, userId)
         val hiddenPackages = if (stealthPolicy.isPackageHidingActive) {
@@ -278,8 +278,9 @@ class SandboxHostIpcBridge(
     private suspend fun loadSharedPublicDirectories(): Set<SharedPublicDirectory> =
         runCatching { sharedPublicDirsProvider() }.getOrDefault(emptySet())
 
-    private suspend fun loadStealthPolicy(): StealthPolicy =
-        runCatching { stealthPolicyProvider.getStealthPolicy() }.getOrDefault(StealthPolicy())
+    private suspend fun loadStealthPolicy(packageName: String, userId: Int): StealthPolicy = runCatching {
+        stealthPolicyProvider.getStealthPolicyForApp(packageName, userId)
+    }.getOrDefault(StealthPolicy())
 
     private suspend fun loadIconBadgePolicy(): IconBadgePolicy =
         runCatching { iconBadgePolicyProvider.getIconBadgePolicy() }.getOrDefault(IconBadgePolicy())

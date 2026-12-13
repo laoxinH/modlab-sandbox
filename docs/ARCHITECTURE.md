@@ -125,6 +125,19 @@ POSIX IO 回调（33 符号含 close）& 不可变路径快照 & /proc 虚拟化
 - **Android 17+ 只读 `.so` 权限加固**：`NativeLibExtractor`、`SandboxPackageInstaller` 与 `ModuleRuntimeAssetPreparer` 统一将提取、克隆与历史缓存的 `.so` 加固为只读可执行（覆写/卸载前先安全恢复可写），消除 `Attempt to load writable file` 告警。
 - **AOSP 兼容性补全**：`ActivityManagerProxy.getRunningAppProcesses()` 改写当前进程名与 `pkgList`；`BroadcastPermissionSanitizer.ensureReceiverExportFlag()` 为 `targetSdk < 34` 客体自动补齐 `Context.RECEIVER_EXPORTED`；`DefaultGuestApplicationLauncher` 在 `installGuestProviders()` 后对最新 `ActivityThread.mInitialApplication` 调用 `onCreate()`；`GuestLaunchSplashActivity` 通过 `IdempotentFinishGuard` 消除重复 `finish()` 竞态。
 
+### 4.10 Phase 7A 按应用隐身策略、实时进程槽管理器与通用 AOSP 壳生命周期对齐（`v0.8.0-phase7a`）
+- **按应用粒度隐身策略（Per-App Stealth Policy）**：
+  - `core:model` 新增 `AppStealthMode`（`FOLLOW_GLOBAL` / `CUSTOM`）与 `AppStealthPolicyOverride`，并在 `StealthPolicy` 中预留 `interceptRawSyscall: Boolean = false`（供 Phase 7B 可选实验能力接入）；
+  - `core:data` 通过无损 Room `MIGRATION_4_5` 新增 `app_stealth_policies` 表（主键 `(package_name, user_id)`）及 `AppStealthPolicyDao` / `AppStealthPolicyRepository`；
+  - `SandboxHostIpcBridge.buildLaunchBundle` 经 `StealthPolicyProvider.getStealthPolicyForApp(packageName, userId)` 解析有效策略（优先自定义覆写，否则回退全局 `StealthPolicy`）；`feature:apps` 新增 `AppStealthPolicySheet` 底部表单与卡片「独立隐身」角标。
+- **实时进程槽管理器（Process Slot Manager）**：
+  - `core:model` 新增 `ProcessSlotStatus` / `ManagedProcessSlot`；`engine:api` 扩展 `EngineDiagnosticsProvider` 暴露 `processSlots: StateFlow<List<ManagedProcessSlot>>`、`stopSlot(slotIndex)` 与 `stopAllActiveSlots()`；
+  - `SandboxCoreCoordinator` 与 `ModLabEngineDiagnosticsProvider` 实时聚合 16 槽位（`:p0..:p15`）状态、应用名/进程名、PID 与启动时间；`feature:diagnostics` 升级为「健康 / 进程槽 / 日志」三段式切换，支持单槽精准终止与一键全部停止。
+- **通用 AOSP 启动入口与 `WrapperApplication` 生命周期对齐**：
+  - `ApkPackageParser` / `ManifestIntentFilterParser` / `VirtualComponentResolver` 解析组件 `enabled` 状态，跳过 `android:enabled="false"` 的 `<activity-alias>` 并优选已启用的 `MAIN`/`LAUNCHER` Activity，避免误启动已禁用的诊断/辅助进程组件；
+  - `ActivityThreadStateBinder` 同步 `LoadedApk.mAppComponentFactory`、`mDefaultClassLoader`、`mBaseClassLoader`，并在 `Application.attachBaseContext()` 前将 `ActivityThread.mBoundApplication.providers` 替换为当前客体进程已启用的 `ProviderInfo` 列表（彻底清除宿主 `StubContentProvider$P0` 残留）；
+  - `DefaultGuestApplicationLauncher` 完整对齐 AOSP `LoadedApk.makeApplicationInner` / `handleBindApplication` 语义：若 `attachBaseContext()` 主动清空 `mBoundApplication.providers` 推迟安装，则交由 `wrapper.onCreate()` 接管；否则在 `attachBaseContext()` 与 `installResolvedProviders()` 后保留被替换的新 `Application` 实例并派发 `onCreate()`。
+
 ---
 
 ## 5. `build-logic` 约定插件体系

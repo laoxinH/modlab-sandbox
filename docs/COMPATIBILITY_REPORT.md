@@ -141,3 +141,13 @@
 - **微信 `JavaBinder` 异常取证结论**：
   - 实机捕获完整堆栈为 `za6.e0: lateinit property udrCallback has not been initialized`（`hk5.l.onCallBackFailAsync ← com.tencent.mm.udr.y0.invoke ← com.tencent.mm.ipcinvoker.d0.c ← jp0.e.onTransact`，Client PID `:p0` → Server PID `:p1`），证实该异常为微信自身跨进程 `IPCInvoker` 在未登录态 UDR 检查失败回调中的内部未初始化字段异常，并非容器 Binder/Service 代理缺陷（也侧面印证 `:p0 ↔ :p1` 跨进程 Binder 通道正常）。
 - **四应用 Android 17 真机最终回归**：微信（`:p0`/`:p1` 渲染 Earth 欢迎页）、QQ（`:p0` 登录页）、B 站（`:p0`/`:p1`/`:p2` 首页）均为 `writableWarnings = 0`、`duplicateFinish = 0`、`fatalLines = 0`。
+
+### 6.5 Phase 7A（`v0.8.0-phase7a` 按应用隐身策略、实时进程槽管理与通用壳生命周期对齐）
+- **构建产物与门禁**：`./gradlew spotlessApply verifyAll --no-daemon`（938 tasks 全绿）+ `./gradlew :app:assembleReleaseVerify --no-daemon`（`versionName = 0.8.0-phase7a` / `versionCode = 9`，**5.44 MB**，**8/8 `.so` 16KB `0x4000` 对齐**，**0 `libbytehook.so`**）。
+- **Room `MIGRATION_4_5` 无损升级（实机通过）**：覆盖安装到已含 18 个沙盒应用与分身的 Pixel 10 Pro XL（Android 17 / SDK 37），宿主 202ms 冷启动成功，零 SQLite/迁移异常，全部 18 个应用与分身数据完整保留。
+- **按应用粒度的隐身策略（实机通过）**：应用页溢出菜单「隐身策略」底部表单（`跟随全局 / 独立配置` 分段切换 + 5 项独立开关）保存即生效并持久化至 Room `app_stealth_policies`；实测全局隐身开启时为 `com.netease.cloudmusic` 单独关闭 `伪装进程名与代码路径`，客体启动配置即刻隔离生效。
+- **实时进程槽管理器（实机通过）**：诊断页新增「进程槽 (N)」分段视图，实机多进程拉起哔哩哔哩（`:p0` 主进程、`:p2` `:ijkservice`、`:p3` `:pushservice`、`:p4` `:download`）与沙盒模块 `:p1` 共 5 个活跃槽位，全部精准展示进程名、PID 与启动时间；点击 `:p4` 单槽「终止」立即释放 PID 9455（`5/16 → 4/16`），点击「停止全部运行中应用」后全部槽位归零（`0/16`、`空闲槽位 (16)`、`ps -A` 仅剩宿主进程）。
+- **网易云音乐（`com.netease.cloudmusic`）根因取证与通用修复**：
+  - 修复了 3 项通用 AOSP 缺陷：① 优选 `enabled = true` 的 `MAIN`/`LAUNCHER` Activity（不再误启禁用组件 `DisplayLeakActivity` / `:leakcanary`）；② 在 `attachBaseContext()` 前将 `ActivityThread.mBoundApplication.providers` 同步为当前客体已启用 Provider 列表（消除 `StubContentProvider$P0` 残留告警）并尊重壳清空推迟安装的 AOSP 语义；③ 通过按应用独立策略关闭 `spoofProcessAndCodePath` 后，证实此前 `MyApplication.onCreate` `StackOverflowError` 是因虚拟 `/data/app` `sourceDir` 导致 `libnesec.so` 裸系统调用读取 APK 失败未更新 `strAppName` 所致。
+  - 关闭 `spoofProcessAndCodePath` 后，`StackOverflowError` **100% 消除**，壳成功解包并推进至与酷安同源的易盾 `libnesec.so` 裸 ARM64 `svc #0` 反容器退出门控（`Process exited cleanly (28)`），客观界定为 Phase 7B 可选实验开关 `interceptRawSyscall` 的覆盖范围。
+- **主流应用 Android 17 回归**：哔哩哔哩（5 槽多进程）、微信（`:p0`–`:p4` 直达前台）、QQ（`:p0`–`:p2` 直达前台）全部零 `AndroidRuntime:E`、零 `DEBUG:E`、零 `Attempt to load writable file` 告警。

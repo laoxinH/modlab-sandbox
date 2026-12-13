@@ -1,6 +1,7 @@
 package com.modlab.sandbox.feature.diagnostics
 
 import com.modlab.sandbox.core.error.ModLabError
+import com.modlab.sandbox.core.model.ManagedProcessSlot
 import com.modlab.sandbox.core.model.XposedLogEntry
 import com.modlab.sandbox.core.model.XposedLogLevel
 import com.modlab.sandbox.engine.api.EngineHealthSnapshot
@@ -11,6 +12,7 @@ data object DiagnosticsDestination
 
 enum class DiagnosticsTab {
     HEALTH,
+    PROCESS_SLOTS,
     XPOSED_LOGS,
 }
 
@@ -47,6 +49,9 @@ data class DiagnosticsUiState(
     val totalSubsystemCount: Int = CORE_SUBSYSTEM_COUNT,
     val metrics: List<DiagnosticMetricItem>,
     val selectedTab: DiagnosticsTab = DiagnosticsTab.HEALTH,
+    val processSlots: List<ManagedProcessSlot> = emptyList(),
+    val stoppingSlotIndices: Set<Int> = emptySet(),
+    val isStoppingAllSlots: Boolean = false,
     val xposedLogs: List<XposedLogEntry> = emptyList(),
     val filteredXposedLogs: List<XposedLogEntry> = emptyList(),
     val availableLogModules: List<String> = emptyList(),
@@ -62,6 +67,12 @@ data class DiagnosticsUiState(
 ) {
     val isOverallHealthy: Boolean
         get() = overallStatus == DiagnosticStatus.HEALTHY
+
+    val activeManagedSlots: List<ManagedProcessSlot>
+        get() = processSlots.filter { it.isActive }
+
+    val idleManagedSlots: List<ManagedProcessSlot>
+        get() = processSlots.filterNot { it.isActive }
 
     val hasActiveLogFilters: Boolean
         get() = selectedModuleFilter != null ||
@@ -94,6 +105,12 @@ sealed interface DiagnosticsUiEvent {
     data object DismissErrorBanner : DiagnosticsUiEvent
 
     data object ConsumeSnackbar : DiagnosticsUiEvent
+
+    sealed interface SlotEvent : DiagnosticsUiEvent
+
+    data class StopSlot(val slotIndex: Int) : SlotEvent
+
+    data object StopAllActiveSlots : SlotEvent
 
     data class SelectTab(val tab: DiagnosticsTab) : LogEvent
 

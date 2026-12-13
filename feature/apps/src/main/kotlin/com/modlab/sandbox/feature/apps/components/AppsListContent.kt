@@ -204,6 +204,8 @@ private fun LazyListScope.appSection(
         items = apps,
         key = { _, app -> app.instanceKey },
     ) { index, app ->
+        val hasCustomStealth = uiState.customStealthOverrides[app.instanceKey]?.mode ==
+            com.modlab.sandbox.core.model.AppStealthMode.CUSTOM
         AppListItem(
             app = app,
             iconBadgePolicy = uiState.iconBadgePolicy,
@@ -211,6 +213,7 @@ private fun LazyListScope.appSection(
             count = apps.size,
             isBusy = app.instanceKey in uiState.busyInstances,
             isXposedModule = app.packageName in uiState.xposedModulePackages,
+            hasCustomStealth = hasCustomStealth,
             onLaunch = {
                 val customLauncher = callbacks.onRequestLaunchApp
                 if (customLauncher != null) {
@@ -226,6 +229,7 @@ private fun LazyListScope.appSection(
             onExportBackup = { callbacks.onRequestExportBackup(app) },
             onRestoreBackup = { callbacks.onEvent(AppsUiEvent.RequestRestoreBackup(app)) },
             onManageStorage = { callbacks.onEvent(AppsUiEvent.OpenStorageDialog(app)) },
+            onConfigureStealth = { callbacks.onEvent(AppsUiEvent.OpenStealthPolicySheet(app)) },
             onUninstall = { callbacks.onEvent(AppsUiEvent.RequestUninstall(app)) },
         )
     }

@@ -101,6 +101,7 @@ data class VirtualComponentDto(
     val initOrder: Int = 0,
     val multiprocess: Boolean = false,
     val isTranslucent: Boolean = false,
+    val enabled: Boolean = true,
     val metaData: List<VirtualMetaEntryDto> = emptyList(),
 )
 
@@ -156,6 +157,7 @@ data class StealthPolicyDto(
     val hideHostAndXposedPackages: Boolean = true,
     val spoofProcessAndCodePath: Boolean = true,
     val lazyLoadXposedRuntime: Boolean = true,
+    val interceptRawSyscall: Boolean = false,
     val spoofedInstallerPackage: String = StealthPolicy.DEFAULT_INSTALLER_PACKAGE,
 )
 
