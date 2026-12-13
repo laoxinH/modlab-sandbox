@@ -4,12 +4,17 @@
 
 #include <cstddef>
 #include <cstdio>
+#include <dlfcn.h>
 #include <fcntl.h>
 #include <linux/audit.h>
 #include <linux/seccomp.h>
 #include <string_view>
 #include <sys/syscall.h>
 #include <unistd.h>
+
+#ifndef __NR_openat2
+#define __NR_openat2 437
+#endif
 
 #ifndef __NR_faccessat2
 #define __NR_faccessat2 439
@@ -24,6 +29,9 @@ namespace modlab::nativeio {
 namespace {
 
 constexpr std::size_t kMaxAllowRanges = 16;
+constexpr std::uint32_t kArm64SvcZeroInsn = 0xD4000001U;
+constexpr std::size_t kMaxSyscallScanInsns = 16;
+constexpr std::uint64_t kFallbackSyscallStubBytes = 48;
 
 bool EndsWith(std::string_view s, std::string_view suffix) noexcept {
     return s.size() >= suffix.size() && s.compare(s.size() - suffix.size(), suffix.size(), suffix) == 0;
@@ -34,6 +42,41 @@ bool ShouldAllowlistMapPath(std::string_view path) noexcept {
         EndsWith(path, "/libmodlab_io.so") ||
         EndsWith(path, "/linker64") ||
         path == "[vdso]";
+}
+
+void AppendAllowRangeExcludingLibcSyscall(
+    std::vector<SeccompPcRange>& ranges,
+    std::string_view map_path,
+    std::uint64_t start,
+    std::uint64_t end) {
+    if (!EndsWith(map_path, "/libc.so")) {
+        ranges.push_back(SeccompPcRange{start, end});
+        return;
+    }
+    void* raw_fn = dlsym(RTLD_DEFAULT, "syscall");
+    const auto fn_addr = reinterpret_cast<std::uint64_t>(raw_fn);
+    if (fn_addr < start || fn_addr >= end || ranges.size() + 2U > kMaxAllowRanges) {
+        ranges.push_back(SeccompPcRange{start, end});
+        return;
+    }
+    std::uint64_t excl_end = fn_addr + kFallbackSyscallStubBytes;
+    const auto* insns = reinterpret_cast<const std::uint32_t*>(fn_addr);
+    for (std::size_t i = 0; i < kMaxSyscallScanInsns && (fn_addr + (i + 2U) * 4U) <= end; ++i) {
+        if (insns[i] == kArm64SvcZeroInsn) {
+            // Exclude svc #0 and the immediately following PC reported in seccomp_data.instruction_pointer.
+            excl_end = fn_addr + (i + 2U) * 4U;
+            break;
+        }
+    }
+    if (excl_end > end) {
+        excl_end = end;
+    }
+    if (fn_addr > start) {
+        ranges.push_back(SeccompPcRange{start, fn_addr});
+    }
+    if (excl_end < end) {
+        ranges.push_back(SeccompPcRange{excl_end, end});
+    }
 }
 
 void EmitAllowIfPcInRange(std::vector<sock_filter>& prog, std::uint64_t start, std::uint64_t end) {
@@ -94,7 +137,8 @@ std::vector<SeccompPcRange> CollectSeccompAllowlistRanges() {
             tail.remove_suffix(1);
         }
         if (ShouldAllowlistMapPath(tail)) {
-            ranges.push_back(SeccompPcRange{static_cast<std::uint64_t>(start), static_cast<std::uint64_t>(end)});
+            AppendAllowRangeExcludingLibcSyscall(
+                ranges, tail, static_cast<std::uint64_t>(start), static_cast<std::uint64_t>(end));
         }
     }
     std::fclose(fp);
@@ -105,6 +149,7 @@ std::vector<SeccompPcRange> CollectSeccompAllowlistRanges() {
 std::vector<sock_filter> BuildArm64SeccompProgram(const std::vector<SeccompPcRange>& allow_ranges) {
     static constexpr std::uint32_t kWatchedSyscalls[] = {
         __NR_openat,
+        __NR_openat2,
         __NR_faccessat,
         __NR_faccessat2,
         __NR_newfstatat,
@@ -132,6 +177,63 @@ std::vector<sock_filter> BuildArm64SeccompProgram(const std::vector<SeccompPcRan
     }
     prog.push_back(BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_TRAP));
     return prog;
+}
+
+namespace {
+
+struct ArtSigchainAction {
+    bool (*sc_sigaction)(int, siginfo_t*, void*);
+    sigset_t sc_mask;
+    std::uint64_t sc_flags;
+};
+
+using AddSpecialSignalHandlerFnType = void (*)(int, ArtSigchainAction*);
+using RemoveSpecialSignalHandlerFnType = void (*)(int, bool (*)(int, siginfo_t*, void*));
+
+}  // namespace
+
+bool InstallSeccompSigsysHandler(
+    SeccompSpecialSigsysFn special_fn,
+    SeccompFallbackSigsysFn fallback_fn,
+    struct sigaction* prev_out,
+    bool* out_used_sigchain) noexcept {
+    if (out_used_sigchain != nullptr) {
+        *out_used_sigchain = false;
+    }
+    auto add_fn = reinterpret_cast<AddSpecialSignalHandlerFnType>(dlsym(RTLD_DEFAULT, "AddSpecialSignalHandlerFn"));
+    if (add_fn != nullptr && special_fn != nullptr) {
+        ArtSigchainAction action = {};
+        action.sc_sigaction = special_fn;
+        sigemptyset(&action.sc_mask);
+        action.sc_flags = 0;
+        add_fn(SIGSYS, &action);
+        if (out_used_sigchain != nullptr) {
+            *out_used_sigchain = true;
+        }
+        return true;
+    }
+    struct sigaction sa = {};
+    sa.sa_sigaction = fallback_fn;
+    sigemptyset(&sa.sa_mask);
+    sa.sa_flags = SA_SIGINFO | SA_NODEFER;
+    return sigaction(SIGSYS, &sa, prev_out) == 0;
+}
+
+void UninstallSeccompSigsysHandler(
+    SeccompSpecialSigsysFn special_fn,
+    const struct sigaction* prev,
+    bool used_sigchain) noexcept {
+    if (used_sigchain) {
+        auto remove_fn =
+            reinterpret_cast<RemoveSpecialSignalHandlerFnType>(dlsym(RTLD_DEFAULT, "RemoveSpecialSignalHandlerFn"));
+        if (remove_fn != nullptr && special_fn != nullptr) {
+            remove_fn(SIGSYS, special_fn);
+        }
+        return;
+    }
+    if (prev != nullptr) {
+        sigaction(SIGSYS, prev, nullptr);
+    }
 }
 
 }  // namespace modlab::nativeio

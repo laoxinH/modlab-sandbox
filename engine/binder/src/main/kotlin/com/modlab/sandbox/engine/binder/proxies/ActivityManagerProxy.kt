@@ -118,7 +118,9 @@ class ActivityManagerProxy(
         val effectiveMethodName = resolveIntentDispatchMethodName(invocation.method.name, invocation.args)
         val anyIntentRewrittenByDelegate = delegate != null &&
             applyIntentDelegate(invocation.args, effectiveMethodName, delegate)
-        if (!anyIntentRewrittenByDelegate && invocation.method.name.startsWith("bind")) {
+        if (anyIntentRewrittenByDelegate) {
+            IsolatedServiceBindingSanitizer.clearInstanceNameForVirtualStub(invocation.method, invocation.args)
+        } else if (invocation.method.name.startsWith("bind")) {
             ExternalServiceConnectionSupport.wrapExternalServiceConnection(
                 args = invocation.args,
                 hostPackageName = binderContext.hostPackageName,
