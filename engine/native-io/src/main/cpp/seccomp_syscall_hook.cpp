@@ -174,25 +174,28 @@ void HandleReadlinkatAsyncSafe(
     char* buf = reinterpret_cast<char*>(regs[2]);
     const std::size_t bufsiz = static_cast<std::size_t>(regs[3]);
 
+    char abs_buf[1024];
+    const char* lookup_path = ResolveRelativePathAsyncSafe(dirfd, raw_path, abs_buf, sizeof(abs_buf));
     char redirected[1024];
-    const bool did_redirect = RedirectPathAsyncSafe(snap, raw_path, redirected, sizeof(redirected));
+    const bool did_redirect = RedirectPathAsyncSafe(snap, lookup_path, redirected, sizeof(redirected));
     const char* effective = did_redirect ? redirected : raw_path;
+    const long effective_dirfd = did_redirect ? AT_FDCWD : static_cast<long>(dirfd);
     if (did_redirect) {
         g_redirect_count.fetch_add(1, std::memory_order_relaxed);
     }
     long rc = modlab_raw_syscall6(
-        __NR_readlinkat, dirfd, reinterpret_cast<long>(effective),
+        __NR_readlinkat, effective_dirfd, reinterpret_cast<long>(effective),
         reinterpret_cast<long>(buf), static_cast<long>(bufsiz), 0, 0);
     std::uint8_t ev_flags = did_redirect ? 0x01U : 0x00U;
     if (rc > 0) {
-        const long rewritten = RewriteReadlinkAsyncSafe(snap, dirfd, raw_path, buf, bufsiz, rc);
+        const long rewritten = RewriteReadlinkAsyncSafe(snap, dirfd, lookup_path, buf, bufsiz, rc);
         if (rewritten != rc) {
             g_proc_virt_count.fetch_add(1, std::memory_order_relaxed);
             ev_flags |= 0x02U;
         }
         rc = rewritten;
     }
-    RecordEventAsyncSafe(__NR_readlinkat, raw_path, ev_flags);
+    RecordEventAsyncSafe(__NR_readlinkat, lookup_path, ev_flags);
     regs[0] = static_cast<std::uint64_t>(rc);
 }
 

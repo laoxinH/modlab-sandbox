@@ -19,8 +19,10 @@ object AndroidIntentCarrierBridge : IntentCarrierBridge {
     override fun wrapIntoStubIntent(targetIntent: Intent, envelope: StubIntentEnvelope): Intent = Intent().apply {
         component = ComponentName(envelope.hostPackageName, envelope.stubClassName)
         flags = envelope.flags
-        if (envelope.componentType == StubComponentType.SERVICE) {
-            action = buildServiceFilterAction(envelope)
+        when (envelope.componentType) {
+            StubComponentType.ACTIVITY -> action = buildActivityFilterAction(envelope)
+            StubComponentType.SERVICE -> action = buildServiceFilterAction(envelope)
+            StubComponentType.PROVIDER -> Unit
         }
         putExtra(StubIntentRewriter.EXTRA_SLOT_INDEX, envelope.slotIndex)
         putExtra(StubIntentRewriter.EXTRA_COMPONENT_TYPE, envelope.componentType.name)
@@ -148,10 +150,14 @@ object AndroidIntentCarrierBridge : IntentCarrierBridge {
         val targetClass: String,
     )
 
+    internal fun buildActivityFilterAction(envelope: StubIntentEnvelope): String =
+        "$ACTIVITY_FILTER_ACTION_PREFIX${envelope.targetPackageName}/${envelope.targetClassName}"
+
     internal fun buildServiceFilterAction(envelope: StubIntentEnvelope): String {
         val base = "$SERVICE_FILTER_ACTION_PREFIX${envelope.targetPackageName}/${envelope.targetClassName}"
         return if (envelope.action.isNullOrBlank()) base else "$base:${envelope.action}"
     }
 
+    private const val ACTIVITY_FILTER_ACTION_PREFIX = "com.modlab.sandbox.stub.ACTIVITY:"
     private const val SERVICE_FILTER_ACTION_PREFIX = "com.modlab.sandbox.stub.SERVICE:"
 }

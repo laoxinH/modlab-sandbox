@@ -270,6 +270,10 @@ void OnSeccompVirtualFdClosed(int fd) noexcept {
     }
 }
 
+SeccompProcKind LookupSeccompVirtualFd(int fd) noexcept {
+    return LookupSeccompVfd(fd);
+}
+
 int VirtualizeProcFdAsyncSafe(const SeccompFlatSnapshot& snap, int real_fd, SeccompProcKind kind) noexcept {
     if (kind == SeccompProcKind::kNone) return real_fd;
     const int vfd = CreateAsyncVirtualFd(snap);

@@ -117,6 +117,13 @@ int ProcVirtualizer::SetProcessShortName(std::string_view name) noexcept {
     return kStatusOk;
 }
 
+int ProcVirtualizer::SetProcessDumpable(bool dumpable) noexcept {
+    if (prctl(PR_SET_DUMPABLE, dumpable ? 1L : 0L, 0, 0, 0) != 0) {
+        return errno > 0 ? -errno : kStatusRuleSyncFailed;
+    }
+    return kStatusOk;
+}
+
 bool ProcVirtualizer::IsEnabled() const noexcept {
     return stealth_enabled_.load(std::memory_order_acquire);
 }
@@ -275,6 +282,12 @@ ssize_t ProcVirtualizer::RewriteReadlinkResult(
                 auto it = virtual_fds_.find(queried_fd);
                 if (it != virtual_fds_.end()) {
                     kind = it->second;
+                }
+            }
+            if (kind == ProcFileKind::kNone) {
+                const SeccompProcKind sc_kind = LookupSeccompVirtualFd(queried_fd);
+                if (sc_kind != SeccompProcKind::kNone) {
+                    kind = static_cast<ProcFileKind>(static_cast<std::uint8_t>(sc_kind));
                 }
             }
             if (kind != ProcFileKind::kNone) {

@@ -20,6 +20,7 @@ import java.lang.ref.WeakReference
 import java.util.Collections
 import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
 /**
@@ -31,6 +32,7 @@ import java.util.concurrent.atomic.AtomicReference
  */
 object GuestTaskDescriptionPatcher {
     const val TASK_ICON_SIZE_PX = SandboxIconBadgeRenderer.DEFAULT_OUTPUT_SIZE_PX
+    internal const val LAST_ACTIVITY_EXIT_DEBOUNCE_MS = 500L
     private const val ICON_DECODE_THREAD_NAME = "modlab-task-icon-decode"
     private val reflector = HiddenApiReflector()
 
@@ -64,6 +66,9 @@ object GuestTaskDescriptionPatcher {
         cachedIconLookup: (String, IconBadgePolicy, Int) -> Bitmap? = SandboxIconMemoryCache.shared::get,
         asyncIconLoader: (String, IconBadgePolicy, Int) -> Bitmap? = SandboxIconMemoryCache.shared::getOrLoad,
         mainThreadPoster: (Runnable) -> Unit = { Handler(Looper.getMainLooper()).post(it) },
+        delayedMainThreadPoster: (Long, Runnable) -> Unit = { delayMs, runnable ->
+            Handler(Looper.getMainLooper()).postDelayed(runnable, delayMs)
+        },
         taskDescriptionApplier: (Activity, String, Bitmap?) -> Unit = ::applyTaskDescription,
     ) {
         protectedLabel = label
@@ -76,14 +81,17 @@ object GuestTaskDescriptionPatcher {
         )
         val iconState = AsyncTaskIconState(label, iconPath, badgePolicy, hooks).apply { scheduleAsyncDecodeIfNeeded() }
         val activeActivities = Collections.synchronizedSet(mutableSetOf<Int>())
+        val activityGeneration = AtomicLong(0L)
         val firstFrameNotified = AtomicBoolean(false)
         application.registerActivityLifecycleCallbacks(
             createLifecycleCallbacks(
                 iconState = iconState,
                 activeActivities = activeActivities,
+                activityGeneration = activityGeneration,
                 onLastActivityFinished = onLastActivityFinished,
                 onFirstFrameRendered = onFirstFrameRendered,
                 firstFrameNotified = firstFrameNotified,
+                delayedMainThreadPoster = delayedMainThreadPoster,
             ),
         )
     }
@@ -91,11 +99,14 @@ object GuestTaskDescriptionPatcher {
     private fun createLifecycleCallbacks(
         iconState: AsyncTaskIconState,
         activeActivities: MutableSet<Int>,
+        activityGeneration: AtomicLong,
         onLastActivityFinished: (() -> Unit)?,
         onFirstFrameRendered: (() -> Unit)?,
         firstFrameNotified: AtomicBoolean,
+        delayedMainThreadPoster: (Long, Runnable) -> Unit,
     ): Application.ActivityLifecycleCallbacks = object : Application.ActivityLifecycleCallbacks {
         override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {
+            activityGeneration.incrementAndGet()
             activeActivities.add(System.identityHashCode(activity))
             iconState.applyToActivity(activity)
         }
@@ -118,7 +129,15 @@ object GuestTaskDescriptionPatcher {
         override fun onActivityDestroyed(activity: Activity) {
             activeActivities.remove(System.identityHashCode(activity))
             if (onLastActivityFinished != null && shouldNotifyLastActivityExit(activity, activeActivities)) {
-                onLastActivityFinished()
+                val destroyedGen = activityGeneration.get()
+                delayedMainThreadPoster(
+                    LAST_ACTIVITY_EXIT_DEBOUNCE_MS,
+                    Runnable {
+                        if (activeActivities.isEmpty() && activityGeneration.get() == destroyedGen) {
+                            onLastActivityFinished()
+                        }
+                    },
+                )
             }
         }
     }

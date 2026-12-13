@@ -253,4 +253,51 @@ class GuestTaskDescriptionPatcherTest {
         assertEquals(1, appliedCalls.size)
         assertSame(cachedBitmap, appliedCalls[0].second)
     }
+
+    @Test
+    fun `onLastActivityFinished debounces splash transition and cancels if next activity starts`() {
+        val callbacksSlot = slot<Application.ActivityLifecycleCallbacks>()
+        val application = mockk<Application>(relaxed = true)
+        every { application.registerActivityLifecycleCallbacks(capture(callbacksSlot)) } returns Unit
+
+        val splash = mockk<Activity>(relaxed = true)
+        every { splash.isFinishing } returns true
+        every { splash.isChangingConfigurations } returns false
+        every { splash.isTaskRoot } returns true
+
+        val home = mockk<Activity>(relaxed = true)
+        every { home.isFinishing } returns true
+        every { home.isChangingConfigurations } returns false
+        every { home.isTaskRoot } returns true
+
+        val delayedTasks = mutableListOf<Pair<Long, Runnable>>()
+        var exitReports = 0
+
+        GuestTaskDescriptionPatcher.installTaskDescriptionPatcher(
+            application = application,
+            label = "Guest",
+            iconPath = null,
+            badgePolicy = IconBadgePolicy(),
+            onLastActivityFinished = { exitReports++ },
+            delayedMainThreadPoster = { delayMs, runnable -> delayedTasks.add(delayMs to runnable) },
+            taskDescriptionApplier = { _, _, _ -> },
+        )
+
+        callbacksSlot.captured.onActivityCreated(splash, null)
+        callbacksSlot.captured.onActivityDestroyed(splash)
+        assertEquals(0, exitReports)
+        assertEquals(1, delayedTasks.size)
+        assertEquals(GuestTaskDescriptionPatcher.LAST_ACTIVITY_EXIT_DEBOUNCE_MS, delayedTasks[0].first)
+
+        // Next activity launches before debounce expires -> pending exit notification is cancelled
+        callbacksSlot.captured.onActivityCreated(home, null)
+        delayedTasks.removeFirst().second.run()
+        assertEquals(0, exitReports)
+
+        // When home truly finishes with no successor, debounce fires and reports exit once
+        callbacksSlot.captured.onActivityDestroyed(home)
+        assertEquals(1, delayedTasks.size)
+        delayedTasks.removeFirst().second.run()
+        assertEquals(1, exitReports)
+    }
 }

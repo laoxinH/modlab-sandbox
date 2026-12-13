@@ -1,5 +1,6 @@
 package com.modlab.sandbox.engine.sandbox.bootstrap
 
+import android.content.pm.ApplicationInfo
 import com.modlab.sandbox.core.common.HiddenApiBridge
 import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.engine.nativeio.IoRedirectRule
@@ -31,6 +32,8 @@ interface NativeIoEngineClient {
 
     fun setProcessShortName(name: String): AppResult<Unit> = AppResult.Success(Unit)
 
+    fun setProcessDumpable(dumpable: Boolean): AppResult<Unit> = AppResult.Success(Unit)
+
     fun installSeccompHook(guestCmdline: String, debug: Boolean = false): AppResult<Unit> = AppResult.Success(Unit)
 
     fun status(): NativeIoStatus
@@ -49,6 +52,8 @@ object DefaultNativeIoEngineClient : NativeIoEngineClient {
     override fun clearProcStealth(): AppResult<Unit> = NativeIoBridge.clearProcStealth()
 
     override fun setProcessShortName(name: String): AppResult<Unit> = NativeIoBridge.setProcessShortName(name)
+
+    override fun setProcessDumpable(dumpable: Boolean): AppResult<Unit> = NativeIoBridge.setProcessDumpable(dumpable)
 
     override fun installSeccompHook(guestCmdline: String, debug: Boolean): AppResult<Unit> =
         NativeIoBridge.installSeccompHook(guestCmdline, debug)
@@ -157,6 +162,11 @@ class DefaultNativeIoBootstrapStep(private val nativeIoClient: NativeIoEngineCli
             is AppResult.Failure -> enableResult
 
             is AppResult.Success -> {
+                if ((request.packageRecord.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
+                    // Align Linux mm_dumpable with Android Zygote for debuggable guests so /proc/self/mem
+                    // permissions match a native debuggable app process; best-effort degradation on failure.
+                    nativeIoClient.setProcessDumpable(true)
+                }
                 if (request.stealthPolicy.isRawSyscallInterceptionActive) {
                     // Strictly opt-in per-app seccomp-bpf + SIGSYS hook; graceful degrade on failure.
                     nativeIoClient.installSeccompHook(request.resolvedProcessName, request.debugNativeIo)

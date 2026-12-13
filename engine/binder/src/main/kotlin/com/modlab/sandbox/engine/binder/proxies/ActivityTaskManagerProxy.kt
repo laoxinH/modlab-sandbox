@@ -20,6 +20,9 @@ import com.modlab.sandbox.engine.binder.ServiceManagerHook
  */
 fun interface ActivityStartIntentDelegate {
     fun rewriteStartIntent(methodName: String, intent: Intent): Intent?
+
+    fun rewriteStartIntent(methodName: String, intent: Intent, hasResultTo: Boolean): Intent? =
+        rewriteStartIntent(methodName, intent)
 }
 
 /**
@@ -105,32 +108,43 @@ class ActivityTaskManagerProxy(
     private fun interceptStartActivity(invocation: InvocationContext): Any? {
         val delegate = startIntentDelegate
         if (delegate != null) {
-            applyIntentDelegate(invocation.args, invocation.method.name, delegate)
+            val hasResultTo = invocation.args.any { it is IBinder }
+            applyIntentDelegate(invocation.args, invocation.method.name, delegate, hasResultTo)
         }
         invocation.rewriteArgs(RewriteOptions.PACKAGE_AND_ATTRIBUTION_ONLY)
         return invocation.proceed()
     }
 
-    private fun applyIntentDelegate(args: Array<Any?>, methodName: String, delegate: ActivityStartIntentDelegate) {
+    private fun applyIntentDelegate(
+        args: Array<Any?>,
+        methodName: String,
+        delegate: ActivityStartIntentDelegate,
+        hasResultTo: Boolean,
+    ) {
         for (index in args.indices) {
             when (val arg = args[index]) {
                 is Intent -> {
-                    val rewritten = delegate.rewriteStartIntent(methodName, arg)
+                    val rewritten = delegate.rewriteStartIntent(methodName, arg, hasResultTo)
                     if (rewritten != null) args[index] = rewritten
                 }
 
-                is Array<*> -> rewriteIntentArray(arg, methodName, delegate)
+                is Array<*> -> rewriteIntentArray(arg, methodName, delegate, hasResultTo)
             }
         }
     }
 
-    private fun rewriteIntentArray(array: Array<*>, methodName: String, delegate: ActivityStartIntentDelegate) {
+    private fun rewriteIntentArray(
+        array: Array<*>,
+        methodName: String,
+        delegate: ActivityStartIntentDelegate,
+        hasResultTo: Boolean,
+    ) {
         if (!array.isArrayOf<Intent>()) return
         @Suppress("UNCHECKED_CAST")
         val intents = array as Array<Intent?>
         for (index in intents.indices) {
             val item = intents[index] ?: continue
-            val rewritten = delegate.rewriteStartIntent(methodName, item)
+            val rewritten = delegate.rewriteStartIntent(methodName, item, hasResultTo)
             if (rewritten != null) intents[index] = rewritten
         }
     }

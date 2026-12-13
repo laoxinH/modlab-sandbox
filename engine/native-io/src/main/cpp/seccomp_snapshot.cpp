@@ -321,6 +321,8 @@ bool MatchProcPathAsyncSafe(
     const char* leaf = nullptr;
     if (std::memcmp(after_proc, "self/", 5) == 0) {
         leaf = after_proc + 5;
+    } else if (std::memcmp(after_proc, "thread-self/", 12) == 0) {
+        leaf = after_proc + 12;
     } else {
         const char* slash = std::strchr(after_proc, '/');
         if (slash == nullptr || slash == after_proc) {
@@ -336,6 +338,16 @@ bool MatchProcPathAsyncSafe(
             return false;
         }
         leaf = slash + 1;
+    }
+    if (std::memcmp(leaf, "task/", 5) == 0) {
+        const char* tid_start = leaf + 5;
+        const char* tid_slash = std::strchr(tid_start, '/');
+        int parsed_tid = -1;
+        if (tid_slash != nullptr &&
+            ParsePositiveInt(tid_start, static_cast<std::size_t>(tid_slash - tid_start), parsed_tid) &&
+            parsed_tid > 0) {
+            leaf = tid_slash + 1;
+        }
     }
     out_kind = ClassifyProcLeaf(leaf, std::strlen(leaf));
     return out_kind != SeccompProcKind::kNone;

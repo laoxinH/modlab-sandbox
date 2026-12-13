@@ -160,4 +160,32 @@ class StubIntentRewriterTest {
         )
         assertEquals("com.modlab.sandbox.stub.SERVICE:tv.danmaku.bili/com.bilibili.player.PlayerCoreServiceV2", actionB)
     }
+
+    @Test
+    fun `strips outer NEW_TASK when requested and builds unique activity filter actions`() {
+        val carrier = FakeIntentCarrierBridge()
+        val rewriter = StubIntentRewriter(hostPackageName = "com.modlab.sandbox", carrier = carrier)
+        val guestIntent = mockk<Intent>(relaxed = true)
+        carrier.registerIntent(
+            intent = guestIntent,
+            pkg = "com.example.browser",
+            cls = "com.example.browser.HomeActivity",
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION,
+        )
+
+        val stripped = rewriter.rewriteActivityIntent(
+            targetIntent = guestIntent,
+            slotIndex = 0,
+            stripOuterNewTask = true,
+        )
+        val unwrapped = (rewriter.unwrapStubIntent((stripped as AppResult.Success).data) as AppResult.Success).data
+        assertEquals(Intent.FLAG_ACTIVITY_NO_ANIMATION, unwrapped.envelope.flags)
+
+        val actA = AndroidIntentCarrierBridge.buildActivityFilterAction(
+            unwrapped.envelope.copy(targetClassName = "com.example.browser.SplashActivity"),
+        )
+        val actB = AndroidIntentCarrierBridge.buildActivityFilterAction(unwrapped.envelope)
+        assertEquals("com.modlab.sandbox.stub.ACTIVITY:com.example.browser/com.example.browser.SplashActivity", actA)
+        assertEquals("com.modlab.sandbox.stub.ACTIVITY:com.example.browser/com.example.browser.HomeActivity", actB)
+    }
 }

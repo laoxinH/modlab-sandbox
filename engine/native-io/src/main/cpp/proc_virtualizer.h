@@ -48,6 +48,7 @@ public:
     int Configure(ProcStealthSnapshot config) noexcept;
     void Clear() noexcept;
     int SetProcessShortName(std::string_view name) noexcept;
+    int SetProcessDumpable(bool dumpable) noexcept;
 
     bool IsEnabled() const noexcept;
     bool MatchProcFile(const char* path, ProcFileKind& out_kind) const noexcept;

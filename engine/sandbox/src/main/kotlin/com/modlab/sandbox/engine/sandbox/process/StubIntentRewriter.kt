@@ -73,6 +73,7 @@ class StubIntentRewriter(
         isTranslucent: Boolean = false,
         screenOrientation: Int = VirtualComponentRecord.SCREEN_ORIENTATION_UNSPECIFIED,
         stripOuterSingleTop: Boolean = false,
+        stripOuterNewTask: Boolean = false,
     ): AppResult<Intent> = rewriteComponentIntent(
         targetIntent = targetIntent,
         slotIndex = slotIndex,
@@ -83,6 +84,7 @@ class StubIntentRewriter(
         isTranslucent = isTranslucent,
         screenOrientation = screenOrientation,
         stripOuterSingleTop = stripOuterSingleTop,
+        stripOuterNewTask = stripOuterNewTask,
     )
 
     fun rewriteServiceIntent(
@@ -169,6 +171,7 @@ class StubIntentRewriter(
         isTranslucent: Boolean = false,
         screenOrientation: Int = VirtualComponentRecord.SCREEN_ORIENTATION_UNSPECIFIED,
         stripOuterSingleTop: Boolean = false,
+        stripOuterNewTask: Boolean = false,
     ): AppResult<Intent> {
         val componentPair = carrier.readTargetComponent(targetIntent)
         val resolvedPkg = targetPackageName ?: componentPair?.first.orEmpty()
@@ -178,10 +181,12 @@ class StubIntentRewriter(
 
         val stubClass = resolveStubClassName(componentType, slotIndex, isTranslucent, screenOrientation)
         val rawFlags = carrier.readFlags(targetIntent)
-        val outerFlags = if (stripOuterSingleTop) {
-            rawFlags and Intent.FLAG_ACTIVITY_SINGLE_TOP.inv()
-        } else {
-            rawFlags
+        var outerFlags = rawFlags
+        if (stripOuterSingleTop) {
+            outerFlags = outerFlags and Intent.FLAG_ACTIVITY_SINGLE_TOP.inv()
+        }
+        if (stripOuterNewTask) {
+            outerFlags = outerFlags and Intent.FLAG_ACTIVITY_NEW_TASK.inv()
         }
         val envelope = StubIntentEnvelope(
             slotIndex = slotIndex,
