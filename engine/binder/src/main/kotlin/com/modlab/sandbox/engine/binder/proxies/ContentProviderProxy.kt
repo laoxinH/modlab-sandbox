@@ -57,9 +57,14 @@ class ContentProviderProxy(
     }
 
     /**
-     * Marks this factory proxy active so `ActivityManagerProxy` can wrap `IContentProvider` handles on demand.
+     * Marks this factory proxy active and sweeps any pre-cached `IContentProvider` handles in
+     * `android.provider.Settings` and `ActivityThread.mProviderMap` so early framework calls
+     * (e.g. `PhoneWindow.<init>` -> `Settings.Global.getInt`) route through this proxy.
      */
-    override fun install(): BinderHookResult = markInstalled()
+    override fun install(): BinderHookResult {
+        CachedContentProviderPatcher.patchAll(this, binderContext.hostPackageName)
+        return markInstalled()
+    }
 
     /**
      * Wraps a concrete `IContentProvider` instance in an isolated dynamic proxy sharing this
