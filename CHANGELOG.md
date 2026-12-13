@@ -6,6 +6,24 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [1.0.1] - 2026-12-13
+
+### Added
+- **Dual-Layer Generic Guest Screen-Orientation Support**:
+  - Generated frame-0 landscape stubs (`StubLandscapeActivity$P0..P15`, `android:screenOrientation="sensorLandscape"`, `android:hardwareAccelerated="true"`, `colorMode` in `configChanges`, and `windowLayoutInDisplayCutoutMode=shortEdges`) in `StubManifestGeneratorPlugin` and `engine:sandbox`.
+  - Updated `StubIntentRewriter`, `GuestLaunchOrchestrator`, and `GuestSlotProcessRouter` to route guest Activities by priority (`translucent > landscape > standard`), eliminating portrait startup flashes and Unity/UE surface recreations.
+  - Added `GuestActivityOrientationPatcher` (`onActivityPreCreated`) to synchronize exact Manifest `screenOrientation` values at runtime (skipping `UNSPECIFIED`, catching API 26–37 translucent `IllegalStateException`, and leaving guest `setRequestedOrientation()` unobstructed).
+- **Explicit `Android/obb/<pkg>` Redirection**: Wired `guestExternalObbDir` through `SandboxPathLayout`, `SandboxIoRuleBuilder`, and `StealthProcRuleBuilder` reverse-`readlink` mappings for large-asset games.
+
+### Fixed
+- **POSIX `remove()` PLT Hook (`SharedPreferences` Persistence under Virtual `dataDir`)**: Added `HookRemove` (`"remove"`, expanding core POSIX hooks from 33 to 34) in `engine:native-io` (`posix_io_callbacks.cpp`). Previously, `java.io.File.delete()` / `Os.remove()` called libc `remove()` directly when `SharedPreferencesImpl.writeToFile()` cleaned up `*.xml.bak`, leaving stale backups that rolled back saved preferences (such as accepted privacy agreements in Coolapk) on every cold launch.
+- **Concurrent `dlopen` RELRO TOCTOU `SIGSEGV` in `ElfGotPatcher`**: Lazily snapshots `/proc/self/maps` inside `OnLoadedElf` while `dl_iterate_phdr` holds `linker64`'s `g_dl_mutex` and confirms page writeability via `mprotect` in `WriteSlotWithExactProtRestore` before atomic GOT writes, eliminating write-permission faults during parallel native library loading.
+
+### Changed
+- Bumped `ModLabVersion` (`1.0.1` / `versionCode = 101`), `app` `versionName`, `sdk:hook-dsl` Maven version (`com.modlab.sandbox:hook-dsl:1.0.1`), and updated `docs/COMPATIBILITY_REPORT.md` with Arknights `v2.8.01` auto-landscape verification and Coolapk persistence regression results.
+
+---
+
 ## [1.0.0] - 2026-12-13
 
 ### Added

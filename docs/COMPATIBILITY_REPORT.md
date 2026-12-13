@@ -196,3 +196,16 @@
   - **PASS — 迅雷（`com.xunlei.downloadprovider`，单应用隐身 ON）**：突破 SecNeo `libDexHelper.so` 与 React Native `SoLoader`，稳定进入 `MainTabActivity` / `LoginDlgActivity` 首页，0 崩溃。
   - **PASS — 示例 Demo（`samples:guest-demo` + `samples:module-template` / `samples:xposed-demo-module`）**：`libxposed API 102` + `IXposedService` 自动激活与跨进程 `RemotePreferences` 闭环全绿。
   - **已知边界 — 网易云音乐（`com.netease.cloudmusic`，单应用隐身 ON）**：已突破易盾一阶段解壳并进入 `TinkerLoader` 与 `Tinker.DefaultAppLike.onCreate()`；约 1.1s 后由 `libnesec.so` 映射的 4KB 匿名可执行 shellcode 在无新增文件/proc syscall 下触发 `exit_group(28)`。基于 Android 15–17+ 跨版本稳定性原则，`main` 主线不修改 `linker64` 私有 `soinfo` 结构，明确作为无 Root 架构下的商业加固已知边界。
+
+---
+
+### `v1.0.1` 通用屏幕方向、横屏游戏就绪与底层持久化/并发修复验收（2026-12-13）
+
+- **核心新增与通用修复**：
+  - **双层通用屏幕方向与游戏就绪**：`StubManifestGeneratorPlugin` 新增 `StubLandscapeActivity$P0..P15`（`sensorLandscape` + `hardwareAccelerated="true"` + `colorMode` `configChanges`）与 `shortEdges` 刘海屏主题；`StubIntentRewriter` 按 `translucent > landscape > standard` 路由；`GuestActivityOrientationPatcher` 在 `onActivityPreCreated` 精确同步 Manifest 方向且不阻断运行时 `setRequestedOrientation()`；显式补齐 `Android/obb/<pkg>` 双向路径映射。
+  - **修复酷安等虚拟 `dataDir` 应用配置重启回滚（`HookRemove`）**：在 `posix_io_callbacks.cpp` 补齐 libc `remove()` PLT Hook（核心 POSIX 钩子 33 → 34），解决 `java.io.File.delete()` 无法清理 `SharedPreferencesImpl` 的 `*.xml.bak` 备份文件导致每次冷启被回滚到初始备份的通用缺陷。
+  - **修复 `ElfGotPatcher` 并发 `dlopen` RELRO TOCTOU `SIGSEGV`**：改为在 `dl_iterate_phdr` 持有 `linker64` `g_dl_mutex` 期间懒快照 `/proc/self/maps`，并在 `WriteSlotWithExactProtRestore` 写 GOT 前始终通过 `mprotect` 确认可写权限后按原始权限精确恢复。
+- **Android 17（Pixel 10 Pro XL / SDK 37）R8 `releaseVerify` 实机验证**：
+  - **PASS — 明日方舟（`com.hypergryph.arknights` v2.8.01）**：自动路由至 `StubLandscapeActivity$P0`（`com.u8.sdk.U8UnityContext`，`mLastOrientation=0` / `ROTATION_90`），第 0 帧自动横屏、Unity 3D 与资源加载/下载弹窗清晰全屏、刘海区无拉伸裁剪、0 崩溃。
+  - **PASS — 酷安（`com.coolapk.market`，单应用隐身 ON）**：修复 `HookRemove` 后同意隐私协议并执行 `am force-stop` 重启验证，隐私协议**不再复现**，直达头条首页与图片流，0 崩溃。
+  - **PASS — 哔哩哔哩（`tv.danmaku.bili`）& 迅雷（`com.xunlei.downloadprovider`）**：并发 RELRO 修复后冷启 `MainActivityV2` / `StoryVideoActivity` / `UnitedBizDetailsActivity` 与 `MainTabActivity` 全程 0 崩溃。
