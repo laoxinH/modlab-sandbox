@@ -194,6 +194,7 @@ internal class GuestLaunchOrchestrator(
             targetClassName = targetComponent.className,
             userId = pkgRecord.userId,
             isTranslucent = targetComponent.isTranslucent,
+            screenOrientation = targetComponent.screenOrientation,
         )
         if (rewriteResult is AppResult.Failure) {
             rollbackAllocation(allocation)

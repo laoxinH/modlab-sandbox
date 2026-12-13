@@ -115,4 +115,35 @@ class SandboxIoRuleBuilderTest {
         assertEquals("/data/data/com.a", snapshot.rules.last().sourcePrefix)
         assertTrue(snapshot.sandboxRoots.containsAll(setOf("/sandbox", "/sandbox/a", "/sandbox/a_sub")))
     }
+
+    @Test
+    fun `forGuestApp redirects external Android obb paths across sdcard and storage aliases`() {
+        val config = SandboxIoConfig(
+            guestPackageName = "com.example.game",
+            sandboxRootDir = "/data/user/0/com.modlab.sandbox/files/modlab_sandbox",
+            guestDataDir = "/data/user/0/com.modlab.sandbox/files/modlab_sandbox/users/0/data/com.example.game",
+            guestExternalDataDir =
+            "/data/user/0/com.modlab.sandbox/files/modlab_sandbox/users/0/external/Android/data/com.example.game",
+            guestExternalObbDir =
+            "/data/user/0/com.modlab.sandbox/files/modlab_sandbox/users/0/external/Android/obb/com.example.game",
+            guestExternalStorageDir = "/data/user/0/com.modlab.sandbox/files/modlab_sandbox/users/0/external",
+            userId = 0,
+        )
+
+        val result = SandboxIoRuleBuilder.forGuestApp(config)
+        val snapshot = assertInstanceOf(AppResult.Success::class.java, result).data as IoRuleSnapshot
+        val matcher = IoPathMatcher(snapshot)
+
+        val expectedObb =
+            "/data/user/0/com.modlab.sandbox/files/modlab_sandbox/users/0/external/Android/obb/com.example.game/main.1.obb"
+        assertEquals(
+            expectedObb,
+            matcher.resolve("/storage/emulated/0/Android/obb/com.example.game/main.1.obb"),
+        )
+        assertEquals(expectedObb, matcher.resolve("/sdcard/Android/obb/com.example.game/main.1.obb"))
+        assertEquals(
+            expectedObb,
+            matcher.resolve("/storage/self/primary/Android/obb/com.example.game/main.1.obb"),
+        )
+    }
 }

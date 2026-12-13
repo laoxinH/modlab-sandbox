@@ -41,7 +41,7 @@ struct RecordedPatch {
 
 struct IterateContext {
     const std::vector<GotHookEntry>* entries;
-    const std::vector<MemoryRegion>* regions;
+    std::vector<MemoryRegion>* regions;
     std::unordered_set<std::uint64_t>* seen_libraries;
     std::vector<RecordedPatch>* newly_patched;
     std::size_t page_size;
@@ -275,6 +275,14 @@ int OnLoadedElf(struct dl_phdr_info* info, std::size_t /*size*/, void* data) {
     if (!ExtractDynamicRelocInfo(info, reloc_info)) {
         return 0;
     }
+    // Snapshot /proc/self/maps while dl_iterate_phdr holds linker64's g_dl_mutex so concurrent dlopen RELRO
+    // protection cannot race ahead of our permission lookup.
+    if (ctx->regions->empty()) {
+        *ctx->regions = ReadProcessMemoryMaps();
+        if (ctx->regions->empty()) {
+            return 0;
+        }
+    }
     int patched = 0;
     if (reloc_info.jmprel != nullptr && reloc_info.jmprel_count > 0) {
         patched += PatchRelaTable(
@@ -323,11 +331,7 @@ GotPatchStats ElfGotPatcher::PatchInternalLocked(
         return {};
     }
     const std::size_t page_size = QuerySystemPageSize();
-    const std::vector<MemoryRegion> regions = ReadProcessMemoryMaps();
-    if (regions.empty()) {
-        return {};
-    }
-
+    std::vector<MemoryRegion> regions;
     std::vector<RecordedPatch> newly_patched;
     IterateContext ctx{&entries, &regions, &seen_libraries_, &newly_patched, page_size, only_new, library_filter, {}};
     dl_iterate_phdr(&OnLoadedElf, &ctx);

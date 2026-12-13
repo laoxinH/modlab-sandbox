@@ -144,11 +144,6 @@ bool WriteSlotWithExactProtRestore(
     }
 
     const int orig_prot = region->prot;
-    if ((orig_prot & PROT_WRITE) != 0) {
-        __atomic_store_n(slot, new_value, __ATOMIC_RELEASE);
-        return true;
-    }
-
     const std::uintptr_t page_start = addr & ~(page_size - 1U);
     const std::uintptr_t page_end = (addr + sizeof(void*) + page_size - 1U) & ~(page_size - 1U);
     if (page_start < region->start || page_end > region->end) {
@@ -157,11 +152,14 @@ bool WriteSlotWithExactProtRestore(
     const std::size_t protect_len = static_cast<std::size_t>(page_end - page_start);
     const int temp_prot = orig_prot | PROT_READ | PROT_WRITE;
 
+    // Always confirm write permission via mprotect before writing so a concurrent RELRO transition cannot SIGSEGV.
     if (mprotect(reinterpret_cast<void*>(page_start), protect_len, temp_prot) != 0) {
         return false;
     }
     __atomic_store_n(slot, new_value, __ATOMIC_RELEASE);
-    mprotect(reinterpret_cast<void*>(page_start), protect_len, orig_prot);
+    if ((orig_prot & PROT_WRITE) == 0) {
+        mprotect(reinterpret_cast<void*>(page_start), protect_len, orig_prot);
+    }
     return true;
 }
 

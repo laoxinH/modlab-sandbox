@@ -65,12 +65,14 @@ object StealthProcRuleBuilder {
         val dataDir = "$userRoot/data/$guestPackageName"
         val deDataDir = "$userRoot/data_de/$guestPackageName"
         val externalDataDir = "$userRoot/external/Android/data/$guestPackageName"
+        val externalObbDir = "$userRoot/external/Android/obb/$guestPackageName"
         val cacheDir = "$userRoot/cache/$guestPackageName"
 
         val virtualLibDir = "$effectiveVirtualCodeDir/lib/arm64"
         val guestStandardDataDir = "/data/user/0/$guestPackageName"
         val guestStandardDeDataDir = "/data/user_de/0/$guestPackageName"
         val guestStandardExternalDataDir = "/storage/emulated/0/Android/data/$guestPackageName"
+        val guestStandardExternalObbDir = "/storage/emulated/0/Android/obb/$guestPackageName"
 
         val basePathRewrites = listOf(
             appDir to effectiveVirtualCodeDir,
@@ -81,6 +83,7 @@ object StealthProcRuleBuilder {
             dataDir to guestStandardDataDir,
             deDataDir to guestStandardDeDataDir,
             externalDataDir to guestStandardExternalDataDir,
+            externalObbDir to guestStandardExternalObbDir,
             appDir to effectiveVirtualCodeDir,
             nativeLibDir to virtualLibDir,
         )

@@ -213,6 +213,13 @@ int HookUnlink(const char* path) {
     return CallOriginal(&HookUnlink, target);
 }
 
+int HookRemove(const char* path) {
+    PltCallScope scope(__builtin_return_address(0));
+    ResolvedPath resolved;
+    const char* target = GetPathRedirector().Redirect(path, resolved);
+    return CallOriginal(&HookRemove, target);
+}
+
 int HookRmdir(const char* path) {
     PltCallScope scope(__builtin_return_address(0));
     ResolvedPath resolved;
@@ -349,6 +356,7 @@ const std::array<SymbolHookSpec, kPosixHookSpecCount> kHookSpecs{{
     {"statvfs", reinterpret_cast<void*>(&HookStatvfs)},
     {"statvfs64", reinterpret_cast<void*>(&HookStatvfs64)},
     {"unlink", reinterpret_cast<void*>(&HookUnlink)},
+    {"remove", reinterpret_cast<void*>(&HookRemove)},
     {"rmdir", reinterpret_cast<void*>(&HookRmdir)},
     {"unlinkat", reinterpret_cast<void*>(&HookUnlinkat)},
     {"rename", reinterpret_cast<void*>(&HookRename)},

@@ -27,6 +27,9 @@ abstract class GenerateStubManifestTask : DefaultTask() {
             appendLine("""<manifest xmlns:android="http://schemas.android.com/apk/res/android">""")
             appendLine("    <application>")
             appendLine("        <!-- Auto-generated 16 process slots (P0..P${slots - 1}) by StubManifestGeneratorPlugin -->")
+            val configChanges =
+                "mcc|mnc|locale|touchscreen|keyboard|keyboardHidden|navigation|orientation|" +
+                    "screenLayout|uiMode|screenSize|smallestScreenSize|fontScale|layoutDirection|density|colorMode"
             for (slot in 0 until slots) {
                 val proc = ":p$slot"
                 val slotLabel = "ModLab #${slot + 1}"
@@ -37,17 +40,30 @@ abstract class GenerateStubManifestTask : DefaultTask() {
                         """android:label="$slotLabel" """ +
                         """android:taskAffinity="$taskAffinity" """ +
                         """android:theme="@style/Theme.ModLab.StubLaunch" """ +
+                        """android:hardwareAccelerated="true" """ +
                         """android:excludeFromRecents="false" android:autoRemoveFromRecents="true" """ +
-                        """android:configChanges="mcc|mnc|locale|touchscreen|keyboard|keyboardHidden|navigation|orientation|screenLayout|uiMode|screenSize|smallestScreenSize|fontScale|layoutDirection|density" />""",
+                        """android:configChanges="$configChanges" />""",
+                )
+                appendLine(
+                    """        <activity android:name="com.modlab.sandbox.engine.sandbox.stub.StubLandscapeActivity${'$'}P$slot" """ +
+                        """android:exported="false" android:process="$proc" """ +
+                        """android:label="$slotLabel" """ +
+                        """android:taskAffinity="$taskAffinity" """ +
+                        """android:theme="@style/Theme.ModLab.StubLaunch" """ +
+                        """android:screenOrientation="sensorLandscape" """ +
+                        """android:hardwareAccelerated="true" """ +
+                        """android:excludeFromRecents="false" android:autoRemoveFromRecents="true" """ +
+                        """android:configChanges="$configChanges" />""",
                 )
                 appendLine(
                     """        <activity android:name="com.modlab.sandbox.engine.sandbox.stub.StubTranslucentActivity${'$'}P$slot" """ +
                         """android:exported="false" android:process="$proc" """ +
                         """android:label="$slotLabel" """ +
                         """android:taskAffinity="$taskAffinity" """ +
+                        """android:hardwareAccelerated="true" """ +
                         """android:excludeFromRecents="false" android:autoRemoveFromRecents="true" """ +
                         """android:theme="@android:style/Theme.Translucent.NoTitleBar" """ +
-                        """android:configChanges="mcc|mnc|locale|touchscreen|keyboard|keyboardHidden|navigation|orientation|screenLayout|uiMode|screenSize|smallestScreenSize|fontScale|layoutDirection|density" />""",
+                        """android:configChanges="$configChanges" />""",
                 )
                 appendLine(
                     """        <service android:name="com.modlab.sandbox.engine.sandbox.stub.StubService${'$'}P$slot" """ +

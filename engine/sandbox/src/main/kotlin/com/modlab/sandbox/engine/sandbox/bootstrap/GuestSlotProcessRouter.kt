@@ -250,6 +250,7 @@ internal class GuestSlotProcessRouter(
             targetClassName = resolved.className,
             userId = request.packageRecord.userId,
             isTranslucent = resolved.isTranslucent,
+            screenOrientation = resolved.screenOrientation,
             stripOuterSingleTop = stripOuterSingleTop,
         )
         return (rewritten as? AppResult.Success)?.data
@@ -318,6 +319,8 @@ internal class GuestSlotProcessRouter(
                     className = component.className,
                     processName = record?.processName ?: pkg,
                     isTranslucent = record?.isTranslucent == true,
+                    screenOrientation = record?.screenOrientation
+                        ?: VirtualComponentRecord.SCREEN_ORIENTATION_UNSPECIFIED,
                 )
             }
         } else {
@@ -327,6 +330,7 @@ internal class GuestSlotProcessRouter(
                     className = matched.className,
                     processName = matched.processName,
                     isTranslucent = matched.isTranslucent,
+                    screenOrientation = matched.screenOrientation,
                 )
             }
         }
@@ -367,6 +371,7 @@ internal class GuestSlotProcessRouter(
         val className: String,
         val processName: String,
         val isTranslucent: Boolean,
+        val screenOrientation: Int = VirtualComponentRecord.SCREEN_ORIENTATION_UNSPECIFIED,
     )
 
     companion object {

@@ -254,6 +254,11 @@ class DefaultGuestApplicationLauncher(
             hostUid = request.hostUid,
             reflector = reflector,
         )
+        GuestActivityOrientationPatcher.installOrientationSync(
+            application = application,
+            packageRecord = request.packageRecord,
+            reflector = reflector,
+        )
         GuestTaskDescriptionPatcher.installTaskDescriptionPatcher(
             application = application,
             label = GuestTaskDescriptionPatcher.formatTaskLabel(

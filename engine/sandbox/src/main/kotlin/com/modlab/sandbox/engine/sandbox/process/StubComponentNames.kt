@@ -13,6 +13,7 @@ object StubComponentNames {
 
     private const val STUB_PACKAGE = "com.modlab.sandbox.engine.sandbox.stub"
     private const val ACTIVITY_PREFIX = "$STUB_PACKAGE.StubActivity\$P"
+    private const val LANDSCAPE_ACTIVITY_PREFIX = "$STUB_PACKAGE.StubLandscapeActivity\$P"
     private const val TRANSLUCENT_ACTIVITY_PREFIX = "$STUB_PACKAGE.StubTranslucentActivity\$P"
     private const val SERVICE_PREFIX = "$STUB_PACKAGE.StubService\$P"
     private const val PROVIDER_PREFIX = "$STUB_PACKAGE.StubContentProvider\$P"
@@ -39,6 +40,8 @@ object StubComponentNames {
 
     fun stubActivityClassName(slotIndex: Int): String = "$ACTIVITY_PREFIX$slotIndex"
 
+    fun stubLandscapeActivityClassName(slotIndex: Int): String = "$LANDSCAPE_ACTIVITY_PREFIX$slotIndex"
+
     fun stubTranslucentActivityClassName(slotIndex: Int): String = "$TRANSLUCENT_ACTIVITY_PREFIX$slotIndex"
 
     fun stubServiceClassName(slotIndex: Int): String = "$SERVICE_PREFIX$slotIndex"
@@ -52,6 +55,7 @@ object StubComponentNames {
         if (className.isNullOrBlank()) return null
         val raw = when {
             className.startsWith(ACTIVITY_PREFIX) -> className.removePrefix(ACTIVITY_PREFIX)
+            className.startsWith(LANDSCAPE_ACTIVITY_PREFIX) -> className.removePrefix(LANDSCAPE_ACTIVITY_PREFIX)
             className.startsWith(TRANSLUCENT_ACTIVITY_PREFIX) -> className.removePrefix(TRANSLUCENT_ACTIVITY_PREFIX)
             className.startsWith(SERVICE_PREFIX) -> className.removePrefix(SERVICE_PREFIX)
             className.startsWith(PROVIDER_PREFIX) -> className.removePrefix(PROVIDER_PREFIX)
@@ -64,6 +68,7 @@ object StubComponentNames {
         if (className.isNullOrBlank()) return null
         val raw = when {
             className.startsWith(ACTIVITY_PREFIX) -> className.removePrefix(ACTIVITY_PREFIX)
+            className.startsWith(LANDSCAPE_ACTIVITY_PREFIX) -> className.removePrefix(LANDSCAPE_ACTIVITY_PREFIX)
             className.startsWith(TRANSLUCENT_ACTIVITY_PREFIX) -> className.removePrefix(TRANSLUCENT_ACTIVITY_PREFIX)
             else -> return null
         }

@@ -49,6 +49,7 @@ data class SandboxIoConfig(
     val guestDeDataDir: String? = null,
     val guestNativeLibDir: String? = null,
     val guestExternalDataDir: String? = null,
+    val guestExternalObbDir: String? = null,
     val guestExternalStorageDir: String? = null,
     val profilesDir: String? = null,
     val procCmdlineFile: String? = null,
