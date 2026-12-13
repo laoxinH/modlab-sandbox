@@ -131,7 +131,7 @@ class XposedLogSinkTest {
             logSink = { priority, tag, message, throwable ->
                 legacyLogs.add(RecordedLegacyLog(priority, tag, message, throwable))
             },
-            classLoaderFactory = { _, parent -> parent },
+            classLoaderFactory = { _, _, parent -> parent },
             moduleLogSink = { modulePkg, priority, tag, message, throwable ->
                 moduleLogs.add(RecordedModuleLog(modulePkg, priority, tag, message, throwable))
             },
@@ -165,7 +165,7 @@ class XposedLogSinkTest {
     fun `XposedRuntimeEngine supports attaching moduleLogSink via setModuleLogSink`() {
         val engine = XposedRuntimeEngine(
             backend = StubArtBackend(),
-            classLoaderFactory = { _, parent -> parent },
+            classLoaderFactory = { _, _, parent -> parent },
         )
         val lateLogs = mutableListOf<RecordedModuleLog>()
         engine.setModuleLogSink { modulePkg, priority, tag, message, throwable ->
@@ -189,7 +189,7 @@ class XposedLogSinkTest {
         val engine = XposedRuntimeEngine(
             backend = StubArtBackend(),
             faultListener = { ctorFaults.add(it) },
-            classLoaderFactory = { _, parent -> parent },
+            classLoaderFactory = { _, _, parent -> parent },
         )
         engine.setFaultListener { lateFaults.add(it) }
         assertInstanceOf(AppResult.Success::class.java, engine.initialize())

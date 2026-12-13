@@ -42,13 +42,10 @@ object SandboxShortcutPinHelper {
     fun buildShortcutId(packageName: String, userId: Int): String = "modlab_sandbox_${packageName}_u$userId"
 
     fun formatShortcutLabel(label: String, displayAlias: String?, userId: Int, fallbackPackage: String): String {
-        val base = label.trim().ifBlank { fallbackPackage.trim() }
         val normalizedAlias = displayAlias?.trim()?.takeIf { it.isNotEmpty() }
-        return when {
-            normalizedAlias != null -> "$base ($normalizedAlias)"
-            userId > VirtualApp.DEFAULT_USER_ID -> "$base (分身 $userId)"
-            else -> base
-        }
+        if (normalizedAlias != null) return normalizedAlias
+        val base = label.trim().ifBlank { fallbackPackage.trim() }
+        return if (userId > VirtualApp.DEFAULT_USER_ID) "$base (分身 $userId)" else base
     }
 
     fun requestPinShortcut(context: Context, app: VirtualApp, badgePolicy: IconBadgePolicy): AppResult<Unit> {

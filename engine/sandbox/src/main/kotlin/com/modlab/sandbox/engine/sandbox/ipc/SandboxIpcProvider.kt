@@ -14,22 +14,28 @@ import kotlinx.coroutines.runBlocking
  * [GuestLaunchBundle] configs and report slot PID heartbeats & bootstrap telemetry back to the host.
  */
 class SandboxIpcProvider : ContentProvider() {
+    private val handlers: Map<String, (SandboxHostIpcBridge, Bundle?) -> Bundle> = mapOf(
+        SandboxIpcContract.METHOD_FETCH_LAUNCH_CONFIG to ::handleFetchConfig,
+        SandboxIpcContract.METHOD_REPORT_SLOT_HEARTBEAT to ::handleHeartbeat,
+        SandboxIpcContract.METHOD_REPORT_SLOT_EXITED to ::handleSlotExited,
+        SandboxIpcContract.METHOD_REPORT_TELEMETRY to ::handleTelemetry,
+        SandboxIpcContract.METHOD_REPORT_CRASH_LOOP to ::handleCrashLoop,
+        SandboxIpcContract.METHOD_REPORT_XPOSED_LOGS to ::handleXposedLogs,
+        SandboxIpcContract.METHOD_RESOLVE_COMPONENT_SLOT to ::handleResolveComponentSlot,
+        SandboxIpcContract.METHOD_REPORT_LAUNCH_STAGE to ::handleLaunchStage,
+        SandboxIpcContract.METHOD_GET_XPOSED_SERVICE_BINDER to ::handleGetXposedServiceBinder,
+        SandboxIpcContract.METHOD_RESOLVE_PROVIDER_AUTHORITY to ::handleResolveProviderAuthority,
+        SandboxIpcContract.METHOD_FETCH_VIRTUAL_PACKAGE to ::handleFetchVirtualPackage,
+    )
+
     override fun onCreate(): Boolean = true
 
     override fun call(method: String, arg: String?, extras: Bundle?): Bundle {
         val bridge = SandboxHostBridgeRegistry.activeBridge
             ?: return errorBundle(CODE_BRIDGE_UNAVAILABLE, "Host SandboxHostIpcBridge is not registered yet")
-
-        return when (method) {
-            SandboxIpcContract.METHOD_FETCH_LAUNCH_CONFIG -> handleFetchConfig(bridge, extras)
-            SandboxIpcContract.METHOD_REPORT_SLOT_HEARTBEAT -> handleHeartbeat(bridge, extras)
-            SandboxIpcContract.METHOD_REPORT_SLOT_EXITED -> handleSlotExited(bridge, extras)
-            SandboxIpcContract.METHOD_REPORT_TELEMETRY -> handleTelemetry(bridge, extras)
-            SandboxIpcContract.METHOD_REPORT_CRASH_LOOP -> handleCrashLoop(bridge, extras)
-            SandboxIpcContract.METHOD_REPORT_XPOSED_LOGS -> handleXposedLogs(bridge, extras)
-            SandboxIpcContract.METHOD_RESOLVE_COMPONENT_SLOT -> handleResolveComponentSlot(bridge, extras)
-            else -> errorBundle(CODE_UNKNOWN_METHOD, "Unsupported SandboxIpcProvider method: $method")
-        }
+        val handler = handlers[method]
+            ?: return errorBundle(CODE_UNKNOWN_METHOD, "Unsupported SandboxIpcProvider method: $method")
+        return handler(bridge, extras)
     }
 
     private fun handleFetchConfig(bridge: SandboxHostIpcBridge, extras: Bundle?): Bundle {
@@ -127,6 +133,70 @@ class SandboxIpcProvider : ContentProvider() {
         }
         val result = runBlocking { bridge.handleResolveComponentSlotJson(pkg, processName, userId) }
         return when (result) {
+            is AppResult.Success -> Bundle().apply {
+                putBoolean(SandboxIpcContract.KEY_OK, true)
+                putString(SandboxIpcContract.KEY_PAYLOAD_JSON, result.data)
+            }
+
+            is AppResult.Failure -> errorBundle(result.error.code, result.error.message)
+        }
+    }
+
+    private fun handleLaunchStage(bridge: SandboxHostIpcBridge, extras: Bundle?): Bundle {
+        val pkg = extras?.getString(SandboxIpcContract.KEY_PACKAGE_NAME).orEmpty()
+        val userId = extras?.getInt(SandboxIpcContract.KEY_USER_ID, VirtualApp.DEFAULT_USER_ID)
+            ?: VirtualApp.DEFAULT_USER_ID
+        val slotIndex = extras?.getInt(SandboxIpcContract.KEY_SLOT_INDEX, -1) ?: -1
+        val stageName = extras?.getString(SandboxIpcContract.KEY_LAUNCH_STAGE).orEmpty()
+        if (pkg.isBlank() || stageName.isBlank()) {
+            return errorBundle(CODE_INVALID_ARGS, "Missing package_name or launch_stage in report_launch_stage")
+        }
+        return when (val result = bridge.handleLaunchStageReport(slotIndex, pkg, userId, stageName)) {
+            is AppResult.Success -> okBundle()
+            is AppResult.Failure -> errorBundle(result.error.code, result.error.message)
+        }
+    }
+
+    private fun handleGetXposedServiceBinder(bridge: SandboxHostIpcBridge, extras: Bundle?): Bundle {
+        val pkg = extras?.getString(SandboxIpcContract.KEY_PACKAGE_NAME).orEmpty()
+        if (pkg.isBlank()) {
+            return errorBundle(CODE_INVALID_ARGS, "Missing package_name in get_xposed_service_binder")
+        }
+        return when (val result = bridge.handleGetXposedServiceBinder(pkg)) {
+            is AppResult.Success -> Bundle().apply {
+                putBoolean(SandboxIpcContract.KEY_OK, true)
+                putBinder(SandboxIpcContract.KEY_SERVICE_BINDER, result.data)
+            }
+
+            is AppResult.Failure -> errorBundle(result.error.code, result.error.message)
+        }
+    }
+
+    private fun handleResolveProviderAuthority(bridge: SandboxHostIpcBridge, extras: Bundle?): Bundle {
+        val authority = extras?.getString(SandboxIpcContract.KEY_AUTHORITY).orEmpty()
+        val userId = extras?.getInt(SandboxIpcContract.KEY_USER_ID, VirtualApp.DEFAULT_USER_ID)
+            ?: VirtualApp.DEFAULT_USER_ID
+        if (authority.isBlank()) {
+            return errorBundle(CODE_INVALID_ARGS, "Missing authority in resolve_provider_authority")
+        }
+        return when (val result = runBlocking { bridge.handleResolveProviderAuthorityJson(authority, userId) }) {
+            is AppResult.Success -> Bundle().apply {
+                putBoolean(SandboxIpcContract.KEY_OK, true)
+                putString(SandboxIpcContract.KEY_PAYLOAD_JSON, result.data)
+            }
+
+            is AppResult.Failure -> errorBundle(result.error.code, result.error.message)
+        }
+    }
+
+    private fun handleFetchVirtualPackage(bridge: SandboxHostIpcBridge, extras: Bundle?): Bundle {
+        val pkg = extras?.getString(SandboxIpcContract.KEY_PACKAGE_NAME).orEmpty()
+        val userId = extras?.getInt(SandboxIpcContract.KEY_USER_ID, VirtualApp.DEFAULT_USER_ID)
+            ?: VirtualApp.DEFAULT_USER_ID
+        if (pkg.isBlank()) {
+            return errorBundle(CODE_INVALID_ARGS, "Missing package_name in fetch_virtual_package")
+        }
+        return when (val result = runBlocking { bridge.handleFetchVirtualPackageJson(pkg, userId) }) {
             is AppResult.Success -> Bundle().apply {
                 putBoolean(SandboxIpcContract.KEY_OK, true)
                 putString(SandboxIpcContract.KEY_PAYLOAD_JSON, result.data)

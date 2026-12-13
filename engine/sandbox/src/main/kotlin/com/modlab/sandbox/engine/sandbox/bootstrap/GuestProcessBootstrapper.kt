@@ -3,6 +3,7 @@ package com.modlab.sandbox.engine.sandbox.bootstrap
 import com.modlab.sandbox.core.common.logging.ModLabLogger
 import com.modlab.sandbox.core.common.logging.NoOpModLabLogger
 import com.modlab.sandbox.core.error.AppResult
+import com.modlab.sandbox.engine.api.LaunchStage
 import com.modlab.sandbox.engine.binder.BinderInstallReport
 import com.modlab.sandbox.engine.nativeio.NativeIoStatus
 import com.modlab.sandbox.engine.xposed.ModuleLoadReport
@@ -45,11 +46,14 @@ class GuestProcessBootstrapper(
     },
     private val logger: ModLabLogger = NoOpModLabLogger,
 ) {
-    fun bootstrap(request: GuestBootstrapRequest): AppResult<GuestBootstrapReport> {
+    fun bootstrap(
+        request: GuestBootstrapRequest,
+        onStageChanged: (LaunchStage) -> Unit = {},
+    ): AppResult<GuestBootstrapReport> {
         val completed = mutableListOf<GuestBootstrapStep>()
         return when (val step1 = runStep1HiddenApi(request, completed)) {
             is AppResult.Failure -> step1
-            is AppResult.Success -> runFromStep2(request, completed)
+            is AppResult.Success -> runFromStep2(request, completed, onStageChanged)
         }
     }
 
@@ -76,16 +80,20 @@ class GuestProcessBootstrapper(
     private fun runFromStep2(
         request: GuestBootstrapRequest,
         completed: MutableList<GuestBootstrapStep>,
-    ): AppResult<GuestBootstrapReport> = when (val ioResult = nativeIoStep.initializeAndActivate(request)) {
-        is AppResult.Failure -> {
-            logFailure(GuestBootstrapStep.NATIVE_IO_INIT, request, ioResult)
-            ioResult
-        }
+        onStageChanged: (LaunchStage) -> Unit,
+    ): AppResult<GuestBootstrapReport> {
+        onStageChanged(LaunchStage.MOUNTING_SANDBOX_IO)
+        return when (val ioResult = nativeIoStep.initializeAndActivate(request)) {
+            is AppResult.Failure -> {
+                logFailure(GuestBootstrapStep.NATIVE_IO_INIT, request, ioResult)
+                ioResult
+            }
 
-        is AppResult.Success -> {
-            telemetrySink.onNativeIoUpdated(ioResult.data)
-            completed.add(GuestBootstrapStep.NATIVE_IO_INIT)
-            runFromStep3(request, completed, ioResult.data)
+            is AppResult.Success -> {
+                telemetrySink.onNativeIoUpdated(ioResult.data)
+                completed.add(GuestBootstrapStep.NATIVE_IO_INIT)
+                runFromStep3(request, completed, ioResult.data, onStageChanged)
+            }
         }
     }
 
@@ -93,6 +101,7 @@ class GuestProcessBootstrapper(
         request: GuestBootstrapRequest,
         completed: MutableList<GuestBootstrapStep>,
         ioStatus: NativeIoStatus,
+        onStageChanged: (LaunchStage) -> Unit,
     ): AppResult<GuestBootstrapReport> = when (val binderResult = binderStep.installProxies(request)) {
         is AppResult.Failure -> {
             logFailure(GuestBootstrapStep.BINDER_PROXIES, request, binderResult)
@@ -102,7 +111,7 @@ class GuestProcessBootstrapper(
         is AppResult.Success -> {
             telemetrySink.onBinderProxiesInstalled(binderResult.data)
             completed.add(GuestBootstrapStep.BINDER_PROXIES)
-            runFromStep4(request, completed, ioStatus, binderResult.data)
+            runFromStep4(request, completed, ioStatus, binderResult.data, onStageChanged)
         }
     }
 
@@ -111,6 +120,7 @@ class GuestProcessBootstrapper(
         completed: MutableList<GuestBootstrapStep>,
         ioStatus: NativeIoStatus,
         binderReport: BinderInstallReport,
+        onStageChanged: (LaunchStage) -> Unit,
     ): AppResult<GuestBootstrapReport> = when (val envResult = environmentBuilder.buildEnvironment(request)) {
         is AppResult.Failure -> {
             logFailure(GuestBootstrapStep.GUEST_CLASSLOADER_AND_CONTEXT, request, envResult)
@@ -120,7 +130,7 @@ class GuestProcessBootstrapper(
         is AppResult.Success -> {
             contextClassLoaderSetter(envResult.data.classLoader)
             completed.add(GuestBootstrapStep.GUEST_CLASSLOADER_AND_CONTEXT)
-            runFromStep5(request, completed, ioStatus, binderReport, envResult.data)
+            runFromStep5(request, completed, ioStatus, binderReport, envResult.data, onStageChanged)
         }
     }
 
@@ -130,8 +140,10 @@ class GuestProcessBootstrapper(
         ioStatus: NativeIoStatus,
         binderReport: BinderInstallReport,
         environment: GuestEnvironment,
-    ): AppResult<GuestBootstrapReport> =
-        when (val xposedResult = xposedStep.initializeAndLoadModules(request, environment)) {
+        onStageChanged: (LaunchStage) -> Unit,
+    ): AppResult<GuestBootstrapReport> {
+        onStageChanged(LaunchStage.LOADING_XPOSED_MODULES)
+        return when (val xposedResult = xposedStep.initializeAndLoadModules(request, environment)) {
             is AppResult.Failure -> {
                 telemetrySink.onXposedReady(false)
                 logFailure(GuestBootstrapStep.XPOSED_RUNTIME, request, xposedResult)
@@ -141,9 +153,10 @@ class GuestProcessBootstrapper(
             is AppResult.Success -> {
                 telemetrySink.onXposedReady(!xposedResult.data.lazySkipped, xposedResult.data)
                 completed.add(GuestBootstrapStep.XPOSED_RUNTIME)
-                runStep6(request, completed, ioStatus, binderReport, environment, xposedResult.data)
+                runStep6(request, completed, ioStatus, binderReport, environment, xposedResult.data, onStageChanged)
             }
         }
+    }
 
     private fun runStep6(
         request: GuestBootstrapRequest,
@@ -152,8 +165,10 @@ class GuestProcessBootstrapper(
         binderReport: BinderInstallReport,
         environment: GuestEnvironment,
         xposedReport: ModuleLoadReport,
-    ): AppResult<GuestBootstrapReport> =
-        when (val appResult = applicationLauncher.launchApplication(request, environment)) {
+        onStageChanged: (LaunchStage) -> Unit,
+    ): AppResult<GuestBootstrapReport> {
+        onStageChanged(LaunchStage.INITIALIZING_APPLICATION)
+        return when (val appResult = applicationLauncher.launchApplication(request, environment)) {
             is AppResult.Failure -> {
                 logFailure(GuestBootstrapStep.GUEST_APPLICATION_STARTUP, request, appResult)
                 appResult
@@ -186,6 +201,7 @@ class GuestProcessBootstrapper(
                 )
             }
         }
+    }
 
     private fun logFailure(step: GuestBootstrapStep, request: GuestBootstrapRequest, failure: AppResult.Failure) {
         logger.e(

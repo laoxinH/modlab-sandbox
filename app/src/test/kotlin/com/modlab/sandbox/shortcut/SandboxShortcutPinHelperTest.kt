@@ -29,7 +29,7 @@ class SandboxShortcutPinHelperTest {
     }
 
     @Test
-    fun `formatShortcutLabel appends trimmed displayAlias when provided`() {
+    fun `formatShortcutLabel prefers trimmed displayAlias without redundant parentheses`() {
         val primaryWithAlias = SandboxShortcutPinHelper.formatShortcutLabel(
             label = "Bilibili",
             displayAlias = "  小号  ",
@@ -42,8 +42,8 @@ class SandboxShortcutPinHelperTest {
             userId = 2,
             fallbackPackage = "tv.danmaku.bili",
         )
-        assertEquals("Bilibili (小号)", primaryWithAlias)
-        assertEquals("Bilibili (工作号)", cloneWithAlias)
+        assertEquals("小号", primaryWithAlias)
+        assertEquals("工作号", cloneWithAlias)
     }
 
     @Test

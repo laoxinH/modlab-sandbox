@@ -43,6 +43,8 @@ data class GuestBootstrapRequest(
     val stealthPolicy: StealthPolicy = StealthPolicy(),
     val packageSignature: PackageSignatureSnapshot? = null,
     val hiddenPackageNames: Set<String> = emptySet(),
+    val activeModulePackages: Set<String> = emptySet(),
+    val sandboxPackageNames: Set<String> = emptySet(),
     val targetProcessName: String = "",
     val appLabel: String = "",
     val displayAlias: String? = null,

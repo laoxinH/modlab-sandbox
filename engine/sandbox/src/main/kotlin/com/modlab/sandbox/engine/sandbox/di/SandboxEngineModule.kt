@@ -13,8 +13,10 @@ import com.modlab.sandbox.engine.sandbox.bootstrap.DefaultNativeIoBootstrapStep
 import com.modlab.sandbox.engine.sandbox.bootstrap.DefaultNativeIoEngineClient
 import com.modlab.sandbox.engine.sandbox.bootstrap.DefaultXposedBootstrapStep
 import com.modlab.sandbox.engine.sandbox.bootstrap.GuestProcessBootstrapper
+import com.modlab.sandbox.engine.sandbox.bootstrap.ModuleRuntimeAssetPreparer
 import com.modlab.sandbox.engine.sandbox.bootstrap.NativeIoEngineClient
 import com.modlab.sandbox.engine.sandbox.bootstrap.SharedActivityThreadHandlerHolder
+import com.modlab.sandbox.engine.sandbox.bootstrap.XposedServiceHandshakeInjector
 import com.modlab.sandbox.engine.sandbox.controller.SandboxPackageInstaller
 import com.modlab.sandbox.engine.sandbox.diagnostics.AndroidPageAlignmentProbe
 import com.modlab.sandbox.engine.sandbox.diagnostics.ModLabEngineDiagnosticsProvider
@@ -165,6 +167,7 @@ object SandboxEngineModule {
     @Provides
     @Singleton
     fun provideBinderProxyBootstrapStep(
+        @ApplicationContext context: Context,
         packageStore: VirtualPackageStore,
         componentResolver: VirtualComponentResolver,
         intentRewriter: StubIntentRewriter,
@@ -177,6 +180,16 @@ object SandboxEngineModule {
         intentRewriter = intentRewriter,
         handlerHolder = handlerHolder,
         controlChannel = controlChannel,
+        apkSignatureExtractor = { record ->
+            (
+                com.modlab.sandbox.engine.stealth.signature.OriginalSignatureExtractor.extractFromApk(
+                    context = context,
+                    apkPath = record.baseApkPath,
+                    packageName = record.packageName,
+                    versionCode = record.versionCode,
+                ) as? com.modlab.sandbox.core.error.AppResult.Success
+                )?.data
+        },
         logger = logger,
     )
 
@@ -199,26 +212,47 @@ object SandboxEngineModule {
     @Provides
     @Singleton
     fun provideGuestProcessBootstrapper(
+        @ApplicationContext context: Context,
         nativeIoClient: NativeIoEngineClient,
         binderStep: DefaultBinderProxyBootstrapStep,
         environmentBuilder: DefaultGuestEnvironmentBuilder,
         xposedRuntimeEngine: XposedRuntimeEngine,
+        xposedLogForwarder: GuestXposedLogForwarder,
+        nativeLibExtractor: NativeLibExtractor,
         diagnosticsProvider: ModLabEngineDiagnosticsProvider,
+        controlChannel: GuestControlChannel,
         reflector: HiddenApiReflector,
         stateBinder: ActivityThreadStateBinder,
-    ): GuestProcessBootstrapper = GuestProcessBootstrapper(
-        hiddenApiStep = DefaultHiddenApiExemptionStep(),
-        nativeIoStep = DefaultNativeIoBootstrapStep(nativeIoClient),
-        binderStep = binderStep,
-        environmentBuilder = environmentBuilder,
-        xposedStep = DefaultXposedBootstrapStep(xposedRuntimeEngine),
-        applicationLauncher = DefaultGuestApplicationLauncher(
-            reflector = reflector,
-            stateBinder = stateBinder,
-            onApplicationReady = { binderStep.markGuestApplicationReady(true) },
-        ),
-        telemetrySink = diagnosticsProvider,
-    )
+        logger: ModLabLogger,
+    ): GuestProcessBootstrapper {
+        val xposedStep = DefaultXposedBootstrapStep(
+            xposedRuntimeEngine = xposedRuntimeEngine,
+            assetPreparer = ModuleRuntimeAssetPreparer(
+                hostContext = context,
+                nativeLibExtractor = nativeLibExtractor,
+                logger = logger,
+            ),
+            onAfterModuleLoad = { xposedLogForwarder.flushNow() },
+        )
+        return GuestProcessBootstrapper(
+            hiddenApiStep = DefaultHiddenApiExemptionStep(),
+            nativeIoStep = DefaultNativeIoBootstrapStep(nativeIoClient),
+            binderStep = binderStep,
+            environmentBuilder = environmentBuilder,
+            xposedStep = xposedStep,
+            applicationLauncher = DefaultGuestApplicationLauncher(
+                reflector = reflector,
+                stateBinder = stateBinder,
+                xposedServiceHandshakeInjector = XposedServiceHandshakeInjector(
+                    controlChannel = controlChannel,
+                    logger = logger,
+                ),
+                onApplicationReady = { binderStep.markGuestApplicationReady(true) },
+            ),
+            telemetrySink = diagnosticsProvider,
+            logger = logger,
+        )
+    }
 
     private const val SANDBOX_ROOT_DIR_NAME = "modlab_sandbox"
 }

@@ -2,33 +2,40 @@ package com.modlab.sandbox.feature.modules.components
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.FilledTonalIconButton
-import androidx.compose.material3.FilledTonalToggleButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
-import com.modlab.sandbox.core.designsystem.components.ModLabSegmentedListItem
 import com.modlab.sandbox.core.designsystem.icon.ModLabIcons
 import com.modlab.sandbox.core.designsystem.theme.ModLabSpacing
 import com.modlab.sandbox.core.model.ModuleSource
 import com.modlab.sandbox.core.model.XposedModule
 
+/**
+ * Three-layer full-width M3 Expressive module card designed to prevent text overflow/wrapping on
+ * narrow screens (360dp) and large font scales (1.3x+):
+ * 1. Top primary row: app icon + full-width title/package/version + single compact Switch
+ * 2. Full-width metadata tag row: single-line FlowRow pills (source, API, scope, sandbox hint)
+ * 3. Full-width bottom action bar: uniform single-line chips (作用域 / 管理页 / 日志 / 导入沙盒)
+ */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun ModuleListItem(
@@ -40,84 +47,154 @@ fun ModuleListItem(
     onToggleEnabled: (Boolean) -> Unit,
     onOpenScopes: () -> Unit,
     modifier: Modifier = Modifier,
+    isInstalledInSandbox: Boolean = false,
     onOpenLogs: () -> Unit = {},
+    onOpenSettings: () -> Unit = {},
+    onImportToSandbox: () -> Unit = {},
 ) {
-    ModLabSegmentedListItem(
-        index = index,
-        count = count,
+    val shapes = ListItemDefaults.segmentedShapes(index = index, count = count)
+    Surface(
         onClick = onOpenScopes,
         enabled = !isBusy,
-        modifier = modifier,
-        leadingContent = {
-            ModuleAppIcon(module = module)
-        },
-        overlineContent = {
-            ModuleMetadataTags(
-                source = module.source,
-                apiVersion = module.apiVersion,
-                scopeCount = scopeCount,
-            )
-        },
-        supportingContent = {
-            ModuleSupportingContent(
-                packageName = module.packageName,
-                versionName = module.versionName,
+        shape = shapes.shape,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(ModLabSpacing.Medium),
+            verticalArrangement = Arrangement.spacedBy(ModLabSpacing.Small),
+        ) {
+            ModuleCardHeaderRow(
+                module = module,
                 isBusy = isBusy,
-                onOpenLogs = onOpenLogs,
-            )
-        },
-        trailingContent = {
-            ModuleItemActions(
-                isEnabled = module.isEnabled,
-                isBusy = isBusy,
-                onOpenScopes = onOpenScopes,
                 onToggleEnabled = onToggleEnabled,
             )
-        },
-    ) {
-        Text(
-            text = module.name,
-            style = MaterialTheme.typography.titleMediumEmphasized,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-    }
-}
-
-@Composable
-private fun ModuleMetadataTags(source: ModuleSource, apiVersion: Int, scopeCount: Int?) {
-    Row(
-        horizontalArrangement = Arrangement.spacedBy(ModLabSpacing.ExtraSmall),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        val isHost = source == ModuleSource.HOST_INSTALLED
-        MetadataPill(
-            text = if (isHost) "宿主机已装" else "本地导入",
-            containerColor = if (isHost) {
-                MaterialTheme.colorScheme.secondaryContainer
-            } else {
-                MaterialTheme.colorScheme.tertiaryContainer
-            },
-            contentColor = if (isHost) {
-                MaterialTheme.colorScheme.onSecondaryContainer
-            } else {
-                MaterialTheme.colorScheme.onTertiaryContainer
-            },
-        )
-        MetadataPill(
-            text = "API $apiVersion",
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        if (scopeCount != null) {
-            MetadataPill(
-                text = "作用域 $scopeCount",
-                containerColor = MaterialTheme.colorScheme.primaryContainer,
-                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            ModuleMetadataRow(
+                module = module,
+                isInstalledInSandbox = isInstalledInSandbox,
+                scopeCount = scopeCount,
+            )
+            ModuleActionBar(
+                hasSettingsEntry = !module.settingsActivityClassName.isNullOrBlank(),
+                canImportToSandbox = !isInstalledInSandbox && (
+                    module.source == ModuleSource.HOST_INSTALLED ||
+                        !module.settingsActivityClassName.isNullOrBlank() ||
+                        module.hasXposedServiceProvider
+                    ),
+                isBusy = isBusy,
+                onOpenScopes = onOpenScopes,
+                onOpenSettings = onOpenSettings,
+                onOpenLogs = onOpenLogs,
+                onImportToSandbox = onImportToSandbox,
             )
         }
     }
 }
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun ModuleCardHeaderRow(module: XposedModule, isBusy: Boolean, onToggleEnabled: (Boolean) -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(ModLabSpacing.Medium),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        ModuleAppIcon(module = module)
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(ModLabSpacing.ExtraSmall),
+        ) {
+            Text(
+                text = module.name,
+                style = MaterialTheme.typography.titleMediumEmphasized,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = "v${module.versionName} · ${module.packageName}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (isBusy) {
+            CircularProgressIndicator(modifier = Modifier.size(ModLabSpacing.Large))
+        } else {
+            Switch(
+                checked = module.isEnabled,
+                onCheckedChange = onToggleEnabled,
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ModuleMetadataRow(module: XposedModule, isInstalledInSandbox: Boolean, scopeCount: Int?) {
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(ModLabSpacing.ExtraSmall),
+        verticalArrangement = Arrangement.spacedBy(ModLabSpacing.ExtraSmall),
+    ) {
+        val (sourceLabel, sourceBg, sourceFg) = resolveSourceBadgeStyle(
+            source = module.source,
+            isInstalledInSandbox = isInstalledInSandbox,
+        )
+        MetadataPill(text = sourceLabel, containerColor = sourceBg, contentColor = sourceFg)
+        MetadataPill(
+            text = "API ${module.apiVersion}",
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        val hasScopes = scopeCount != null && scopeCount > 0
+        MetadataPill(
+            text = if (hasScopes) "作用域 $scopeCount" else "未配置作用域",
+            containerColor = if (hasScopes) {
+                MaterialTheme.colorScheme.primaryContainer
+            } else {
+                MaterialTheme.colorScheme.surfaceContainerHigh
+            },
+            contentColor = if (hasScopes) {
+                MaterialTheme.colorScheme.onPrimaryContainer
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            },
+        )
+        if (module.hasXposedServiceProvider && !isInstalledInSandbox) {
+            MetadataPill(
+                text = "需导入沙盒激活配置",
+                containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+            )
+        }
+    }
+}
+
+@Composable
+private fun resolveSourceBadgeStyle(source: ModuleSource, isInstalledInSandbox: Boolean): Triple<String, Color, Color> =
+    when {
+        isInstalledInSandbox -> Triple(
+            "沙盒内",
+            MaterialTheme.colorScheme.primaryContainer,
+            MaterialTheme.colorScheme.onPrimaryContainer,
+        )
+
+        source == ModuleSource.HOST_INSTALLED -> Triple(
+            "宿主机",
+            MaterialTheme.colorScheme.secondaryContainer,
+            MaterialTheme.colorScheme.onSecondaryContainer,
+        )
+
+        else -> Triple(
+            "本地导入",
+            MaterialTheme.colorScheme.tertiaryContainer,
+            MaterialTheme.colorScheme.onTertiaryContainer,
+        )
+    }
 
 @Composable
 private fun MetadataPill(text: String, containerColor: Color, contentColor: Color) {
@@ -129,6 +206,9 @@ private fun MetadataPill(text: String, containerColor: Color, contentColor: Colo
         Text(
             text = text,
             style = MaterialTheme.typography.labelSmall,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(
                 horizontal = ModLabSpacing.Small,
                 vertical = ModLabSpacing.ExtraSmall,
@@ -137,81 +217,90 @@ private fun MetadataPill(text: String, containerColor: Color, contentColor: Colo
     }
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ModuleItemActions(
-    isEnabled: Boolean,
+private fun ModuleActionBar(
+    hasSettingsEntry: Boolean,
+    canImportToSandbox: Boolean,
     isBusy: Boolean,
     onOpenScopes: () -> Unit,
-    onToggleEnabled: (Boolean) -> Unit,
+    onOpenSettings: () -> Unit,
+    onOpenLogs: () -> Unit,
+    onImportToSandbox: () -> Unit,
 ) {
-    Row(
-        horizontalArrangement = Arrangement.spacedBy(ModLabSpacing.ExtraSmall),
-        verticalAlignment = Alignment.CenterVertically,
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(ModLabSpacing.Small),
+        verticalArrangement = Arrangement.spacedBy(ModLabSpacing.ExtraSmall),
     ) {
-        FilledTonalIconButton(
-            onClick = onOpenScopes,
+        ModuleActionChip(
+            label = "作用域",
+            icon = ModLabIcons.Tune,
             enabled = !isBusy,
-        ) {
-            Icon(
-                imageVector = ModLabIcons.Tune,
-                contentDescription = "配置目标应用作用域",
+            onClick = onOpenScopes,
+        )
+        if (hasSettingsEntry) {
+            ModuleActionChip(
+                label = "管理页",
+                icon = ModLabIcons.OpenInNew,
+                enabled = !isBusy,
+                onClick = onOpenSettings,
             )
         }
-        FilledTonalToggleButton(
-            checked = isEnabled,
-            onCheckedChange = onToggleEnabled,
+        ModuleActionChip(
+            label = "日志",
+            icon = ModLabIcons.Terminal,
             enabled = !isBusy,
-        ) {
-            if (isBusy) {
-                CircularProgressIndicator(modifier = Modifier.size(ButtonDefaults.IconSize))
-            } else {
-                Icon(
-                    imageVector = if (isEnabled) ModLabIcons.Check else ModLabIcons.PowerSettingsNew,
-                    contentDescription = null,
-                    modifier = Modifier.size(ButtonDefaults.IconSize),
-                )
-                Spacer(modifier = Modifier.width(ButtonDefaults.IconSpacing))
-                Text(
-                    text = if (isEnabled) "启用" else "停用",
-                    style = MaterialTheme.typography.labelLargeEmphasized,
-                )
-            }
+            onClick = onOpenLogs,
+        )
+        if (canImportToSandbox) {
+            ModuleActionChip(
+                label = "导入沙盒",
+                icon = ModLabIcons.Add,
+                enabled = !isBusy,
+                emphasized = true,
+                onClick = onImportToSandbox,
+            )
         }
     }
 }
 
 @Composable
-private fun ModuleSupportingContent(
-    packageName: String,
-    versionName: String,
-    isBusy: Boolean,
-    onOpenLogs: () -> Unit,
+private fun ModuleActionChip(
+    label: String,
+    icon: ImageVector,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    emphasized: Boolean = false,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(ModLabSpacing.ExtraSmall)) {
-        Text(
-            text = "$packageName · v$versionName",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+    val colors = if (emphasized) {
+        AssistChipDefaults.assistChipColors(
+            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+            labelColor = MaterialTheme.colorScheme.onSecondaryContainer,
+            leadingIconContentColor = MaterialTheme.colorScheme.onSecondaryContainer,
         )
-        AssistChip(
-            onClick = onOpenLogs,
-            enabled = !isBusy,
-            label = {
-                Text(
-                    text = "查看日志",
-                    style = MaterialTheme.typography.labelMedium,
-                )
-            },
-            leadingIcon = {
-                Icon(
-                    imageVector = ModLabIcons.Terminal,
-                    contentDescription = null,
-                    modifier = Modifier.size(AssistChipDefaults.IconSize),
-                )
-            },
-        )
+    } else {
+        AssistChipDefaults.assistChipColors()
     }
+    AssistChip(
+        onClick = onClick,
+        enabled = enabled,
+        colors = colors,
+        label = {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
+        leadingIcon = {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                modifier = Modifier.size(AssistChipDefaults.IconSize),
+            )
+        },
+    )
 }

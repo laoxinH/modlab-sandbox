@@ -189,8 +189,12 @@ class ModLabEngineDiagnosticsProvider(
         val ioStatus = resolveNativeIoStatus()
         val binder = lastBinderHealth
         val activeSlots = slotPool.observeSlots().value.filter { it.isActive }.map { it.toDto() }
-        val loadedModules = xposedRuntimeEngine?.loadedModulePackages()?.sorted()
-            ?: lastXposedReport?.loadedModulePackages.orEmpty().sorted()
+        val localLoaded = xposedRuntimeEngine?.loadedModulePackages().orEmpty()
+        val remoteLoaded = lastXposedReport?.loadedModulePackages.orEmpty()
+        val loadedModules = (localLoaded + remoteLoaded).distinct().sorted()
+        val failureSummaries = lastXposedReport?.failures.orEmpty().map { err ->
+            "[${err.modulePackage}] ${err.code}: ${err.message}"
+        }
 
         val resolvedBackend = ioStatus.backendName.ifBlank { DEFAULT_NATIVE_IO_BACKEND }
         val xposedLazySkipped = lastXposedReport?.lazySkipped == true
@@ -208,7 +212,8 @@ class ModLabEngineDiagnosticsProvider(
             xposed = XposedDiagnosticDto(
                 isReady = lastXposedReady || (xposedRuntimeEngine?.isInitialized() == true),
                 loadedModules = loadedModules,
-                failureCount = lastXposedReport?.failures?.size ?: 0,
+                failureCount = failureSummaries.size,
+                failures = failureSummaries,
                 lazySkipped = xposedLazySkipped,
             ),
             binder = binder.toDto(),

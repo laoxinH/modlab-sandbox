@@ -4,6 +4,7 @@ import com.modlab.sandbox.core.common.logging.ModLabLogger
 import com.modlab.sandbox.core.common.logging.NoOpModLabLogger
 import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.core.error.EngineError
+import com.modlab.sandbox.core.model.PackageSignatureSnapshot
 import com.modlab.sandbox.engine.binder.ActivityLaunchCallback
 import com.modlab.sandbox.engine.binder.BinderContext
 import com.modlab.sandbox.engine.binder.BinderHookResult
@@ -16,14 +17,17 @@ import com.modlab.sandbox.engine.binder.ServiceManagerFallbackHook
 import com.modlab.sandbox.engine.binder.ServiceManagerHook
 import com.modlab.sandbox.engine.binder.proxies.ActivityThreadHandlerProxy
 import com.modlab.sandbox.engine.sandbox.ipc.GuestControlChannel
+import com.modlab.sandbox.engine.sandbox.ipc.toDomain
 import com.modlab.sandbox.engine.sandbox.path.SandboxPathLayout
 import com.modlab.sandbox.engine.sandbox.pkg.SandboxVirtualPackageDelegate
 import com.modlab.sandbox.engine.sandbox.pkg.VirtualComponentKind
 import com.modlab.sandbox.engine.sandbox.pkg.VirtualComponentResolver
+import com.modlab.sandbox.engine.sandbox.pkg.VirtualPackageRecord
 import com.modlab.sandbox.engine.sandbox.pkg.VirtualPackageStore
 import com.modlab.sandbox.engine.sandbox.process.ProcessSlotPool
 import com.modlab.sandbox.engine.sandbox.process.StubIntentRewriter
 import com.modlab.sandbox.engine.sandbox.process.UnwrappedStubIntent
+import kotlinx.coroutines.runBlocking
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -38,6 +42,7 @@ class DefaultBinderProxyBootstrapStep(
     private val handlerHolder: SharedActivityThreadHandlerHolder = SharedActivityThreadHandlerHolder(),
     private val serviceManagerHook: ServiceManagerHook = ServiceManagerHook.Default,
     private val controlChannel: GuestControlChannel? = null,
+    private val apkSignatureExtractor: ((VirtualPackageRecord) -> PackageSignatureSnapshot?)? = null,
     private val logger: ModLabLogger = NoOpModLabLogger,
 ) : BinderProxyBootstrapStep {
     private val guestAppReady = AtomicBoolean(false)
@@ -53,18 +58,7 @@ class DefaultBinderProxyBootstrapStep(
 
     override fun installProxies(request: GuestBootstrapRequest): AppResult<BinderInstallReport> {
         registerLocalProviderAuthorities(request)
-        val virtualDelegate = SandboxVirtualPackageDelegate(
-            packageStore = packageStore,
-            resolver = componentResolver,
-            pathLayout = SandboxPathLayout(request.sandboxRoot),
-            userId = request.packageRecord.userId,
-            hostUid = request.hostUid,
-            stealthPolicy = request.stealthPolicy,
-            packageSignature = request.packageSignature,
-            hiddenPackageNames = request.hiddenPackageNames,
-            hostPackageName = request.hostPackageName,
-            activeGuestPackageName = request.packageRecord.packageName,
-        )
+        val virtualDelegate = createVirtualPackageDelegate(request)
         val router = GuestSlotProcessRouter(
             request = request,
             packageStore = packageStore,
@@ -82,6 +76,7 @@ class DefaultBinderProxyBootstrapStep(
             virtualPackageDelegate = virtualDelegate,
             contentProviderResolutionDelegate = router.createContentProviderResolutionDelegate(),
             contentProviderUriTransformer = router.createContentProviderUriTransformer(),
+            taskDescriptionProtector = GuestTaskDescriptionPatcher.createProtector(),
         )
         val registry = BinderProxyRegistry.createDefault(
             binderContext = binderContext,
@@ -96,6 +91,37 @@ class DefaultBinderProxyBootstrapStep(
         activeRegistry = registry
         installSecondaryServiceFallback(binderContext, registry)
         return evaluateInstallReport(request.packageRecord.packageName, report)
+    }
+
+    private fun createVirtualPackageDelegate(request: GuestBootstrapRequest): SandboxVirtualPackageDelegate =
+        SandboxVirtualPackageDelegate(
+            packageStore = packageStore,
+            resolver = componentResolver,
+            pathLayout = SandboxPathLayout(request.sandboxRoot),
+            userId = request.packageRecord.userId,
+            hostUid = request.hostUid,
+            stealthPolicy = request.stealthPolicy,
+            packageSignature = request.packageSignature,
+            hiddenPackageNames = request.hiddenPackageNames,
+            activeLoadedModulePackages = request.activeModulePackages,
+            siblingSandboxPackages = request.sandboxPackageNames,
+            remotePackageFetcher = ::fetchAndCacheSiblingVirtualPackage,
+            apkSignatureExtractor = apkSignatureExtractor ?: ::extractFallbackJarSignature,
+            hostPackageName = request.hostPackageName,
+            activeGuestPackageName = request.packageRecord.packageName,
+            logger = logger,
+        )
+
+    private fun extractFallbackJarSignature(record: VirtualPackageRecord): PackageSignatureSnapshot? {
+        val apkFile = java.io.File(record.baseApkPath)
+        if (!apkFile.isFile) return null
+        return (
+            com.modlab.sandbox.engine.stealth.signature.OriginalSignatureExtractor.extractFromApkJar(
+                apkFile,
+                record.packageName,
+                record.versionCode,
+            ) as? AppResult.Success
+            )?.data
     }
 
     private fun installSecondaryServiceFallback(binderContext: BinderContext, registry: BinderProxyRegistry) {
@@ -195,6 +221,14 @@ class DefaultBinderProxyBootstrapStep(
                 targetActivityInfo = activityInfo,
             )
         }
+    }
+
+    private fun fetchAndCacheSiblingVirtualPackage(packageName: String, userId: Int): VirtualPackageRecord? {
+        val channel = controlChannel ?: return null
+        val fetched = (channel.fetchVirtualPackage(packageName, userId) as? AppResult.Success)?.data ?: return null
+        val domain = fetched.toDomain()
+        runBlocking { packageStore.put(domain) }
+        return domain
     }
 
     private fun registerLocalProviderAuthorities(request: GuestBootstrapRequest) {

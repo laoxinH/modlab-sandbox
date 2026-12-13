@@ -215,7 +215,7 @@ class SandboxVirtualPackageStealthTest {
                     PackageSignatureCache.CERT_INPUT_RAW_X509,
                 ),
             )
-            assertNull(delegate.resolvePackagesForUid(10421))
+            assertEquals(listOf(record.packageName), delegate.resolvePackagesForUid(10421)?.toList())
             assertEquals(
                 "com.modlab.sandbox",
                 delegate.resolvePackageQuery("getInstallerPackageName", record.packageName, emptyArray()),

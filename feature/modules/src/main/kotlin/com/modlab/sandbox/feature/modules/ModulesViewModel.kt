@@ -11,6 +11,7 @@ import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.core.error.EngineError
 import com.modlab.sandbox.core.error.ModLabError
 import com.modlab.sandbox.core.model.ModuleScope
+import com.modlab.sandbox.core.model.ModuleSource
 import com.modlab.sandbox.core.model.VirtualApp
 import com.modlab.sandbox.core.model.XposedModule
 import com.modlab.sandbox.engine.api.SandboxAppController
@@ -76,9 +77,11 @@ class ModulesViewModel private constructor(
             is ModulesUiEvent.ImportLocalModulePath -> importLocalModule(event.apkPath)
             is ModulesUiEvent.ImportFailed -> recordError(event.error)
             is ModulesUiEvent.ToggleModuleEnabled -> toggleModuleEnabled(event.packageName, event.enabled)
+            is ModulesUiEvent.ImportModuleToSandbox -> importModuleToSandbox(event.module)
             is ModulesUiEvent.SelectSourceFilter -> mutableUiState.update { it.copy(sourceFilter = event.filter) }
             is ModulesUiEvent.UpdateSearchQuery -> mutableUiState.update { it.copy(searchQuery = event.query) }
             is ModulesUiEvent.ScopeEvent -> handleScopeEvent(event)
+            is ModulesUiEvent.ShowInfoMessage -> showInfo(event.message)
             ModulesUiEvent.DismissErrorBanner -> mutableUiState.update { it.copy(bannerError = null) }
             ModulesUiEvent.DismissSnackbar -> mutableUiState.update { it.copy(snackbar = null) }
         }
@@ -98,6 +101,8 @@ class ModulesViewModel private constructor(
             ModulesUiEvent.SelectAllScopeTargets -> selectAllScopeTargets()
 
             ModulesUiEvent.ClearAllScopeTargets -> clearAllScopeTargets()
+
+            ModulesUiEvent.ApplyRecommendedScopes -> applyRecommendedScopes()
 
             ModulesUiEvent.SaveScopes -> saveScopes()
 
@@ -220,6 +225,25 @@ class ModulesViewModel private constructor(
         }
     }
 
+    private fun importModuleToSandbox(module: XposedModule) {
+        if (module.packageName in mutableUiState.value.busyModules) return
+        viewModelScope.launch(dispatchers.main) {
+            mutableUiState.update { it.copy(busyModules = it.busyModules + module.packageName) }
+            val result = withContext(dispatchers.io) {
+                if (module.source == ModuleSource.HOST_INSTALLED) {
+                    appController.installFromHostPackage(module.packageName, VirtualApp.DEFAULT_USER_ID)
+                } else {
+                    appController.installFromApkPath(module.apkPath, VirtualApp.DEFAULT_USER_ID)
+                }
+            }
+            mutableUiState.update { it.copy(busyModules = it.busyModules - module.packageName) }
+            when (result) {
+                is AppResult.Success -> showInfo("已将「${module.name}」导入沙盒，点击「管理页」可在沙盒内激活配置")
+                is AppResult.Failure -> recordError(result.error)
+            }
+        }
+    }
+
     private fun openScopeEditor(module: XposedModule) {
         val initialSelected = cachedScopes[module.packageName].orEmpty()
         mutableUiState.update { state ->
@@ -299,6 +323,18 @@ class ModulesViewModel private constructor(
         mutableUiState.update { state ->
             val editor = state.scopeEditor ?: return@update state
             state.copy(scopeEditor = editor.copy(selectedTargets = emptySet()))
+        }
+    }
+
+    private fun applyRecommendedScopes() {
+        mutableUiState.update { state ->
+            val editor = state.scopeEditor ?: return@update state
+            val recommendedPackages = editor.module.defaultScopes.toSet()
+            val matchedTargets = state.installedApps
+                .filter { it.packageName in recommendedPackages }
+                .map { ScopeTargetKey(it.packageName, it.userId) }
+                .toSet()
+            state.copy(scopeEditor = editor.copy(selectedTargets = matchedTargets))
         }
     }
 

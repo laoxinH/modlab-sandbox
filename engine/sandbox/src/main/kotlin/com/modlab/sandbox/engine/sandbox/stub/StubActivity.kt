@@ -19,6 +19,8 @@ fun interface StubLifecycleHook {
     fun onStubTaskRemoved(slotIndex: Int) = Unit
 
     fun onStubActivityFinished(slotIndex: Int) = Unit
+
+    fun onGuestFirstFrameRendered(slotIndex: Int, packageName: String, userId: Int) = Unit
 }
 
 /**

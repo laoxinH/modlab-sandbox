@@ -61,6 +61,12 @@ internal class FakeAppsPreferencesRepository(initial: UserPreferences = UserPref
         return AppResult.Success(Unit)
     }
 
+    override suspend fun setShowModulesInAppList(show: Boolean): AppResult<Unit> {
+        current = current.copy(showModulesInAppList = show)
+        mutableFlow.value = AppResult.Success(current)
+        return AppResult.Success(Unit)
+    }
+
     override suspend fun resetToDefaults(): AppResult<Unit> {
         current = UserPreferences()
         mutableFlow.value = AppResult.Success(current)
@@ -84,6 +90,8 @@ internal class FailingObserveAppsController : SandboxAppController {
     override suspend fun installFromHostPackage(packageName: String, userId: Int) = error("unused")
 
     override suspend fun createAppClone(packageName: String, sourceUserId: Int, displayAlias: String?) = error("unused")
+
+    override suspend fun renameApp(packageName: String, userId: Int, displayAlias: String?) = error("unused")
 
     override suspend fun exportAppDataBackup(
         packageName: String,

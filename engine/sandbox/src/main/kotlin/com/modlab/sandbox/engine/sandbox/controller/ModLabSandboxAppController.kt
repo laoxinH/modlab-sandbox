@@ -14,6 +14,7 @@ import com.modlab.sandbox.core.model.VirtualApp
 import com.modlab.sandbox.engine.api.LaunchStage
 import com.modlab.sandbox.engine.api.SandboxAppController
 import com.modlab.sandbox.engine.sandbox.backup.SandboxDataBackupManager
+import com.modlab.sandbox.engine.sandbox.ipc.GuestLaunchProgressBus
 import com.modlab.sandbox.engine.sandbox.ipc.SandboxLaunchSnapshotPublisher
 import com.modlab.sandbox.engine.sandbox.path.SandboxPathLayout
 import com.modlab.sandbox.engine.sandbox.persistence.SandboxPersistenceAdapter
@@ -50,6 +51,7 @@ class ModLabSandboxAppController @Inject constructor(
         dispatchers = dispatchers,
         logger = logger,
     ),
+    private val launchProgressBus: GuestLaunchProgressBus = GuestLaunchProgressBus(),
 ) : SandboxAppController {
     override fun observeInstalledApps(userId: Int): Flow<List<VirtualApp>> = combine(
         persistence.observeApps(userId),
@@ -176,6 +178,30 @@ class ModLabSandboxAppController @Inject constructor(
         }
         persistClonedRecord(clonedRecord, sourceApp, displayAlias)
     }
+
+    override suspend fun renameApp(packageName: String, userId: Int, displayAlias: String?): AppResult<VirtualApp> =
+        withContext(dispatchers.io) {
+            val validationError = SandboxPathLayout.validatePackageName(packageName)
+                ?: SandboxPathLayout.validateUserId(userId)
+            if (validationError != null) return@withContext AppResult.Failure(validationError)
+            when (val updated = persistence.updateAppDisplayAlias(packageName, userId, displayAlias)) {
+                is AppResult.Failure -> updated
+
+                is AppResult.Success -> updated.data?.let { app ->
+                    AppResult.Success(
+                        iconHydrator.hydrateIcon(
+                            app.copy(isRunning = coreCoordinator.isPackageRunning(packageName, userId)),
+                        ),
+                    )
+                } ?: AppResult.Failure(
+                    EngineError.Package(
+                        packageName = packageName,
+                        code = CODE_CLONE_SOURCE_NOT_INSTALLED,
+                        message = "App $packageName is not installed for user $userId",
+                    ),
+                )
+            }
+        }
 
     override suspend fun exportAppDataBackup(
         packageName: String,
@@ -325,6 +351,9 @@ class ModLabSandboxAppController @Inject constructor(
             is AppResult.Success -> AppResult.Success(Unit)
         }
     }
+
+    override fun observeLaunchProgress(packageName: String, userId: Int): Flow<LaunchStage> =
+        launchProgressBus.observe(packageName, userId)
 
     override suspend fun forceStopApp(packageName: String, userId: Int): AppResult<Unit> = withContext(dispatchers.io) {
         val validationError = SandboxPathLayout.validatePackageName(packageName)

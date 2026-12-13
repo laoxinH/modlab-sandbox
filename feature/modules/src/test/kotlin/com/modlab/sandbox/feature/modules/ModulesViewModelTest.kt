@@ -316,6 +316,67 @@ class ModulesViewModelTest {
         val pkgMatches = viewModel.uiState.value.scopeEditor!!.filterApps(viewModel.uiState.value.installedApps)
         assertEquals(listOf("com.modlab.sample.guest:0"), pkgMatches.map { it.instanceKey })
     }
+
+    @Test
+    fun `applies recommended scopes matching imported sandbox apps`() = runTest(testDispatcher) {
+        val hostMod = TestFixtures.xposedModule(
+            "com.xp.helper",
+            "Helper",
+            source = ModuleSource.HOST_INSTALLED,
+        ).copy(
+            defaultScopes = listOf("tv.danmaku.bili", "com.unimported.app"),
+            staticScope = true,
+        )
+        val appA = TestFixtures.virtualApp("tv.danmaku.bili", "哔哩哔哩", userId = 0)
+        val appAClone = TestFixtures.virtualApp("tv.danmaku.bili", "哔哩哔哩", userId = 1)
+        val appB = TestFixtures.virtualApp("com.modlab.sample.guest", "Guest Demo", userId = 0)
+        val moduleController = FakeXposedModuleController(initialModules = listOf(hostMod))
+        val appController = FakeSandboxAppController(initialApps = listOf(appA, appAClone, appB))
+        val viewModel =
+            ModulesViewModel(moduleController, appController, FakeScopeRepository(moduleController), dispatchers)
+        advanceUntilIdle()
+
+        viewModel.onEvent(ModulesUiEvent.OpenScopeEditor(hostMod))
+        advanceUntilIdle()
+        viewModel.onEvent(ModulesUiEvent.ApplyRecommendedScopes)
+
+        assertEquals(
+            setOf(ScopeTargetKey("tv.danmaku.bili", 0), ScopeTargetKey("tv.danmaku.bili", 1)),
+            viewModel.uiState.value.scopeEditor!!.selectedTargets,
+        )
+    }
+
+    @Test
+    fun `imports host module into sandbox and exposes it in sandboxInstalledPackages`() = runTest(testDispatcher) {
+        val hostMod = TestFixtures.xposedModule(
+            "com.xp.modern",
+            "Modern Module",
+            source = ModuleSource.HOST_INSTALLED,
+        ).copy(hasXposedServiceProvider = true)
+        val moduleController = FakeXposedModuleController(initialModules = listOf(hostMod))
+        val appController = FakeSandboxAppController(
+            initialHostApps = listOf(
+                com.modlab.sandbox.core.model.HostInstalledApp(
+                    packageName = hostMod.packageName,
+                    label = hostMod.name,
+                    versionName = hostMod.versionName,
+                    versionCode = 1L,
+                    sourceApkPath = hostMod.apkPath,
+                ),
+            ),
+        )
+        val viewModel =
+            ModulesViewModel(moduleController, appController, FakeScopeRepository(moduleController), dispatchers)
+        advanceUntilIdle()
+        assertFalse(hostMod.packageName in viewModel.uiState.value.sandboxInstalledPackages)
+
+        viewModel.onEvent(ModulesUiEvent.ImportModuleToSandbox(hostMod))
+        advanceUntilIdle()
+
+        assertTrue(hostMod.packageName in viewModel.uiState.value.sandboxInstalledPackages)
+        assertNotNull(viewModel.uiState.value.findSandboxApp(hostMod.packageName))
+        assertInstanceOf(ModulesSnackbar.Info::class.java, viewModel.uiState.value.snackbar)
+    }
 }
 
 private class FakeScopeRepository(private val controller: FakeXposedModuleController) : XposedModuleRepository {

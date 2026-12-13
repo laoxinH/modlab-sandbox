@@ -52,6 +52,7 @@ class ActivityManagerProxy(
             "bindIsolatedService",
             "broadcastIntent",
             "broadcastIntentWithFeature",
+            "broadcastIntentLocked",
             "getIntentSender",
             "getIntentSenderWithFeature",
             interceptor = MethodInterceptor { interceptIntentDispatch(it) },
@@ -59,6 +60,9 @@ class ActivityManagerProxy(
         registerInterceptors(
             "registerReceiver",
             "registerReceiverWithFeature",
+            interceptor = MethodInterceptor { interceptRegisterReceiver(it) },
+        )
+        registerInterceptors(
             "unbindService",
             "publishService",
             "serviceDoneExecuting",
@@ -76,7 +80,17 @@ class ActivityManagerProxy(
         )
     }
 
+    private fun interceptRegisterReceiver(invocation: InvocationContext): Any? {
+        BroadcastPermissionSanitizer.stripCustomRegisterReceiverPermission(invocation.args)
+        VirtualBroadcastReceiverSupport.wrapRegisteredReceiver(invocation.args)
+        invocation.rewriteArgs()
+        return invocation.proceed()
+    }
+
     private fun interceptIntentDispatch(invocation: InvocationContext): Any? {
+        if (invocation.method.name.startsWith("broadcastIntent")) {
+            BroadcastPermissionSanitizer.stripCustomBroadcastPermissions(invocation.args)
+        }
         val delegate = intentDelegate
         var anyIntentRewrittenByDelegate = false
         if (delegate != null) {
@@ -99,8 +113,8 @@ class ActivityManagerProxy(
     }
 
     private fun interceptContentProviderAcquisition(invocation: InvocationContext): Any? {
-        invocation.rewriteArgs()
         val resolved = resolveAndRewriteProviderAuthority(invocation)
+        invocation.rewriteArgs()
         val initialHolder = invocation.proceed() ?: return null
         val holder = if (resolved != null) {
             coldStartHelper.awaitPublishedHolder(
@@ -129,9 +143,25 @@ class ActivityManagerProxy(
 
     private fun resolveAndRewriteProviderAuthority(invocation: InvocationContext): ResolvedStubProvider? {
         val delegate = contentProviderResolutionDelegate ?: return null
-        for (index in invocation.args.indices) {
-            val candidate = invocation.args[index] as? String
-            if (candidate != null && !shouldSkipAuthorityCandidate(candidate)) {
+        val primary = findMatchingAuthority(invocation, delegate, allowGuestPackageName = false)
+        return primary ?: findMatchingAuthority(invocation, delegate, allowGuestPackageName = true)
+    }
+
+    private fun findMatchingAuthority(
+        invocation: InvocationContext,
+        delegate: ContentProviderResolutionDelegate,
+        allowGuestPackageName: Boolean,
+    ): ResolvedStubProvider? {
+        val stringIndices = invocation.args.indices.filter { invocation.args[it] is String }
+        for (index in stringIndices) {
+            val candidate = invocation.args[index] as? String ?: continue
+            val isSkipped = if (allowGuestPackageName) {
+                candidate != binderContext.guestPackageName ||
+                    (stringIndices.size >= 2 && index == stringIndices.first())
+            } else {
+                shouldSkipAuthorityCandidate(candidate)
+            }
+            if (!isSkipped) {
                 val resolved = delegate.resolveStubProvider(candidate)
                 if (resolved != null) {
                     invocation.args[index] = resolved.stubAuthority

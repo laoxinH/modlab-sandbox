@@ -13,6 +13,9 @@ import com.modlab.sandbox.engine.api.XposedModuleController
 import com.modlab.sandbox.engine.sandbox.path.SandboxPathLayout
 import com.modlab.sandbox.engine.sandbox.persistence.SandboxPersistenceAdapter
 import com.modlab.sandbox.engine.sandbox.pkg.ApkPackageParser
+import com.modlab.sandbox.engine.sandbox.pkg.VirtualComponentKind
+import com.modlab.sandbox.engine.sandbox.pkg.VirtualPackageRecord
+import com.modlab.sandbox.engine.xposed.AndroidHostPackageProvider
 import com.modlab.sandbox.engine.xposed.DualSourceModuleLoader
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -76,8 +79,23 @@ class ModLabXposedModuleController @Inject constructor(
         }
         val displayName = (parsedArchive as? AppResult.Success)?.data?.label
         val versionName = (parsedArchive as? AppResult.Success)?.data?.versionName
+        val settingsActivity = (parsedArchive as? AppResult.Success)?.data?.let(::resolveLocalSettingsActivity)
+        val hasServiceProvider = (parsedArchive as? AppResult.Success)?.data?.components?.let { components ->
+            com.modlab.sandbox.engine.sandbox.bootstrap.XposedServiceHandshakeInjector.hasXposedServiceProvider(
+                components,
+            )
+        } == true
 
-        when (val inspected = moduleLoader.inspectLocalApk(sourceFile, resolvedPkg, displayName, versionName)) {
+        when (
+            val inspected = moduleLoader.inspectLocalApk(
+                apkFile = sourceFile,
+                packageName = resolvedPkg,
+                displayName = displayName,
+                versionName = versionName,
+                settingsActivityClassName = settingsActivity,
+                hasXposedServiceProvider = hasServiceProvider,
+            )
+        ) {
             is AppResult.Failure -> inspected
             is AppResult.Success -> stageAndPersistModule(sourceFile, inspected.data.module)
         }
@@ -155,5 +173,19 @@ class ModLabXposedModuleController @Inject constructor(
         private const val TAG = "XposedModuleController"
         const val CODE_MODULE_NOT_FOUND = "ENG_XP_MODULE_NOT_FOUND"
         const val CODE_MODULE_STAGE_IO = "ENG_XP_STAGE_IO"
+        private const val ACTION_MAIN = "android.intent.action.MAIN"
+
+        internal fun resolveLocalSettingsActivity(record: VirtualPackageRecord): String? {
+            val activities = record.components.filter { it.kind == VirtualComponentKind.ACTIVITY }
+            for (category in AndroidHostPackageProvider.SETTINGS_CATEGORIES_PRIORITY) {
+                val match = activities.firstOrNull { comp ->
+                    comp.intentFilters.any { filter ->
+                        ACTION_MAIN in filter.actions && category in filter.categories
+                    }
+                }
+                if (match != null) return match.className
+            }
+            return null
+        }
     }
 }

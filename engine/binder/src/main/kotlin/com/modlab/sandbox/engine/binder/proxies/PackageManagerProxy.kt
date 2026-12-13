@@ -2,6 +2,7 @@ package com.modlab.sandbox.engine.binder.proxies
 
 import android.content.ComponentName
 import android.content.Intent
+import android.content.pm.VersionedPackage
 import android.os.IBinder
 import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.core.error.EngineError
@@ -29,6 +30,10 @@ interface VirtualPackageDelegate {
     fun resolveInstallSourceInfo(packageName: String): Any? = null
 
     fun resolvePackagesForUid(uid: Int): Array<String>? = null
+
+    fun resolvePackageUid(packageName: String): Int? = null
+
+    fun resolveContentProvider(authority: String, args: Array<Any?>): Any? = null
 
     fun filterInstalledResult(methodName: String, result: Any?): Any? = result
 
@@ -59,6 +64,13 @@ class PackageManagerProxy(
         )
         registerInterceptor("getInstallSourceInfo") { interceptInstallSourceInfo(it) }
         registerInterceptor("getPackagesForUid") { interceptPackagesForUid(it) }
+        registerInterceptors(
+            "getPackageUid",
+            "getPackageUidAsUser",
+            interceptor = MethodInterceptor { interceptPackageUid(it) },
+        )
+        registerInterceptor("getNameForUid") { interceptNameForUid(it) }
+        registerInterceptor("resolveContentProvider") { interceptResolveContentProvider(it) }
         registerInterceptor("hasSigningCertificate") { interceptHasSigningCertificate(it) }
         registerInterceptors(
             "getInstalledPackages",
@@ -91,7 +103,6 @@ class PackageManagerProxy(
             "queryContentProviders",
             "checkPermission",
             "checkUidPermission",
-            "resolveContentProvider",
             interceptor = RewriteArgsInterceptor(),
         )
     }
@@ -114,6 +125,7 @@ class PackageManagerProxy(
     private fun interceptPackageQuery(invocation: InvocationContext): Any? {
         val delegate = virtualPackageDelegate
         val queriedPackage = invocation.firstArgOfType(String::class.java)
+            ?: invocation.firstArgOfType(VersionedPackage::class.java)?.packageName
         if (delegate != null && queriedPackage != null) {
             if (delegate.isHiddenPackage(queriedPackage)) return null
             val virtualResult = delegate.resolvePackageQuery(invocation.method.name, queriedPackage, invocation.args)
@@ -141,6 +153,44 @@ class PackageManagerProxy(
         val uid = extractIntArg(invocation)
         if (delegate != null && uid != null) {
             val resolved = delegate.resolvePackagesForUid(uid)
+            if (resolved != null) return resolved
+        }
+        invocation.rewriteArgs()
+        return invocation.proceed()
+    }
+
+    private fun interceptPackageUid(invocation: InvocationContext): Any? {
+        val delegate = virtualPackageDelegate
+        val queriedPackage = invocation.firstArgOfType(String::class.java)
+        val virtualUid = if (delegate != null && queriedPackage != null) {
+            if (delegate.isHiddenPackage(queriedPackage)) -1 else delegate.resolvePackageUid(queriedPackage)
+        } else {
+            null
+        }
+        return if (virtualUid != null) {
+            virtualUid
+        } else {
+            invocation.rewriteArgs()
+            invocation.proceed()
+        }
+    }
+
+    private fun interceptNameForUid(invocation: InvocationContext): Any? {
+        val delegate = virtualPackageDelegate
+        val uid = extractIntArg(invocation)
+        if (delegate != null && uid != null) {
+            val resolved = delegate.resolvePackagesForUid(uid)?.firstOrNull()
+            if (!resolved.isNullOrBlank()) return resolved
+        }
+        invocation.rewriteArgs()
+        return invocation.proceed()
+    }
+
+    private fun interceptResolveContentProvider(invocation: InvocationContext): Any? {
+        val delegate = virtualPackageDelegate
+        val authority = invocation.firstArgOfType(String::class.java)
+        if (delegate != null && !authority.isNullOrBlank()) {
+            val resolved = delegate.resolveContentProvider(authority, invocation.args)
             if (resolved != null) return resolved
         }
         invocation.rewriteArgs()

@@ -40,4 +40,5 @@ dependencies {
     implementation(libs.hexhacking.xdl)
     implementation(libs.lsposed.lsplant.standalone)
     api(libs.libxposed.api)
+    api(libs.libxposed.service.iface)
 }

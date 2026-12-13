@@ -37,6 +37,7 @@ class VirtualContentProviderDispatcher(
     private val prewarmGuestSlot: ((slotIndex: Int, packageName: String, userId: Int) -> PrewarmOutcome)? = null,
     private val providerLookup: GuestProviderLookup = ActivityThreadProviderLookup(),
     private val reflector: HiddenApiReflector = HiddenApiReflector(),
+    private val callingIdentity: GuestProviderCallingIdentity = GuestProviderCallingIdentity(reflector),
     private val logger: ModLabLogger = NoOpModLabLogger,
 ) : StubContentProviderDispatcher {
     private val providersByAuthority = ConcurrentHashMap<String, ContentProvider>()
@@ -105,11 +106,29 @@ class VirtualContentProviderDispatcher(
         if (method == GuestPrewarmContract.METHOD_PREWARM_GUEST) {
             handlePrewarmCall(slotIndex, extras)
         } else {
-            val (unpackedAuthority, cleanExtras) = StubProviderUriCodec.unpackCallAuthority(extras)
-            val guestAuthority = unpackedAuthority ?: authority.takeIf { it.isNotBlank() }
-            val provider = guestAuthority?.let { resolveProvider(slotIndex, it) }
+            val unpacked = StubProviderUriCodec.unpackCallMetadata(extras)
+            val rawAuthority = unpacked.targetAuthority ?: authority.takeIf { it.isNotBlank() }
+            val guestAuthority = rawAuthority?.let(StubProviderUriCodec::stripUserIdPrefix)
+            val isBareStub = guestAuthority != null &&
+                com.modlab.sandbox.engine.sandbox.process.StubComponentNames.parseSlotIndexFromAuthority(
+                    guestAuthority,
+                ) != null
+            val provider = if (guestAuthority != null && !isBareStub) {
+                resolveProvider(slotIndex, guestAuthority)
+            } else {
+                if (isBareStub) {
+                    logger.w(
+                        TAG,
+                        "Ignoring StubContentProvider.call() missing unpacked guest authority",
+                        mapOf("slot" to slotIndex.toString(), "method" to method),
+                    )
+                }
+                null
+            }
             if (guestAuthority != null && provider != null) {
-                provider.call(guestAuthority, method, arg, cleanExtras)
+                callingIdentity.withCallingIdentity(provider, unpacked.callingPackage) {
+                    provider.call(guestAuthority, method, arg, unpacked.cleanExtras)
+                }
             } else {
                 null
             }

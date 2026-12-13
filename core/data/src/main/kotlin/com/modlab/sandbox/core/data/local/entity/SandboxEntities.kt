@@ -47,6 +47,14 @@ data class XposedModuleEntity(
     val isEnabled: Boolean = false,
     @ColumnInfo(name = "updated_at_ms")
     val updatedAtMs: Long = 0L,
+    @ColumnInfo(name = "default_scopes")
+    val defaultScopes: String = "",
+    @ColumnInfo(name = "static_scope")
+    val staticScope: Boolean = false,
+    @ColumnInfo(name = "settings_activity")
+    val settingsActivity: String? = null,
+    @ColumnInfo(name = "has_xposed_service")
+    val hasXposedService: Boolean = false,
 )
 
 @Entity(

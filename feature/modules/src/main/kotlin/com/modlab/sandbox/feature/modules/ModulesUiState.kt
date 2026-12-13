@@ -100,6 +100,13 @@ data class ModulesUiState(
 
     val enabledCount: Int
         get() = modules.count { it.isEnabled }
+
+    val sandboxInstalledPackages: Set<String>
+        get() = installedApps.mapTo(linkedSetOf()) { it.packageName }
+
+    fun findSandboxApp(packageName: String): VirtualApp? =
+        installedApps.firstOrNull { it.packageName == packageName && it.userId == VirtualApp.DEFAULT_USER_ID }
+            ?: installedApps.firstOrNull { it.packageName == packageName }
 }
 
 private fun List<XposedModule>.filterMatchesQuery(query: String): List<XposedModule> {
@@ -122,6 +129,8 @@ sealed interface ModulesUiEvent {
 
     data class ToggleModuleEnabled(val packageName: String, val enabled: Boolean) : ModulesUiEvent
 
+    data class ImportModuleToSandbox(val module: XposedModule) : ModulesUiEvent
+
     data class SelectSourceFilter(val filter: ModuleSourceFilter) : ModulesUiEvent
 
     data class UpdateSearchQuery(val query: String) : ModulesUiEvent
@@ -136,9 +145,13 @@ sealed interface ModulesUiEvent {
 
     data object ClearAllScopeTargets : ScopeEvent
 
+    data object ApplyRecommendedScopes : ScopeEvent
+
     data object SaveScopes : ScopeEvent
 
     data object DismissScopeEditor : ScopeEvent
+
+    data class ShowInfoMessage(val message: String) : ModulesUiEvent
 
     data object DismissErrorBanner : ModulesUiEvent
 

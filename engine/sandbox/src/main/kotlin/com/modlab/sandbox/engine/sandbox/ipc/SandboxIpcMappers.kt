@@ -139,6 +139,10 @@ fun XposedModule.toDto(): XposedModuleDto = XposedModuleDto(
     source = source.name,
     apkPath = apkPath,
     isEnabled = isEnabled,
+    defaultScopes = defaultScopes,
+    staticScope = staticScope,
+    settingsActivityClassName = settingsActivityClassName,
+    hasXposedServiceProvider = hasXposedServiceProvider,
 )
 
 fun XposedModuleDto.toDomain(): XposedModule = XposedModule(
@@ -149,6 +153,10 @@ fun XposedModuleDto.toDomain(): XposedModule = XposedModule(
     source = ModuleSource.entries.firstOrNull { it.name == source } ?: ModuleSource.LOCAL_IMPORTED,
     apkPath = apkPath,
     isEnabled = isEnabled,
+    defaultScopes = defaultScopes,
+    staticScope = staticScope,
+    settingsActivityClassName = settingsActivityClassName,
+    hasXposedServiceProvider = hasXposedServiceProvider,
 )
 
 fun ModuleScope.toDto(): ModuleScopeDto = ModuleScopeDto(

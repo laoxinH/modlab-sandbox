@@ -85,7 +85,7 @@ fun AppsListContent(
         item(key = "apps_filter_bar") {
             AppsFilterBar(
                 selectedFilter = uiState.filter,
-                totalCount = uiState.apps.size,
+                totalCount = uiState.visibleAppCount,
                 runningCount = uiState.runningCount,
                 stoppedCount = uiState.stoppedCount,
                 onSelectFilter = { onEvent(AppsUiEvent.SelectFilter(it)) },
@@ -94,7 +94,7 @@ fun AppsListContent(
         }
         if (uiState.filteredApps.isEmpty()) {
             item(key = "apps_empty_state") {
-                if (uiState.isSearchActive && uiState.apps.isNotEmpty()) {
+                if (uiState.isSearchActive && uiState.visibleBaseApps.isNotEmpty()) {
                     AppsSearchEmptyState(
                         searchQuery = uiState.searchQuery,
                         onClearSearch = { onEvent(AppsUiEvent.UpdateSearchQuery("")) },
@@ -210,6 +210,7 @@ private fun LazyListScope.appSection(
             index = index,
             count = apps.size,
             isBusy = app.instanceKey in uiState.busyInstances,
+            isXposedModule = app.packageName in uiState.xposedModulePackages,
             onLaunch = {
                 val customLauncher = callbacks.onRequestLaunchApp
                 if (customLauncher != null) {
@@ -219,6 +220,7 @@ private fun LazyListScope.appSection(
                 }
             },
             onForceStop = { callbacks.onEvent(AppsUiEvent.ForceStopApp(app.packageName, app.userId)) },
+            onRename = { callbacks.onEvent(AppsUiEvent.RequestRenameApp(app)) },
             onCreateClone = { callbacks.onEvent(AppsUiEvent.RequestCreateClone(app)) },
             onPinShortcut = { callbacks.onRequestPinShortcut(app, uiState.iconBadgePolicy) },
             onExportBackup = { callbacks.onRequestExportBackup(app) },

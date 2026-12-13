@@ -8,6 +8,8 @@ data class DecodedStubProviderUri(val guestAuthority: String, val guestUriString
 
 data class DecodedAndroidStubUri(val guestAuthority: String, val guestUri: Uri, val stubSlotIndex: Int)
 
+data class UnpackedCallExtras(val targetAuthority: String?, val callingPackage: String?, val cleanExtras: Bundle?)
+
 /**
  * Pure, lossless URI & `call()` authority codec for cross-slot `StubContentProvider$P0..P15` forwarding.
  *
@@ -17,6 +19,7 @@ data class DecodedAndroidStubUri(val guestAuthority: String, val guestUri: Uri, 
  */
 object StubProviderUriCodec {
     const val EXTRA_CP_TARGET_AUTHORITY = "com.modlab.sandbox.extra.CP_TARGET_AUTHORITY"
+    const val EXTRA_CP_CALLING_PACKAGE = "com.modlab.sandbox.extra.CP_CALLING_PACKAGE"
     private const val CONTENT_SCHEME_PREFIX = "content://"
     private const val HEX_RADIX = 16
     private const val BYTE_MASK = 0xFF
@@ -106,20 +109,41 @@ object StubProviderUriCodec {
         return targetAuthority?.takeIf { it.isNotBlank() } to cleaned
     }
 
-    fun packCallExtras(extras: Bundle?, targetGuestAuthority: String): Bundle {
+    fun packCallExtras(extras: Bundle?, targetGuestAuthority: String, callingGuestPackage: String? = null): Bundle {
         val copy = if (extras != null) Bundle(extras) else Bundle()
         copy.putString(EXTRA_CP_TARGET_AUTHORITY, targetGuestAuthority)
+        if (!callingGuestPackage.isNullOrBlank()) {
+            copy.putString(EXTRA_CP_CALLING_PACKAGE, callingGuestPackage)
+        }
         return copy
     }
 
     fun unpackCallAuthority(extras: Bundle?): Pair<String?, Bundle?> {
-        if (extras == null || !extras.containsKey(EXTRA_CP_TARGET_AUTHORITY)) {
-            return null to extras
+        val unpacked = unpackCallMetadata(extras)
+        return unpacked.targetAuthority to unpacked.cleanExtras
+    }
+
+    fun unpackCallMetadata(extras: Bundle?): UnpackedCallExtras {
+        if (extras == null) return UnpackedCallExtras(null, null, null)
+        val hasTarget = extras.containsKey(EXTRA_CP_TARGET_AUTHORITY)
+        val hasCaller = extras.containsKey(EXTRA_CP_CALLING_PACKAGE)
+        if (!hasTarget && !hasCaller) {
+            return UnpackedCallExtras(null, null, extras)
         }
         val targetAuthority = extras.getString(EXTRA_CP_TARGET_AUTHORITY)?.takeIf { it.isNotBlank() }
-        val cleaned = Bundle(extras)
-        cleaned.remove(EXTRA_CP_TARGET_AUTHORITY)
-        return targetAuthority to cleaned
+        val callingPackage = extras.getString(EXTRA_CP_CALLING_PACKAGE)?.takeIf { it.isNotBlank() }
+        val cleaned = Bundle(extras).apply {
+            remove(EXTRA_CP_TARGET_AUTHORITY)
+            remove(EXTRA_CP_CALLING_PACKAGE)
+        }
+        return UnpackedCallExtras(targetAuthority, callingPackage, cleaned)
+    }
+
+    fun stripUserIdPrefix(authority: String): String {
+        val atIndex = authority.indexOf('@')
+        if (atIndex <= 0 || atIndex == authority.lastIndex) return authority
+        val prefix = authority.substring(0, atIndex)
+        return if (prefix.all { it.isDigit() }) authority.substring(atIndex + 1) else authority
     }
 
     fun rewriteProviderCallArguments(
@@ -127,25 +151,44 @@ object StubProviderUriCodec {
         args: Array<Any?>,
         targetGuestAuthority: String,
         stubAuthority: String,
+        paramTypes: Array<Class<*>> = emptyArray(),
+        callingGuestPackage: String? = null,
+        bundlePacker: (Bundle?, String) -> Bundle = { bundle, target ->
+            packCallExtras(bundle, target, callingGuestPackage)
+        },
     ): Array<Any?> {
+        val normalizedTarget = stripUserIdPrefix(targetGuestAuthority)
         val updated = args.copyOf()
         var bundleIdx = -1
         for (index in updated.indices) {
             val arg = updated[index]
-            if (arg is String && arg == targetGuestAuthority) {
+            if (arg is String && (arg == normalizedTarget || stripUserIdPrefix(arg) == normalizedTarget)) {
                 updated[index] = stubAuthority
             } else if (arg is Bundle) {
                 bundleIdx = index
             }
         }
         if (methodName == "call") {
-            if (bundleIdx >= 0) {
-                updated[bundleIdx] = packCallExtras(updated[bundleIdx] as? Bundle, targetGuestAuthority)
-            } else if (updated.isNotEmpty() && updated.last() == null) {
-                updated[updated.lastIndex] = packCallExtras(null, targetGuestAuthority)
+            val targetBundleIndex = resolveBundleParameterIndex(updated, paramTypes, bundleIdx)
+            if (targetBundleIndex >= 0) {
+                updated[targetBundleIndex] = bundlePacker(updated[targetBundleIndex] as? Bundle, normalizedTarget)
             }
         }
         return updated
+    }
+
+    private fun resolveBundleParameterIndex(
+        args: Array<Any?>,
+        paramTypes: Array<Class<*>>,
+        existingBundleIdx: Int,
+    ): Int {
+        if (existingBundleIdx >= 0) return existingBundleIdx
+        val typedIdx = paramTypes.indexOfLast { Bundle::class.java.isAssignableFrom(it) }
+        return when {
+            typedIdx in args.indices -> typedIdx
+            args.isNotEmpty() && args.last() == null -> args.lastIndex
+            else -> -1
+        }
     }
 
     internal fun percentEncodeSegment(segment: String): String {

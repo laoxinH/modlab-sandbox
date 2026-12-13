@@ -116,6 +116,7 @@ private fun ModLabNavHost(
             ModulesRoute(
                 onNavigateToDiagnostics = onNavigateToDiagnostics,
                 onOpenModuleLogs = onOpenModuleLogs,
+                onRequestLaunchSandboxApp = onRequestLaunchApp,
             )
         }
         composable<DiagnosticsDestination> { backStackEntry ->

@@ -64,7 +64,7 @@ internal class GuestPrewarmRunner(
         }
     }
 
-    private fun runOnMainLooper(
+    internal fun runOnMainLooper(
         slotIndex: Int,
         block: () -> AppResult<GuestBootstrapReport>,
     ): AppResult<GuestBootstrapReport> {

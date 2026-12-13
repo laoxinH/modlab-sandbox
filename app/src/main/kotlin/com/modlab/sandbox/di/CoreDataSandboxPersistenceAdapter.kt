@@ -70,6 +70,17 @@ class CoreDataSandboxPersistenceAdapter @Inject constructor(
         appRepository.upsertApp(app)
     }
 
+    override suspend fun updateAppDisplayAlias(
+        packageName: String,
+        userId: Int,
+        displayAlias: String?,
+    ): AppResult<VirtualApp?> = guardResult(
+        operation = "updateAppDisplayAlias",
+        context = mapOf("packageName" to packageName, "userId" to userId.toString()),
+    ) {
+        appRepository.updateAppDisplayAlias(packageName, userId, displayAlias)
+    }
+
     override suspend fun deleteApp(packageName: String, userId: Int): AppResult<Boolean> = guardResult(
         operation = "deleteApp",
         context = mapOf("packageName" to packageName, "userId" to userId.toString()),

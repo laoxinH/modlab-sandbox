@@ -37,7 +37,11 @@ object DataStorageModule {
             ModLabDatabase::class.java,
             ModLabDatabase.DATABASE_NAME,
         )
-        .addMigrations(ModLabDatabase.MIGRATION_1_2)
+        .addMigrations(
+            ModLabDatabase.MIGRATION_1_2,
+            ModLabDatabase.MIGRATION_2_3,
+            ModLabDatabase.MIGRATION_3_4,
+        )
         .build()
 
     @Provides

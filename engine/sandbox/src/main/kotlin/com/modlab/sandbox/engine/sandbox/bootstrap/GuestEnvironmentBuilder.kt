@@ -164,7 +164,9 @@ class DefaultGuestEnvironmentBuilder(
             hiddenPackageNames = request.hiddenPackageNames,
             hostPackageName = request.hostPackageName,
             activeGuestPackageName = record.packageName,
-        ).toApplicationInfo(record, includeMetaData = false)
+        ).toApplicationInfo(record, includeMetaData = false).apply {
+            processName = request.resolvedProcessName
+        }
 
         val dexPath = record.allApkPaths().joinToString(separator = File.pathSeparator)
         val parentLoader = hostContext.classLoader?.parent ?: ClassLoader.getSystemClassLoader()

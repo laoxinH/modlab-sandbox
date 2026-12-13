@@ -36,6 +36,10 @@ fun XposedModuleEntity.toDomain(): XposedModule = XposedModule(
     source = parseModuleSource(source),
     apkPath = apkPath,
     isEnabled = isEnabled,
+    defaultScopes = decodeScopeList(defaultScopes),
+    staticScope = staticScope,
+    settingsActivityClassName = settingsActivity?.takeIf { it.isNotBlank() },
+    hasXposedServiceProvider = hasXposedService,
 )
 
 fun XposedModule.toEntity(updatedAtMs: Long = 0L): XposedModuleEntity = XposedModuleEntity(
@@ -47,7 +51,22 @@ fun XposedModule.toEntity(updatedAtMs: Long = 0L): XposedModuleEntity = XposedMo
     apkPath = apkPath,
     isEnabled = isEnabled,
     updatedAtMs = updatedAtMs,
+    defaultScopes = encodeScopeList(defaultScopes),
+    staticScope = staticScope,
+    settingsActivity = settingsActivityClassName?.takeIf { it.isNotBlank() },
+    hasXposedService = hasXposedServiceProvider,
 )
+
+private fun encodeScopeList(scopes: List<String>): String =
+    scopes.map(String::trim).filter(String::isNotEmpty).distinct().joinToString("\n")
+
+private fun decodeScopeList(raw: String): List<String> = if (raw.isBlank()) {
+    emptyList()
+} else {
+    raw.lineSequence().map(
+        String::trim,
+    ).filter(String::isNotEmpty).distinct().toList()
+}
 
 fun ModuleScopeEntity.toDomain(): ModuleScope = ModuleScope(
     modulePackageName = modulePackageName,

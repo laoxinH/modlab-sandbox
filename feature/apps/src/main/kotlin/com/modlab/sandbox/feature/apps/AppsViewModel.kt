@@ -10,31 +10,73 @@ import com.modlab.sandbox.core.error.EngineError
 import com.modlab.sandbox.core.error.ModLabError
 import com.modlab.sandbox.core.model.VirtualApp
 import com.modlab.sandbox.engine.api.SandboxAppController
-import com.modlab.sandbox.feature.apps.components.SafBackupBridge
+import com.modlab.sandbox.engine.api.XposedModuleController
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
 import javax.inject.Inject
 
 @HiltViewModel
-class AppsViewModel @Inject constructor(
+class AppsViewModel private constructor(
     private val sandboxAppController: SandboxAppController,
     private val userPreferencesRepository: UserPreferencesRepository,
     private val dispatchers: DispatcherProvider,
+    private val modulePackagesFlow: Flow<Set<String>>,
 ) : ViewModel() {
+    @Inject
+    constructor(
+        sandboxAppController: SandboxAppController,
+        userPreferencesRepository: UserPreferencesRepository,
+        moduleController: XposedModuleController,
+        dispatchers: DispatcherProvider,
+    ) : this(
+        sandboxAppController = sandboxAppController,
+        userPreferencesRepository = userPreferencesRepository,
+        dispatchers = dispatchers,
+        modulePackagesFlow = moduleController.observeModules().map { list ->
+            list.mapTo(linkedSetOf()) { it.packageName }
+        },
+    )
+
+    internal constructor(
+        sandboxAppController: SandboxAppController,
+        userPreferencesRepository: UserPreferencesRepository,
+        dispatchers: DispatcherProvider,
+    ) : this(sandboxAppController, userPreferencesRepository, dispatchers, emptyFlow())
     private val mutableUiState = MutableStateFlow(AppsUiState())
     val uiState: StateFlow<AppsUiState> = mutableUiState.asStateFlow()
+
+    private val backupCoordinator = AppsBackupCoordinator(
+        sandboxAppController = sandboxAppController,
+        dispatchers = dispatchers,
+        scope = viewModelScope,
+        uiState = mutableUiState,
+        onInfo = ::showInfo,
+        onError = ::recordError,
+    )
 
     init {
         observeInstalledApps()
         observeIconBadgePolicy()
+        observeModulePackages()
+    }
+
+    private fun observeModulePackages() {
+        viewModelScope.launch(dispatchers.main) {
+            modulePackagesFlow
+                .flowOn(dispatchers.io)
+                .catch { /* keep empty module set */ }
+                .collect { pkgs -> mutableUiState.update { it.copy(xposedModulePackages = pkgs) } }
+        }
     }
 
     fun onEvent(event: AppsUiEvent) {
@@ -53,11 +95,24 @@ class AppsViewModel @Inject constructor(
         when (event) {
             is AppsUiEvent.SelectFilter -> mutableUiState.update { it.copy(filter = event.filter) }
             is AppsUiEvent.UpdateSearchQuery -> mutableUiState.update { it.copy(searchQuery = event.query) }
+            is AppsUiEvent.ToggleShowModulesInAppList -> toggleShowModulesInAppList(event.show)
             AppsUiEvent.DismissErrorBanner -> mutableUiState.update { it.copy(bannerError = null) }
             AppsUiEvent.DismissSnackbar -> mutableUiState.update { it.copy(snackbar = null) }
             else -> return false
         }
         return true
+    }
+
+    private fun toggleShowModulesInAppList(show: Boolean) {
+        mutableUiState.update { it.copy(showModulesInAppList = show) }
+        viewModelScope.launch(dispatchers.main) {
+            val result = withContext(dispatchers.io) {
+                userPreferencesRepository.setShowModulesInAppList(show)
+            }
+            if (result is AppResult.Failure) {
+                recordError(result.error)
+            }
+        }
     }
 
     private fun handleCloneAndBackupEvent(event: AppsUiEvent): Boolean {
@@ -68,15 +123,21 @@ class AppsViewModel @Inject constructor(
 
             is AppsUiEvent.ConfirmCreateClone -> confirmCreateClone(event.displayAlias)
 
+            is AppsUiEvent.RequestRenameApp -> mutableUiState.update { it.copy(pendingRenameApp = event.app) }
+
+            AppsUiEvent.CancelRenameApp -> mutableUiState.update { it.copy(pendingRenameApp = null) }
+
+            is AppsUiEvent.ConfirmRenameApp -> confirmRenameApp(event.displayAlias)
+
             is AppsUiEvent.RequestRestoreBackup -> mutableUiState.update {
                 it.copy(pendingRestoreConfirmApp = event.app)
             }
 
             AppsUiEvent.CancelRestoreBackup -> mutableUiState.update { it.copy(pendingRestoreConfirmApp = null) }
 
-            is AppsUiEvent.ExportAppData -> exportAppData(event)
+            is AppsUiEvent.ExportAppData -> backupCoordinator.exportAppData(event)
 
-            is AppsUiEvent.RestoreAppData -> restoreAppData(event)
+            is AppsUiEvent.RestoreAppData -> backupCoordinator.restoreAppData(event)
 
             else -> return false
         }
@@ -106,7 +167,12 @@ class AppsViewModel @Inject constructor(
                 .flowOn(dispatchers.io)
                 .collect { result ->
                     if (result is AppResult.Success) {
-                        mutableUiState.update { it.copy(iconBadgePolicy = result.data.iconBadgePolicy) }
+                        mutableUiState.update {
+                            it.copy(
+                                iconBadgePolicy = result.data.iconBadgePolicy,
+                                showModulesInAppList = result.data.showModulesInAppList,
+                            )
+                        }
                     }
                 }
         }
@@ -290,98 +356,28 @@ class AppsViewModel @Inject constructor(
     private fun confirmCreateClone(displayAlias: String?) {
         val source = mutableUiState.value.pendingCloneSourceApp ?: return
         mutableUiState.update { it.copy(pendingCloneSourceApp = null) }
-        val instanceKey = source.instanceKey
-        if (instanceKey in mutableUiState.value.busyInstances) return
-        viewModelScope.launch(dispatchers.main) {
-            mutableUiState.update { it.copy(busyInstances = it.busyInstances + instanceKey) }
-            val result = withContext(dispatchers.io) {
-                sandboxAppController.createAppClone(
-                    packageName = source.packageName,
-                    sourceUserId = source.userId,
-                    displayAlias = displayAlias,
-                )
-            }
-            mutableUiState.update { it.copy(busyInstances = it.busyInstances - instanceKey) }
-            when (result) {
-                is AppResult.Success -> {
-                    val clone = result.data
-                    val tag = clone.displayAlias ?: "分身 ${clone.userId}"
-                    showInfo("已创建 ${clone.label}（$tag）")
-                }
-
-                is AppResult.Failure -> recordError(result.error)
-            }
-        }
+        runInstanceResultOperation(
+            instanceKey = source.instanceKey,
+            operation = { sandboxAppController.createAppClone(source.packageName, source.userId, displayAlias) },
+            onSuccess = { clone -> showInfo("已创建 ${clone.label}（${clone.displayAlias ?: "分身 ${clone.userId}"}）") },
+        )
     }
 
-    private fun exportAppData(event: AppsUiEvent.ExportAppData) {
-        if (mutableUiState.value.backupProgress != null) return
-        viewModelScope.launch(dispatchers.main) {
-            mutableUiState.update { it.copy(backupProgress = BackupProgressState(event.app, isRestore = false)) }
-            val result = withContext(dispatchers.io) {
-                val exportRes = sandboxAppController.exportAppDataBackup(
-                    packageName = event.app.packageName,
-                    userId = event.app.userId,
-                    outputZipPath = event.outputZipPath,
-                    onProgress = { p -> updateBackupProgress(p) },
-                )
-                if (exportRes is AppResult.Success && event.onArchiveReady != null) {
-                    when (val commitRes = event.onArchiveReady.invoke()) {
-                        is AppResult.Failure -> commitRes
-                        is AppResult.Success -> exportRes
-                    }
+    private fun confirmRenameApp(displayAlias: String?) {
+        val target = mutableUiState.value.pendingRenameApp ?: return
+        mutableUiState.update { it.copy(pendingRenameApp = null) }
+        runInstanceResultOperation(
+            instanceKey = target.instanceKey,
+            operation = { sandboxAppController.renameApp(target.packageName, target.userId, displayAlias) },
+            onSuccess = { renamed ->
+                val msg = if (renamed.displayAlias.isNullOrBlank()) {
+                    "已恢复默认名称：${renamed.label}"
                 } else {
-                    exportRes
+                    "已重命名为：${renamed.displayTitle}"
                 }
-            }
-            mutableUiState.update { it.copy(backupProgress = null) }
-            when (result) {
-                is AppResult.Success -> {
-                    val s = result.data
-                    val sizeLabel = SafBackupBridge.formatByteSize(s.totalBytes)
-                    showInfo("已备份 ${event.app.label}（${s.fileCount} 个文件，$sizeLabel）")
-                }
-
-                is AppResult.Failure -> recordError(result.error)
-            }
-        }
-    }
-
-    private fun restoreAppData(event: AppsUiEvent.RestoreAppData) {
-        if (mutableUiState.value.backupProgress != null) return
-        viewModelScope.launch(dispatchers.main) {
-            mutableUiState.update {
-                it.copy(
-                    pendingRestoreConfirmApp = null,
-                    backupProgress = BackupProgressState(event.app, isRestore = true),
-                )
-            }
-            val result = withContext(dispatchers.io) {
-                try {
-                    sandboxAppController.restoreAppDataBackup(
-                        packageName = event.app.packageName,
-                        userId = event.app.userId,
-                        inputZipPath = event.inputZipPath,
-                        onProgress = { p -> updateBackupProgress(p) },
-                    )
-                } finally {
-                    if (event.deleteAfterRestore) {
-                        File(event.inputZipPath).delete()
-                    }
-                }
-            }
-            mutableUiState.update { it.copy(backupProgress = null) }
-            when (result) {
-                is AppResult.Success -> showInfo("已恢复 ${event.app.label}（${result.data.restoredFileCount} 个文件）")
-                is AppResult.Failure -> recordError(result.error)
-            }
-        }
-    }
-
-    private fun updateBackupProgress(progress: Float) {
-        mutableUiState.update { state ->
-            state.copy(backupProgress = state.backupProgress?.copy(progress = progress))
-        }
+                showInfo(msg)
+            },
+        )
     }
 
     private fun confirmUninstall() {
@@ -398,6 +394,12 @@ class AppsViewModel @Inject constructor(
         instanceKey: String,
         successMessage: String,
         operation: suspend () -> AppResult<Unit>,
+    ) = runInstanceResultOperation(instanceKey, operation) { showInfo(successMessage) }
+
+    private fun <T> runInstanceResultOperation(
+        instanceKey: String,
+        operation: suspend () -> AppResult<T>,
+        onSuccess: (T) -> Unit,
     ) {
         if (instanceKey in mutableUiState.value.busyInstances) return
         viewModelScope.launch(dispatchers.main) {
@@ -405,7 +407,7 @@ class AppsViewModel @Inject constructor(
             val result = withContext(dispatchers.io) { operation() }
             mutableUiState.update { it.copy(busyInstances = it.busyInstances - instanceKey) }
             when (result) {
-                is AppResult.Success -> showInfo(successMessage)
+                is AppResult.Success -> onSuccess(result.data)
                 is AppResult.Failure -> recordError(result.error)
             }
         }

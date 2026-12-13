@@ -41,6 +41,7 @@ fun ModulesScreen(
     onNavigateToDiagnostics: () -> Unit,
     modifier: Modifier = Modifier,
     onOpenModuleLogs: (String) -> Unit = {},
+    onOpenModuleSettings: (XposedModule) -> Unit = {},
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
@@ -90,6 +91,7 @@ fun ModulesScreen(
                     onRequestImportLocalApk = onRequestImportLocalApk,
                     onNavigateToDiagnostics = onNavigateToDiagnostics,
                     onOpenModuleLogs = onOpenModuleLogs,
+                    onOpenModuleSettings = onOpenModuleSettings,
                 )
             }
             ModulesFloatingToolbar(
@@ -114,6 +116,7 @@ fun ModulesScreen(
             onToggleTarget = { onEvent(ModulesUiEvent.ToggleScopeTarget(it)) },
             onSelectAll = { onEvent(ModulesUiEvent.SelectAllScopeTargets) },
             onClearAll = { onEvent(ModulesUiEvent.ClearAllScopeTargets) },
+            onApplyRecommended = { onEvent(ModulesUiEvent.ApplyRecommendedScopes) },
             onSave = { onEvent(ModulesUiEvent.SaveScopes) },
             onDismiss = { onEvent(ModulesUiEvent.DismissScopeEditor) },
         )

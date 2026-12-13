@@ -128,7 +128,7 @@ class XposedRuntimeEngineTest {
         val engine = XposedRuntimeEngine(
             backend = backend,
             faultListener = { err -> faults.add(err) },
-            classLoaderFactory = { _, parent -> parent },
+            classLoaderFactory = { _, _, parent -> parent },
         )
 
         assertInstanceOf(AppResult.Success::class.java, engine.initialize())

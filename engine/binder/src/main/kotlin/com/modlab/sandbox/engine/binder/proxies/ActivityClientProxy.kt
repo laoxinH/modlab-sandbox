@@ -1,5 +1,6 @@
 package com.modlab.sandbox.engine.binder.proxies
 
+import android.app.ActivityManager
 import android.os.IBinder
 import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.core.error.EngineError
@@ -9,6 +10,7 @@ import com.modlab.sandbox.engine.binder.BinderErrorCodes
 import com.modlab.sandbox.engine.binder.BinderHookResult
 import com.modlab.sandbox.engine.binder.BinderReflection
 import com.modlab.sandbox.engine.binder.InvocationContext
+import com.modlab.sandbox.engine.binder.MethodInterceptor
 import com.modlab.sandbox.engine.binder.RewriteArgsInterceptor
 import com.modlab.sandbox.engine.binder.ServiceManagerHook
 
@@ -125,6 +127,7 @@ class ActivityClientProxy(
     serviceManagerHook: ServiceManagerHook = ServiceManagerHook.Default,
     private val singletonAdapter: ActivityClientSingletonAdapter = DefaultActivityClientSingletonAdapter,
     private val lifecycleListener: ActivityClientLifecycleListener? = null,
+    private val taskDescriptionProtector: TaskDescriptionProtector? = null,
 ) : AbstractBinderProxy(
     serviceName = SERVICE_NAME,
     binderContext = binderContext,
@@ -146,12 +149,27 @@ class ActivityClientProxy(
         registerInterceptor("finishActivity") {
             interceptLifecycle(it) { listener, token -> listener.onFinishActivity(token) }
         }
+        registerInterceptor("setTaskDescription", MethodInterceptor { interceptSetTaskDescription(it) })
         registerInterceptors(
-            "setTaskDescription",
             "getTaskForActivity",
             "moveActivityTaskToBack",
             interceptor = RewriteArgsInterceptor(),
         )
+    }
+
+    private fun interceptSetTaskDescription(invocation: InvocationContext): Any? {
+        val protector = taskDescriptionProtector
+        if (protector != null) {
+            for (index in invocation.args.indices) {
+                val td = invocation.args[index] as? ActivityManager.TaskDescription ?: continue
+                val protectedTd = protector.protect(td)
+                if (protectedTd != null) {
+                    invocation.args[index] = protectedTd
+                }
+            }
+        }
+        invocation.rewriteArgs()
+        return invocation.proceed()
     }
 
     override fun install(): BinderHookResult {

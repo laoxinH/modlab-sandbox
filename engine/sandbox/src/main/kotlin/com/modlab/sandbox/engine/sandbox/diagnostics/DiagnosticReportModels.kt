@@ -18,6 +18,7 @@ data class XposedDiagnosticDto(
     val isReady: Boolean,
     val loadedModules: List<String>,
     val failureCount: Int,
+    val failures: List<String> = emptyList(),
     val lazySkipped: Boolean = false,
 )
 

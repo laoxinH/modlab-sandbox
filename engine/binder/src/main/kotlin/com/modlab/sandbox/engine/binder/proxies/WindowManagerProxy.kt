@@ -37,12 +37,32 @@ class WindowManagerProxy(
     init {
         registerInterceptor("openSession", MethodInterceptor { interceptOpenSession(it) })
         registerInterceptors(
+            "registerScreenRecordingCallback",
+            "unregisterScreenRecordingCallback",
+            interceptor = MethodInterceptor { interceptScreenRecordingCallback(it) },
+        )
+        registerInterceptors(
             "addWindowToken",
             "removeWindowToken",
             "getPreferredOptionsPanelGravity",
             "getInitialDisplaySize",
             interceptor = RewriteArgsInterceptor(),
         )
+    }
+
+    private fun interceptScreenRecordingCallback(invocation: InvocationContext): Any? {
+        invocation.rewriteArgs()
+        return try {
+            invocation.proceed()
+        } catch (ex: SecurityException) {
+            recordInvocationError(
+                methodName = invocation.method.name,
+                code = BinderErrorCodes.SECURITY_DEGRADED,
+                message = "IWindowManager.${invocation.method.name} SecurityException degraded safely",
+                cause = ex,
+            )
+            invocation.defaultReturnValue()
+        }
     }
 
     private fun interceptOpenSession(invocation: InvocationContext): Any? {
@@ -83,6 +103,15 @@ class WindowManagerProxy(
             value = proxyInterface,
             serviceName = SERVICE_NAME,
         )
+        // Clear any pre-cached raw IWindowSession (e.g. from early host init) so ToastPresenter
+        // and dialogs always obtain a WindowSessionHandler-wrapped session via openSession().
+        BinderReflection.setFieldValue(
+            target = null,
+            clazz = wmgClass,
+            fieldName = "sWindowSession",
+            value = null,
+            serviceName = SERVICE_NAME,
+        )
         return (resetResult as? AppResult.Failure)?.let { failure ->
             binderContext.reportError(
                 serviceName = SERVICE_NAME,
@@ -118,7 +147,11 @@ class WindowManagerProxy(
         private fun rewriteWindowSessionArgs(args: Array<Any?>) {
             TypeBasedArgRewriter.rewriteAll(args, binderContext)
             for (arg in args) {
-                if (arg is WindowManager.LayoutParams && arg.packageName == binderContext.guestPackageName) {
+                if (
+                    arg is WindowManager.LayoutParams &&
+                    !arg.packageName.isNullOrBlank() &&
+                    arg.packageName != binderContext.hostPackageName
+                ) {
                     arg.packageName = binderContext.hostPackageName
                 }
             }

@@ -30,6 +30,7 @@ data class UserPreferences(
     val sharedPublicDirectories: Set<SharedPublicDirectory> = emptySet(),
     val stealthPolicy: StealthPolicy = StealthPolicy(),
     val iconBadgePolicy: IconBadgePolicy = IconBadgePolicy(),
+    val showModulesInAppList: Boolean = false,
 ) {
     val showSandboxIconBadge: Boolean
         get() = iconBadgePolicy.enabled
@@ -55,6 +56,7 @@ internal object UserPreferenceKeys {
     val STEALTH_INSTALLER_PACKAGE = stringPreferencesKey("stealth_installer_package")
     val SHOW_SANDBOX_ICON_BADGE = booleanPreferencesKey("show_sandbox_icon_badge")
     val SANDBOX_ICON_BADGE_POSITION = stringPreferencesKey("sandbox_icon_badge_position")
+    val SHOW_MODULES_IN_APP_LIST = booleanPreferencesKey("show_modules_in_app_list")
 }
 
 internal fun Preferences.toUserPreferences(): UserPreferences = UserPreferences(
@@ -70,6 +72,7 @@ internal fun Preferences.toUserPreferences(): UserPreferences = UserPreferences(
         .toSet(),
     stealthPolicy = toStealthPolicy(),
     iconBadgePolicy = toIconBadgePolicy(),
+    showModulesInAppList = this[UserPreferenceKeys.SHOW_MODULES_IN_APP_LIST] ?: false,
 )
 
 private fun Preferences.toStealthPolicy(): StealthPolicy = StealthPolicy(

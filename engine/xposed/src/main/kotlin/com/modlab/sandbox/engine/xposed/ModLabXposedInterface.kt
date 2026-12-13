@@ -38,8 +38,12 @@ class ModLabXposedInterface internal constructor(
     private val backend: ArtHookBackend,
     private val logSink: ModuleAwareXposedLogSink = ModuleAwareXposedLogSink.NO_OP,
     private val remotePrefsProvider: ((String) -> SharedPreferences)? = null,
+    private val remoteFilesLister: (() -> Array<String>)? = null,
+    private val remoteFileOpener: ((String) -> ParcelFileDescriptor)? = null,
     internal val hookRegistry: ModuleHookRegistry = ModuleHookRegistry(),
 ) : XposedInterface {
+    private val fallbackPrefsCache = java.util.concurrent.ConcurrentHashMap<String, SharedPreferences>()
+
     constructor(
         modulePackage: String,
         moduleAppInfo: ApplicationInfo,
@@ -54,6 +58,8 @@ class ModLabXposedInterface internal constructor(
         backend = backend,
         logSink = ModuleAwareXposedLogSink.fromLegacy(logSink),
         remotePrefsProvider = remotePrefsProvider,
+        remoteFilesLister = null,
+        remoteFileOpener = null,
         hookRegistry = ModuleHookRegistry(),
     )
 
@@ -64,6 +70,8 @@ class ModLabXposedInterface internal constructor(
         backend: ArtHookBackend,
         moduleLogSink: ModuleAwareXposedLogSink = ModuleAwareXposedLogSink.NO_OP,
         remotePrefsProvider: ((String) -> SharedPreferences)? = null,
+        remoteFilesLister: (() -> Array<String>)? = null,
+        remoteFileOpener: ((String) -> ParcelFileDescriptor)? = null,
     ) : this(
         modulePackage = modulePackage,
         moduleAppInfo = moduleAppInfo,
@@ -71,6 +79,8 @@ class ModLabXposedInterface internal constructor(
         backend = backend,
         logSink = moduleLogSink,
         remotePrefsProvider = remotePrefsProvider,
+        remoteFilesLister = remoteFilesLister,
+        remoteFileOpener = remoteFileOpener,
         hookRegistry = ModuleHookRegistry(),
     )
 
@@ -105,12 +115,12 @@ class ModLabXposedInterface internal constructor(
     override fun getModuleApplicationInfo(): ApplicationInfo = moduleAppInfo
 
     override fun getRemotePreferences(group: String): SharedPreferences = remotePrefsProvider?.invoke(group)
-        ?: throw UnsupportedOperationException("Remote preferences are unavailable for $modulePackage/$group")
+        ?: fallbackPrefsCache.computeIfAbsent(group) { ModuleRemotePreferences() }
 
-    override fun listRemoteFiles(): Array<String> = emptyArray()
+    override fun listRemoteFiles(): Array<String> = remoteFilesLister?.invoke() ?: emptyArray()
 
-    override fun openRemoteFile(name: String): ParcelFileDescriptor =
-        throw FileNotFoundException("Remote file '$name' not found for module $modulePackage")
+    override fun openRemoteFile(name: String): ParcelFileDescriptor = remoteFileOpener?.invoke(name)
+        ?: throw FileNotFoundException("Remote file '$name' not found for module $modulePackage")
 
     private inner class ModuleHookBuilder(private val target: Executable) : XposedInterface.HookBuilder {
         private var priority: Int = XposedInterface.PRIORITY_DEFAULT

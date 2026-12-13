@@ -10,6 +10,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
@@ -52,6 +53,7 @@ object ModLabIcons {
     val Check: ImageVector get() = Icons.Rounded.Check
     val Close: ImageVector get() = Icons.Rounded.Close
     val Delete: ImageVector get() = Icons.Rounded.Delete
+    val Edit: ImageVector get() = Icons.Rounded.Edit
     val Info: ImageVector get() = Icons.Rounded.Info
     val KeyboardArrowDown: ImageVector get() = Icons.Rounded.KeyboardArrowDown
     val KeyboardArrowRight: ImageVector get() = Icons.AutoMirrored.Rounded.KeyboardArrowRight

@@ -20,6 +20,7 @@ import androidx.compose.material3.ContainedLoadingIndicator
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -164,34 +165,46 @@ private fun SplashAppIcon(request: GuestLaunchRequest, badgePolicy: IconBadgePol
 @Composable
 private fun SplashStatusContent(splashState: GuestLaunchSplashState, onClose: () -> Unit) {
     val effectsSpec = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
-    AnimatedContent(
-        targetState = splashState,
-        transitionSpec = { fadeIn(effectsSpec) togetherWith fadeOut(effectsSpec) },
-        label = "splash_status_transition",
-    ) { state ->
-        when (state) {
-            is GuestLaunchSplashState.Launching -> Column(
-                modifier = Modifier.padding(top = ModLabSpacing.Small),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(ModLabSpacing.Medium),
-            ) {
-                ContainedLoadingIndicator()
+    val targetProgress = (splashState as? GuestLaunchSplashState.Launching)?.progress ?: 0f
+    val animatedProgress by animateFloatAsState(
+        targetValue = targetProgress.coerceIn(0f, 1f),
+        animationSpec = effectsSpec,
+        label = "splash_launch_progress",
+    )
+    when (splashState) {
+        is GuestLaunchSplashState.Launching -> Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = ModLabSpacing.Small, start = ModLabSpacing.Large, end = ModLabSpacing.Large),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(ModLabSpacing.Medium),
+        ) {
+            ContainedLoadingIndicator()
+            LinearProgressIndicator(
+                progress = { animatedProgress },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            AnimatedContent(
+                targetState = splashState.phaseMessage,
+                transitionSpec = { fadeIn(effectsSpec) togetherWith fadeOut(effectsSpec) },
+                label = "splash_stage_label",
+            ) { message ->
                 Text(
-                    text = state.phaseMessage,
+                    text = message,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
                 )
             }
+        }
 
-            is GuestLaunchSplashState.Failed -> Column(
-                modifier = Modifier.fillMaxWidth().padding(top = ModLabSpacing.Small),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(ModLabSpacing.Medium),
-            ) {
-                ModLabErrorBanner(error = state.error)
-                FilledTonalButton(onClick = onClose) { Text(text = "关闭") }
-            }
+        is GuestLaunchSplashState.Failed -> Column(
+            modifier = Modifier.fillMaxWidth().padding(top = ModLabSpacing.Small),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(ModLabSpacing.Medium),
+        ) {
+            ModLabErrorBanner(error = splashState.error)
+            FilledTonalButton(onClick = onClose) { Text(text = "关闭") }
         }
     }
 }

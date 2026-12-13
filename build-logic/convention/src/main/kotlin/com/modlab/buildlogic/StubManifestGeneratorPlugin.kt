@@ -29,10 +29,12 @@ abstract class GenerateStubManifestTask : DefaultTask() {
             appendLine("        <!-- Auto-generated 16 process slots (P0..P${slots - 1}) by StubManifestGeneratorPlugin -->")
             for (slot in 0 until slots) {
                 val proc = ":p$slot"
+                val slotLabel = "ModLab #${slot + 1}"
                 val taskAffinity = "${'$'}{applicationId}.sandbox.slot$slot"
                 appendLine(
                     """        <activity android:name="com.modlab.sandbox.engine.sandbox.stub.StubActivity${'$'}P$slot" """ +
                         """android:exported="false" android:process="$proc" """ +
+                        """android:label="$slotLabel" """ +
                         """android:taskAffinity="$taskAffinity" """ +
                         """android:theme="@style/Theme.ModLab.StubLaunch" """ +
                         """android:excludeFromRecents="false" android:autoRemoveFromRecents="true" """ +
@@ -41,6 +43,7 @@ abstract class GenerateStubManifestTask : DefaultTask() {
                 appendLine(
                     """        <activity android:name="com.modlab.sandbox.engine.sandbox.stub.StubTranslucentActivity${'$'}P$slot" """ +
                         """android:exported="false" android:process="$proc" """ +
+                        """android:label="$slotLabel" """ +
                         """android:taskAffinity="$taskAffinity" """ +
                         """android:excludeFromRecents="false" android:autoRemoveFromRecents="true" """ +
                         """android:theme="@android:style/Theme.Translucent.NoTitleBar" """ +

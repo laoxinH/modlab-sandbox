@@ -1,5 +1,6 @@
 package com.modlab.sandbox.engine.binder.proxies
 
+import android.app.ActivityManager
 import android.content.Intent
 import android.os.IBinder
 import com.modlab.sandbox.core.error.AppResult
@@ -22,12 +23,21 @@ fun interface ActivityStartIntentDelegate {
 }
 
 /**
+ * Optional delegate plugged by `engine:sandbox` to preserve sandbox-assigned Recents card labels
+ * and badged icons whenever a guest calls `setTaskDescription`.
+ */
+fun interface TaskDescriptionProtector {
+    fun protect(incoming: ActivityManager.TaskDescription): ActivityManager.TaskDescription?
+}
+
+/**
  * System service proxy for `activity_task` (`IActivityTaskManager`) targeting Android 15-17+.
  */
 class ActivityTaskManagerProxy(
     binderContext: BinderContext,
     serviceManagerHook: ServiceManagerHook = ServiceManagerHook.Default,
     private val startIntentDelegate: ActivityStartIntentDelegate? = null,
+    private val taskDescriptionProtector: TaskDescriptionProtector? = null,
 ) : AbstractBinderProxy(
     serviceName = SERVICE_NAME,
     binderContext = binderContext,
@@ -46,15 +56,50 @@ class ActivityTaskManagerProxy(
             interceptor = MethodInterceptor { interceptStartActivity(it) },
         )
         registerInterceptors(
+            "registerScreenCaptureObserver",
+            "unregisterScreenCaptureObserver",
+            interceptor = MethodInterceptor { interceptScreenCaptureObserver(it) },
+        )
+        registerInterceptor("setTaskDescription", MethodInterceptor { interceptSetTaskDescription(it) })
+        registerInterceptors(
             "getTaskForActivity",
             "getCallingPackage",
             "getCallingActivity",
             "getTasks",
             "getAppTasks",
             "moveTaskToFront",
-            "setTaskDescription",
             interceptor = RewriteArgsInterceptor(),
         )
+    }
+
+    private fun interceptScreenCaptureObserver(invocation: InvocationContext): Any? {
+        invocation.rewriteArgs()
+        return try {
+            invocation.proceed()
+        } catch (ex: SecurityException) {
+            recordInvocationError(
+                methodName = invocation.method.name,
+                code = BinderErrorCodes.SECURITY_DEGRADED,
+                message = "IActivityTaskManager.${invocation.method.name} SecurityException degraded safely",
+                cause = ex,
+            )
+            invocation.defaultReturnValue()
+        }
+    }
+
+    private fun interceptSetTaskDescription(invocation: InvocationContext): Any? {
+        val protector = taskDescriptionProtector
+        if (protector != null) {
+            for (index in invocation.args.indices) {
+                val td = invocation.args[index] as? ActivityManager.TaskDescription ?: continue
+                val protectedTd = protector.protect(td)
+                if (protectedTd != null) {
+                    invocation.args[index] = protectedTd
+                }
+            }
+        }
+        invocation.rewriteArgs()
+        return invocation.proceed()
     }
 
     private fun interceptStartActivity(invocation: InvocationContext): Any? {

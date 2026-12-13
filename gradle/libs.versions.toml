@@ -84,6 +84,7 @@ hexhacking-xdl = { group = "io.github.hexhacking", name = "xdl", version.ref = "
 lsposed-lsplant-standalone = { group = "org.lsposed.lsplant", name = "lsplant-standalone", version.ref = "lsplant" }
 lsposed-hiddenapibypass = { group = "org.lsposed.hiddenapibypass", name = "hiddenapibypass", version.ref = "hiddenApiBypass" }
 libxposed-api = { group = "io.github.libxposed", name = "api", version.ref = "libxposedApi" }
+libxposed-service-iface = { group = "io.github.libxposed", name = "interface", version.ref = "libxposedApi" }
 
 # Testing
 junit5-bom = { group = "org.junit", name = "junit-bom", version.ref = "junit5" }

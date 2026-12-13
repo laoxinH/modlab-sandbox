@@ -21,6 +21,7 @@ enum class SandboxAppOperation {
     LIST_HOST_APPS,
     INSTALL_HOST_PACKAGE,
     CREATE_CLONE,
+    RENAME_APP,
     EXPORT_BACKUP,
     RESTORE_BACKUP,
     LAUNCH,
@@ -155,6 +156,24 @@ class FakeSandboxAppController(
                 AppResult.Success(clone)
             }
         }
+    }
+
+    override suspend fun renameApp(packageName: String, userId: Int, displayAlias: String?): AppResult<VirtualApp> {
+        calls += RecordedAppCall(SandboxAppOperation.RENAME_APP, packageName, userId)
+        errorInjector.consumeError(SandboxAppOperation.RENAME_APP)?.let { return AppResult.Failure(it) }
+        val existing = appsState.value.firstOrNull { it.packageName == packageName && it.userId == userId }
+            ?: return AppResult.Failure(
+                EngineError.Package(
+                    packageName = packageName,
+                    code = "ENG_PKG_NOT_FOUND",
+                    message = "App $packageName is not installed for user $userId",
+                ),
+            )
+        val updated = existing.copy(displayAlias = displayAlias?.trim()?.ifBlank { null })
+        appsState.update { list ->
+            list.map { if (it.packageName == packageName && it.userId == userId) updated else it }
+        }
+        return AppResult.Success(updated)
     }
 
     override suspend fun exportAppDataBackup(

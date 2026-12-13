@@ -4,13 +4,18 @@ import android.app.Activity
 import android.app.ActivityManager
 import android.app.Application
 import android.graphics.Bitmap
+import android.graphics.drawable.Icon
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.view.ViewTreeObserver
 import com.modlab.sandbox.core.common.icon.SandboxIconBadgeRenderer
 import com.modlab.sandbox.core.common.icon.SandboxIconMemoryCache
+import com.modlab.sandbox.core.common.reflection.HiddenApiReflector
+import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.core.model.IconBadgePolicy
 import com.modlab.sandbox.core.model.VirtualApp
+import com.modlab.sandbox.engine.binder.proxies.TaskDescriptionProtector
 import java.lang.ref.WeakReference
 import java.util.Collections
 import java.util.concurrent.Executor
@@ -27,15 +32,25 @@ import java.util.concurrent.atomic.AtomicReference
 object GuestTaskDescriptionPatcher {
     const val TASK_ICON_SIZE_PX = SandboxIconBadgeRenderer.DEFAULT_OUTPUT_SIZE_PX
     private const val ICON_DECODE_THREAD_NAME = "modlab-task-icon-decode"
+    private val reflector = HiddenApiReflector()
+
+    @Volatile
+    private var protectedLabel: String? = null
+
+    @Volatile
+    private var protectedIcon: Bitmap? = null
+
+    fun createProtector(): TaskDescriptionProtector = TaskDescriptionProtector { incoming ->
+        val label = protectedLabel ?: return@TaskDescriptionProtector null
+        val icon = protectedIcon?.takeUnless(::isBitmapRecycled)
+        buildProtectedTaskDescription(incoming, label, icon)
+    }
 
     fun formatTaskLabel(appLabel: String, displayAlias: String?, userId: Int, fallbackPackage: String): String {
+        val alias = displayAlias?.trim()?.takeIf { it.isNotEmpty() }
+        if (alias != null) return alias
         val base = appLabel.trim().ifBlank { fallbackPackage }
-        val alias = displayAlias?.trim()
-        return when {
-            !alias.isNullOrBlank() -> "$base ($alias)"
-            userId > VirtualApp.DEFAULT_USER_ID -> "$base (分身 $userId)"
-            else -> base
-        }
+        return if (userId > VirtualApp.DEFAULT_USER_ID) "$base (分身 $userId)" else base
     }
 
     fun installTaskDescriptionPatcher(
@@ -44,12 +59,14 @@ object GuestTaskDescriptionPatcher {
         iconPath: String?,
         badgePolicy: IconBadgePolicy,
         onLastActivityFinished: (() -> Unit)? = null,
+        onFirstFrameRendered: (() -> Unit)? = null,
         backgroundExecutor: Executor = defaultBackgroundExecutor(),
         cachedIconLookup: (String, IconBadgePolicy, Int) -> Bitmap? = SandboxIconMemoryCache.shared::get,
         asyncIconLoader: (String, IconBadgePolicy, Int) -> Bitmap? = SandboxIconMemoryCache.shared::getOrLoad,
         mainThreadPoster: (Runnable) -> Unit = { Handler(Looper.getMainLooper()).post(it) },
         taskDescriptionApplier: (Activity, String, Bitmap?) -> Unit = ::applyTaskDescription,
     ) {
+        protectedLabel = label
         val hooks = TaskDescriptionAsyncHooks(
             backgroundExecutor,
             cachedIconLookup,
@@ -59,8 +76,15 @@ object GuestTaskDescriptionPatcher {
         )
         val iconState = AsyncTaskIconState(label, iconPath, badgePolicy, hooks).apply { scheduleAsyncDecodeIfNeeded() }
         val activeActivities = Collections.synchronizedSet(mutableSetOf<Int>())
+        val firstFrameNotified = AtomicBoolean(false)
         application.registerActivityLifecycleCallbacks(
-            createLifecycleCallbacks(iconState, activeActivities, onLastActivityFinished),
+            createLifecycleCallbacks(
+                iconState = iconState,
+                activeActivities = activeActivities,
+                onLastActivityFinished = onLastActivityFinished,
+                onFirstFrameRendered = onFirstFrameRendered,
+                firstFrameNotified = firstFrameNotified,
+            ),
         )
     }
 
@@ -68,6 +92,8 @@ object GuestTaskDescriptionPatcher {
         iconState: AsyncTaskIconState,
         activeActivities: MutableSet<Int>,
         onLastActivityFinished: (() -> Unit)?,
+        onFirstFrameRendered: (() -> Unit)?,
+        firstFrameNotified: AtomicBoolean,
     ): Application.ActivityLifecycleCallbacks = object : Application.ActivityLifecycleCallbacks {
         override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {
             activeActivities.add(System.identityHashCode(activity))
@@ -78,6 +104,9 @@ object GuestTaskDescriptionPatcher {
 
         override fun onActivityResumed(activity: Activity) {
             iconState.applyToActivity(activity)
+            if (onFirstFrameRendered != null && firstFrameNotified.compareAndSet(false, true)) {
+                observeFirstFrame(activity, onFirstFrameRendered)
+            }
         }
 
         override fun onActivityPaused(activity: Activity) = Unit
@@ -94,19 +123,115 @@ object GuestTaskDescriptionPatcher {
         }
     }
 
+    private fun observeFirstFrame(activity: Activity, callback: () -> Unit) {
+        val decorView = runCatching { activity.window?.decorView }.getOrNull()
+        if (decorView == null) {
+            runCatching { callback() }
+            return
+        }
+        val dispatched = AtomicBoolean(false)
+        val fireOnce = {
+            if (dispatched.compareAndSet(false, true)) {
+                runCatching { callback() }
+            }
+        }
+        val listener = object : ViewTreeObserver.OnPreDrawListener {
+            override fun onPreDraw(): Boolean {
+                runCatching { decorView.viewTreeObserver.removeOnPreDrawListener(this) }
+                decorView.post { fireOnce() }
+                return true
+            }
+        }
+        runCatching { decorView.viewTreeObserver.addOnPreDrawListener(listener) }
+            .onFailure { fireOnce() }
+    }
+
     private fun shouldNotifyLastActivityExit(activity: Activity, activeActivities: Set<Int>): Boolean =
         activeActivities.isEmpty() &&
             activity.isFinishing &&
             !activity.isChangingConfigurations &&
             activity.isTaskRoot
 
-    private fun applyTaskDescription(activity: Activity, label: String, icon: Bitmap?) {
+    internal fun buildTaskDescription(label: String, icon: Bitmap?): ActivityManager.TaskDescription {
+        val builderResult = runCatching {
+            val builder = ActivityManager.TaskDescription.Builder().setLabel(label)
+            val td = builder.build()
+            if (icon != null) {
+                applyBitmapIconViaReflection(td, icon)
+            }
+            td
+        }
+        val built = builderResult.getOrNull()
+        if (built != null && (icon == null || hasTaskDescriptionIcon(built))) {
+            return built
+        }
         @Suppress("DEPRECATION")
-        val description = if (icon != null) {
+        return if (icon != null) {
             ActivityManager.TaskDescription(label, icon)
         } else {
-            ActivityManager.TaskDescription(label)
+            ActivityManager.TaskDescription.Builder().setLabel(label).build()
         }
+    }
+
+    private fun buildProtectedTaskDescription(
+        incoming: ActivityManager.TaskDescription,
+        label: String,
+        icon: Bitmap?,
+    ): ActivityManager.TaskDescription = runCatching {
+        val copy = ActivityManager.TaskDescription(incoming)
+        val setLabel = (
+            reflector.findMethod(
+                ActivityManager.TaskDescription::class.java,
+                "setLabel",
+                String::class.java,
+            ) as? AppResult.Success
+            )?.data
+        if (setLabel != null) {
+            reflector.invokeMethod(setLabel, copy, label)
+        }
+        if (icon != null) {
+            applyBitmapIconViaReflection(copy, icon)
+        }
+        copy
+    }.getOrElse { buildTaskDescription(label, icon) }
+
+    private fun applyBitmapIconViaReflection(td: ActivityManager.TaskDescription, icon: Bitmap) {
+        val iconObj = Icon.createWithBitmap(icon)
+        val setIconMethod = (
+            reflector.findMethod(
+                ActivityManager.TaskDescription::class.java,
+                "setIcon",
+                Icon::class.java,
+            ) as? AppResult.Success
+            )?.data
+        if (setIconMethod != null && reflector.invokeMethod(setIconMethod, td, iconObj) is AppResult.Success) {
+            return
+        }
+        val iconField = (
+            reflector.findField(
+                ActivityManager.TaskDescription::class.java,
+                "mIcon",
+            ) as? AppResult.Success
+            )?.data ?: return
+        reflector.setFieldValue(iconField, td, iconObj)
+    }
+
+    private fun hasTaskDescriptionIcon(td: ActivityManager.TaskDescription): Boolean {
+        val iconField = (
+            reflector.findField(
+                ActivityManager.TaskDescription::class.java,
+                "mIcon",
+            ) as? AppResult.Success
+            )?.data ?: return false
+        return (reflector.getFieldValue(iconField, td) as? AppResult.Success)?.data != null
+    }
+
+    private fun applyTaskDescription(activity: Activity, label: String, icon: Bitmap?) {
+        protectedLabel = label
+        if (icon != null && !isBitmapRecycled(icon)) {
+            protectedIcon = icon
+        }
+        val description = buildTaskDescription(label, icon)
         runCatching { activity.setTaskDescription(description) }
     }
 

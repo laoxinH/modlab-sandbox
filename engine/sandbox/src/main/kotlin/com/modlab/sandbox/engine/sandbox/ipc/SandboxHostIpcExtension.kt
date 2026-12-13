@@ -7,6 +7,10 @@ import com.modlab.sandbox.core.error.EngineError
 import com.modlab.sandbox.core.model.PackageSignatureSnapshot
 import com.modlab.sandbox.core.model.XposedLogEntry
 import com.modlab.sandbox.core.model.XposedLogLevel
+import com.modlab.sandbox.engine.binder.BinderHealthSnapshot
+import com.modlab.sandbox.engine.binder.BinderInstallReport
+import com.modlab.sandbox.engine.nativeio.NativeIoStatus
+import com.modlab.sandbox.engine.sandbox.bootstrap.BootstrapTelemetrySink
 import com.modlab.sandbox.engine.sandbox.diagnostics.XposedLogRingBuffer
 import com.modlab.sandbox.engine.sandbox.path.SandboxPathLayout
 import com.modlab.sandbox.engine.sandbox.pkg.VirtualPackageRecord
@@ -14,6 +18,7 @@ import com.modlab.sandbox.engine.sandbox.process.ProcessSlotPool
 import com.modlab.sandbox.engine.sandbox.process.SandboxCoreCoordinator
 import com.modlab.sandbox.engine.sandbox.process.StubComponentNames
 import com.modlab.sandbox.engine.stealth.signature.PackageSignatureCache
+import com.modlab.sandbox.engine.xposed.ModuleLoadReport
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
@@ -99,6 +104,50 @@ internal class SandboxHostIpcExtension(
             null
         }
     }
+    fun dispatchGuestTelemetry(telemetrySink: BootstrapTelemetrySink, payload: GuestTelemetryPayload): AppResult<Unit> {
+        telemetrySink.onHiddenApiExempted(payload.hiddenApiExempted)
+        telemetrySink.onNativeIoUpdated(
+            NativeIoStatus(
+                libraryLoaded = payload.nativeIoReady,
+                initialized = payload.nativeIoReady,
+                interceptionEnabled = payload.nativeIoReady,
+                backendName = payload.nativeIoBackend,
+                activeHookCount = payload.activeHookCount,
+                ruleCount = payload.ruleCount,
+            ),
+        )
+        telemetrySink.onBinderProxiesInstalled(
+            BinderInstallReport(
+                results = emptyMap(),
+                healthSnapshot = BinderHealthSnapshot(
+                    totalCount = payload.activeBinderProxyCount,
+                    installedCount = payload.activeBinderProxyCount,
+                    degradedCount = 0,
+                    failedCount = 0,
+                    totalInvocations = 0L,
+                    totalErrors = 0L,
+                    services = emptyList(),
+                ),
+            ),
+        )
+        val reconstructedFailures = payload.moduleLoadFailures.map { item ->
+            EngineError.Xposed(
+                modulePackage = item.modulePackage,
+                code = item.code,
+                message = item.message,
+            )
+        }
+        telemetrySink.onXposedReady(
+            ready = payload.xposedReady,
+            report = ModuleLoadReport(
+                loadedModulePackages = payload.loadedModulePackages,
+                failures = reconstructedFailures,
+                lazySkipped = payload.xposedLazySkipped,
+            ),
+        )
+        return AppResult.Success(Unit)
+    }
+
     fun handleXposedLogBatch(payload: XposedLogBatchPayload): AppResult<Unit> {
         val entries = buildList {
             if (payload.droppedCount > 0) {

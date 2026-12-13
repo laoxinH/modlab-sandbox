@@ -18,7 +18,11 @@ import com.modlab.sandbox.engine.xposed.XposedRuntimeEngine
 /**
  * Step 5 implementation: initializes LSPlant and loads scoped `libxposed API 102` modules.
  */
-class DefaultXposedBootstrapStep(private val xposedRuntimeEngine: XposedRuntimeEngine) : XposedBootstrapStep {
+class DefaultXposedBootstrapStep(
+    private val xposedRuntimeEngine: XposedRuntimeEngine,
+    private val assetPreparer: ModuleRuntimeAssetPreparer = ModuleRuntimeAssetPreparer(),
+    private val onAfterModuleLoad: () -> Unit = {},
+) : XposedBootstrapStep {
     override fun initializeAndLoadModules(
         request: GuestBootstrapRequest,
         environment: GuestEnvironment,
@@ -42,21 +46,57 @@ class DefaultXposedBootstrapStep(private val xposedRuntimeEngine: XposedRuntimeE
             is AppResult.Failure -> initResult
 
             is AppResult.Success -> {
-                val loadRequest = GuestModuleLoadRequest(
-                    targetPackageName = request.packageRecord.packageName,
-                    processName = request.resolvedProcessName,
-                    targetAppInfo = environment.applicationInfo,
-                    targetClassLoader = environment.classLoader,
-                    candidates = request.moduleCandidates,
-                    explicitScopes = request.explicitScopes,
-                    userId = request.packageRecord.userId,
-                    isFirstPackage = true,
-                    appComponentFactory = environment.appComponentFactory,
+                // libxposed API 102 dispatches onPackageReady once the ready ClassLoader is built
+                // and BEFORE Application.attach / onCreate so modules hooking attachBaseContext work.
+                val loadResult = xposedRuntimeEngine.loadModulesForTarget(
+                    request = buildModuleLoadRequest(request, environment),
+                    dispatchPackageReady = true,
                 )
-                xposedRuntimeEngine.loadModulesForTarget(loadRequest)
+                runCatching { onAfterModuleLoad() }
+                loadResult
             }
         }
     }
+
+    /**
+     * Phase 2 (`libxposed API 102`) dispatch invoked from Step 6 after guest [Application] is
+     * attached and bound to `ActivityThread.mInitialApplication`, right before `Application.onCreate()`.
+     */
+    fun dispatchPackageReady(request: GuestBootstrapRequest, environment: GuestEnvironment) {
+        if (!xposedRuntimeEngine.isInitialized()) return
+        xposedRuntimeEngine.dispatchPackageReady(buildModuleLoadRequest(request, environment))
+        runCatching { onAfterModuleLoad() }
+    }
+
+    private fun buildModuleLoadRequest(
+        request: GuestBootstrapRequest,
+        environment: GuestEnvironment,
+    ): GuestModuleLoadRequest = GuestModuleLoadRequest(
+        targetPackageName = request.packageRecord.packageName,
+        processName = request.resolvedProcessName,
+        targetAppInfo = environment.applicationInfo,
+        targetClassLoader = environment.classLoader,
+        candidates = request.moduleCandidates,
+        explicitScopes = request.explicitScopes,
+        userId = request.packageRecord.userId,
+        isFirstPackage = true,
+        appComponentFactory = environment.appComponentFactory,
+        moduleAppInfoFactory = { candidate -> assetPreparer.resolveApplicationInfo(candidate, request.sandboxRoot) },
+        moduleLibrarySearchPathFactory = { candidate, appInfo ->
+            assetPreparer.buildLibrarySearchPath(candidate, appInfo)
+        },
+        remotePrefsFactory = { candidate, group ->
+            assetPreparer.remoteStorageFor(request.sandboxRoot, candidate.module.packageName).getPreferences(group)
+        },
+        remoteFilesListerFactory = { candidate ->
+            val storage = assetPreparer.remoteStorageFor(request.sandboxRoot, candidate.module.packageName)
+            storage::listFiles
+        },
+        remoteFileOpenerFactory = { candidate ->
+            val storage = assetPreparer.remoteStorageFor(request.sandboxRoot, candidate.module.packageName)
+            storage::openFile
+        },
+    )
 }
 
 /**
@@ -66,7 +106,12 @@ class DefaultXposedBootstrapStep(private val xposedRuntimeEngine: XposedRuntimeE
 class DefaultGuestApplicationLauncher(
     private val reflector: HiddenApiReflector = HiddenApiReflector(),
     private val stateBinder: ActivityThreadStateBinder = ActivityThreadStateBinder(),
+    private val xposedServiceHandshakeInjector: XposedServiceHandshakeInjector? = null,
+    private val onBeforeApplicationCreate: (GuestBootstrapRequest, GuestEnvironment) -> Unit = { _, _ -> },
     private val onApplicationReady: () -> Unit = {},
+    private val webViewSuffixSetter: (String) -> Unit = { suffix ->
+        runCatching { android.webkit.WebView.setDataDirectorySuffix(suffix) }
+    },
 ) : GuestApplicationLauncher {
     override fun launchApplication(
         request: GuestBootstrapRequest,
@@ -84,7 +129,65 @@ class DefaultGuestApplicationLauncher(
         },
     ) {
         val application = createGuestApplication(environment)
+        // Follow exact AOSP LoadedApk.makeApplicationInner / handleBindApplication order:
+        // 1) Clear mInitialApplication so BEFORE-attach hooks never see host or unattached App;
+        // 2) Run Application.attach(guestContext) so mBase and subclass attachBaseContext init;
+        // 3) Immediately bind LoadedApk.mApplication & ActivityThread.mInitialApplication;
+        // 4) Install providers and dispatch Instrumentation.callApplicationOnCreate(application).
+        stateBinder.clearInitialApplication()
         attachBaseContext(application, environment.guestContext)
+        val bindResult = stateBinder.bindApplicationState(
+            loadedApk = environment.loadedApk,
+            application = application,
+            guestContext = environment.guestContext,
+        )
+        if (bindResult is AppResult.Failure) {
+            throw IllegalStateException(bindResult.error.message, bindResult.error.cause)
+        }
+        isolateSubprocessWebViewDirectory(request)
+        installLifecyclePatchers(application, request)
+        val providerCount = installGuestProviders(application, environment, request.resolvedProcessName)
+        StaticReceiverRegistrar.registerStaticReceivers(application, environment, request.resolvedProcessName)
+        xposedServiceHandshakeInjector?.injectIfDeclared(request, environment)
+        onBeforeApplicationCreate(request, environment)
+        callApplicationOnCreate(application)
+        onApplicationReady()
+        GuestApplicationSession(application = application, installedProviderCount = providerCount)
+    }
+
+    internal fun isolateSubprocessWebViewDirectory(request: GuestBootstrapRequest) {
+        val suffix = computeSubprocessWebViewSuffix(
+            packageName = request.packageRecord.packageName,
+            resolvedProcessName = request.resolvedProcessName,
+        ) ?: return
+        webViewSuffixSetter(suffix)
+    }
+
+    private fun callApplicationOnCreate(application: Application) {
+        val atClass = (reflector.findClass(ACTIVITY_THREAD_CLASS) as? AppResult.Success)?.data
+        val currentMethod = atClass?.let {
+            (reflector.findMethod(it, "currentActivityThread") as? AppResult.Success)?.data
+        }
+        val activityThread = currentMethod?.let {
+            (reflector.invokeMethod(it, null) as? AppResult.Success)?.data
+        }
+        val instrField = atClass?.let {
+            (reflector.findField(it, "mInstrumentation") as? AppResult.Success)?.data
+        }
+        val instrumentation = if (activityThread != null && instrField != null) {
+            (reflector.getFieldValue(instrField, activityThread) as? AppResult.Success)?.data
+                as? android.app.Instrumentation
+        } else {
+            null
+        }
+        if (instrumentation != null) {
+            instrumentation.callApplicationOnCreate(application)
+        } else {
+            application.onCreate()
+        }
+    }
+
+    private fun installLifecyclePatchers(application: Application, request: GuestBootstrapRequest) {
         GuestContextIdentityPatcher.installActivityContextPatcher(
             application = application,
             hostPackageName = request.hostPackageName,
@@ -104,19 +207,14 @@ class DefaultGuestApplicationLauncher(
             onLastActivityFinished = {
                 StubRuntimeHooks.lifecycleHook?.onStubActivityFinished(request.slotIndex)
             },
+            onFirstFrameRendered = {
+                StubRuntimeHooks.lifecycleHook?.onGuestFirstFrameRendered(
+                    request.slotIndex,
+                    request.packageRecord.packageName,
+                    request.packageRecord.userId,
+                )
+            },
         )
-        val bindResult = stateBinder.bindApplicationState(
-            loadedApk = environment.loadedApk,
-            application = application,
-            guestContext = environment.guestContext,
-        )
-        if (bindResult is AppResult.Failure) {
-            throw IllegalStateException(bindResult.error.message, bindResult.error.cause)
-        }
-        val providerCount = installGuestProviders(application, environment, request.resolvedProcessName)
-        application.onCreate()
-        onApplicationReady()
-        GuestApplicationSession(application = application, installedProviderCount = providerCount)
     }
 
     private fun createGuestApplication(environment: GuestEnvironment): Application {
@@ -245,5 +343,16 @@ class DefaultGuestApplicationLauncher(
     companion object {
         const val CODE_APP_LAUNCH_FAILED = "ENG_PROC_APP_START"
         private const val ACTIVITY_THREAD_CLASS = "android.app.ActivityThread"
+
+        /**
+         * Derives a path-safe WebView data directory suffix for non-main guest sub-processes so
+         * secondary slots (`:download`, `:web`, etc.) never collide on the main process's lock.
+         */
+        internal fun computeSubprocessWebViewSuffix(packageName: String, resolvedProcessName: String): String? {
+            if (resolvedProcessName.isBlank() || resolvedProcessName == packageName) return null
+            val rawSuffix = resolvedProcessName.substringAfter(':', missingDelimiterValue = resolvedProcessName)
+            val sanitized = rawSuffix.replace(Regex("[^A-Za-z0-9._-]"), "_").trim('_')
+            return sanitized.ifBlank { "subprocess" }
+        }
     }
 }

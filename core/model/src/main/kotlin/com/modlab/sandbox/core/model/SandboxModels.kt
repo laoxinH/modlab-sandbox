@@ -18,6 +18,9 @@ data class VirtualApp(
     val isClone: Boolean
         get() = userId > DEFAULT_USER_ID
 
+    val displayTitle: String
+        get() = displayAlias?.trim()?.takeIf { it.isNotEmpty() } ?: label
+
     val instanceKey: String
         get() = "$packageName:$userId"
 
@@ -92,6 +95,10 @@ data class XposedModule(
     val source: ModuleSource,
     val apkPath: String,
     val isEnabled: Boolean = false,
+    val defaultScopes: List<String> = emptyList(),
+    val staticScope: Boolean = false,
+    val settingsActivityClassName: String? = null,
+    val hasXposedServiceProvider: Boolean = false,
 )
 
 data class ModuleScope(

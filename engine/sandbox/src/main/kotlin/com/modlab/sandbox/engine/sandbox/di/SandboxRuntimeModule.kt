@@ -20,6 +20,7 @@ import com.modlab.sandbox.engine.sandbox.diagnostics.XposedLogRingBuffer
 import com.modlab.sandbox.engine.sandbox.ipc.AndroidGuestIpcClient
 import com.modlab.sandbox.engine.sandbox.ipc.CrashLoopCircuitBreaker
 import com.modlab.sandbox.engine.sandbox.ipc.GuestControlChannel
+import com.modlab.sandbox.engine.sandbox.ipc.GuestLaunchProgressBus
 import com.modlab.sandbox.engine.sandbox.ipc.GuestXposedLogForwarder
 import com.modlab.sandbox.engine.sandbox.ipc.SandboxHostIpcBridge
 import com.modlab.sandbox.engine.sandbox.ipc.SandboxLaunchSnapshotPublisher
@@ -124,6 +125,7 @@ object SandboxRuntimeModule {
         iconBadgePolicyProvider: IconBadgePolicyProvider,
         slotDeathMonitor: SlotDeathMonitor,
         xposedLogRingBuffer: XposedLogRingBuffer,
+        launchProgressBus: GuestLaunchProgressBus,
         logger: ModLabLogger,
     ): SandboxHostIpcBridge {
         val syncWatcher: (Int) -> Unit = { activeCount ->
@@ -154,6 +156,7 @@ object SandboxRuntimeModule {
                 }
             },
             xposedLogRingBuffer = xposedLogRingBuffer,
+            launchProgressBus = launchProgressBus,
             slotDeathMonitor = slotDeathMonitor,
             onSyncTaskWatcher = syncWatcher,
             logger = logger,

@@ -61,22 +61,38 @@ data class AppsUiState(
     val isImportSourceSheetOpen: Boolean = false,
     val hostPicker: HostImportPickerState = HostImportPickerState(),
     val apps: List<VirtualApp> = emptyList(),
+    val xposedModulePackages: Set<String> = emptySet(),
+    val showModulesInAppList: Boolean = false,
     val filter: AppFilter = AppFilter.ALL,
     val searchQuery: String = "",
     val iconBadgePolicy: IconBadgePolicy = IconBadgePolicy(),
     val busyInstances: Set<String> = emptySet(),
     val pendingUninstallApp: VirtualApp? = null,
     val pendingCloneSourceApp: VirtualApp? = null,
+    val pendingRenameApp: VirtualApp? = null,
     val pendingRestoreConfirmApp: VirtualApp? = null,
     val backupProgress: BackupProgressState? = null,
     val bannerError: ModLabError? = null,
     val snackbar: AppsSnackbar? = null,
 ) {
+    val sandboxedModuleCount: Int
+        get() = apps.count { it.packageName in xposedModulePackages }
+
+    val visibleBaseApps: List<VirtualApp>
+        get() = if (showModulesInAppList) {
+            apps
+        } else {
+            apps.filterNot { it.packageName in xposedModulePackages }
+        }
+
+    val visibleAppCount: Int
+        get() = visibleBaseApps.size
+
     val runningApps: List<VirtualApp>
-        get() = apps.filter { it.isRunning }
+        get() = visibleBaseApps.filter { it.isRunning }
 
     val stoppedApps: List<VirtualApp>
-        get() = apps.filterNot { it.isRunning }
+        get() = visibleBaseApps.filterNot { it.isRunning }
 
     val isSearchActive: Boolean
         get() = searchQuery.isNotBlank()
@@ -84,7 +100,7 @@ data class AppsUiState(
     val filteredApps: List<VirtualApp>
         get() {
             val byFilter = when (filter) {
-                AppFilter.ALL -> apps
+                AppFilter.ALL -> visibleBaseApps
                 AppFilter.RUNNING -> runningApps
                 AppFilter.STOPPED -> stoppedApps
             }
@@ -136,6 +152,12 @@ sealed interface AppsUiEvent {
 
     data class ConfirmCreateClone(val displayAlias: String? = null) : AppsUiEvent
 
+    data class RequestRenameApp(val app: VirtualApp) : AppsUiEvent
+
+    data object CancelRenameApp : AppsUiEvent
+
+    data class ConfirmRenameApp(val displayAlias: String?) : AppsUiEvent
+
     data class RequestRestoreBackup(val app: VirtualApp) : AppsUiEvent
 
     data object CancelRestoreBackup : AppsUiEvent
@@ -158,6 +180,8 @@ sealed interface AppsUiEvent {
     data class SelectFilter(val filter: AppFilter) : AppsUiEvent
 
     data class UpdateSearchQuery(val query: String) : AppsUiEvent
+
+    data class ToggleShowModulesInAppList(val show: Boolean) : AppsUiEvent
 
     data object DismissErrorBanner : AppsUiEvent
 

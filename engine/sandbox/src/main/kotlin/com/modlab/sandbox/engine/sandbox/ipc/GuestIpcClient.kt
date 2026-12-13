@@ -4,11 +4,13 @@ import android.content.Context
 import android.net.Uri
 import android.os.Binder
 import android.os.Bundle
+import android.os.IBinder
 import com.modlab.sandbox.core.common.logging.ModLabLogger
 import com.modlab.sandbox.core.common.logging.NoOpModLabLogger
 import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.core.error.EngineError
 import com.modlab.sandbox.core.error.runCatchingResult
+import com.modlab.sandbox.engine.api.LaunchStage
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
@@ -28,6 +30,9 @@ interface GuestControlChannel {
 
     fun reportXposedLogs(payload: XposedLogBatchPayload): AppResult<Unit> = AppResult.Success(Unit)
 
+    fun reportLaunchStage(slotIndex: Int, packageName: String, userId: Int, stage: LaunchStage): AppResult<Unit> =
+        AppResult.Success(Unit)
+
     fun resolveComponentSlot(
         packageName: String,
         processName: String,
@@ -38,6 +43,34 @@ interface GuestControlChannel {
             methodName = SandboxIpcContract.METHOD_RESOLVE_COMPONENT_SLOT,
             code = AndroidGuestIpcClient.CODE_IPC_CALL_FAILED,
             message = "resolveComponentSlot not supported by this GuestControlChannel",
+        ),
+    )
+
+    fun requestXposedServiceBinder(packageName: String, userId: Int): AppResult<IBinder> = AppResult.Failure(
+        EngineError.Binder(
+            serviceName = "SandboxIpcProvider",
+            methodName = SandboxIpcContract.METHOD_GET_XPOSED_SERVICE_BINDER,
+            code = AndroidGuestIpcClient.CODE_IPC_CALL_FAILED,
+            message = "requestXposedServiceBinder not supported by this GuestControlChannel",
+        ),
+    )
+
+    fun resolveProviderAuthority(authority: String, userId: Int): AppResult<ComponentSlotResolutionPayload> =
+        AppResult.Failure(
+            EngineError.Binder(
+                serviceName = "SandboxIpcProvider",
+                methodName = SandboxIpcContract.METHOD_RESOLVE_PROVIDER_AUTHORITY,
+                code = AndroidGuestIpcClient.CODE_IPC_CALL_FAILED,
+                message = "resolveProviderAuthority not supported by this GuestControlChannel",
+            ),
+        )
+
+    fun fetchVirtualPackage(packageName: String, userId: Int): AppResult<VirtualPackageDto> = AppResult.Failure(
+        EngineError.Binder(
+            serviceName = "SandboxIpcProvider",
+            methodName = SandboxIpcContract.METHOD_FETCH_VIRTUAL_PACKAGE,
+            code = AndroidGuestIpcClient.CODE_IPC_CALL_FAILED,
+            message = "fetchVirtualPackage not supported by this GuestControlChannel",
         ),
     )
 }
@@ -93,6 +126,21 @@ class AndroidGuestIpcClient(
     override fun reportXposedLogs(payload: XposedLogBatchPayload): AppResult<Unit> =
         sendJsonCommand(SandboxIpcContract.METHOD_REPORT_XPOSED_LOGS, json.encodeToString(payload))
 
+    override fun reportLaunchStage(
+        slotIndex: Int,
+        packageName: String,
+        userId: Int,
+        stage: LaunchStage,
+    ): AppResult<Unit> = sendCommand(
+        method = SandboxIpcContract.METHOD_REPORT_LAUNCH_STAGE,
+        extras = Bundle().apply {
+            putInt(SandboxIpcContract.KEY_SLOT_INDEX, slotIndex)
+            putString(SandboxIpcContract.KEY_PACKAGE_NAME, packageName)
+            putInt(SandboxIpcContract.KEY_USER_ID, userId)
+            putString(SandboxIpcContract.KEY_LAUNCH_STAGE, stage.name)
+        },
+    )
+
     override fun resolveComponentSlot(
         packageName: String,
         processName: String,
@@ -128,6 +176,100 @@ class AndroidGuestIpcClient(
             ?: throw IllegalStateException("Missing payload_json in resolve_component_slot reply")
         json.decodeFromString<ComponentSlotResolutionPayload>(raw)
     }
+
+    override fun requestXposedServiceBinder(packageName: String, userId: Int): AppResult<IBinder> = runCatchingResult(
+        errorMapper = { cause ->
+            EngineError.Binder(
+                serviceName = "SandboxIpcProvider",
+                methodName = SandboxIpcContract.METHOD_GET_XPOSED_SERVICE_BINDER,
+                code = CODE_IPC_CALL_FAILED,
+                message = "Failed to acquire IXposedService binder for $packageName: ${cause.message}",
+                cause = cause,
+            )
+        },
+    ) {
+        val extras = Bundle().apply {
+            putString(SandboxIpcContract.KEY_PACKAGE_NAME, packageName)
+            putInt(SandboxIpcContract.KEY_USER_ID, userId)
+        }
+        val reply = context.contentResolver.call(
+            authorityUri,
+            SandboxIpcContract.METHOD_GET_XPOSED_SERVICE_BINDER,
+            null,
+            extras,
+        ) ?: throw IllegalStateException("ContentResolver.call returned null reply")
+        if (!reply.getBoolean(SandboxIpcContract.KEY_OK, false)) {
+            val code = reply.getString(SandboxIpcContract.KEY_ERROR_CODE) ?: CODE_IPC_REMOTE_ERROR
+            val msg = reply.getString(SandboxIpcContract.KEY_ERROR_MESSAGE) ?: "Failed to obtain IXposedService binder"
+            throw IllegalStateException("[$code] $msg")
+        }
+        reply.getBinder(SandboxIpcContract.KEY_SERVICE_BINDER)
+            ?: throw IllegalStateException("Missing service_binder in get_xposed_service_binder reply")
+    }
+
+    override fun resolveProviderAuthority(authority: String, userId: Int): AppResult<ComponentSlotResolutionPayload> =
+        runCatchingResult(
+            errorMapper = { cause ->
+                EngineError.Binder(
+                    serviceName = "SandboxIpcProvider",
+                    methodName = SandboxIpcContract.METHOD_RESOLVE_PROVIDER_AUTHORITY,
+                    code = CODE_IPC_CALL_FAILED,
+                    message = "Failed to resolve virtual provider authority '$authority': ${cause.message}",
+                    cause = cause,
+                )
+            },
+        ) {
+            val extras = Bundle().apply {
+                putString(SandboxIpcContract.KEY_AUTHORITY, authority)
+                putInt(SandboxIpcContract.KEY_USER_ID, userId)
+            }
+            val reply = context.contentResolver.call(
+                authorityUri,
+                SandboxIpcContract.METHOD_RESOLVE_PROVIDER_AUTHORITY,
+                null,
+                extras,
+            ) ?: throw IllegalStateException("ContentResolver.call returned null reply")
+            if (!reply.getBoolean(SandboxIpcContract.KEY_OK, false)) {
+                val code = reply.getString(SandboxIpcContract.KEY_ERROR_CODE) ?: CODE_IPC_REMOTE_ERROR
+                val msg = reply.getString(SandboxIpcContract.KEY_ERROR_MESSAGE) ?: "Authority not virtual"
+                throw IllegalStateException("[$code] $msg")
+            }
+            val raw = reply.getString(SandboxIpcContract.KEY_PAYLOAD_JSON)
+                ?: throw IllegalStateException("Missing payload_json in resolve_provider_authority reply")
+            json.decodeFromString<ComponentSlotResolutionPayload>(raw)
+        }
+
+    override fun fetchVirtualPackage(packageName: String, userId: Int): AppResult<VirtualPackageDto> =
+        runCatchingResult(
+            errorMapper = { cause ->
+                EngineError.Binder(
+                    serviceName = "SandboxIpcProvider",
+                    methodName = SandboxIpcContract.METHOD_FETCH_VIRTUAL_PACKAGE,
+                    code = CODE_IPC_CALL_FAILED,
+                    message = "Failed to fetch virtual package '$packageName': ${cause.message}",
+                    cause = cause,
+                )
+            },
+        ) {
+            val extras = Bundle().apply {
+                putString(SandboxIpcContract.KEY_PACKAGE_NAME, packageName)
+                putInt(SandboxIpcContract.KEY_USER_ID, userId)
+            }
+            val reply = context.contentResolver.call(
+                authorityUri,
+                SandboxIpcContract.METHOD_FETCH_VIRTUAL_PACKAGE,
+                null,
+                extras,
+            ) ?: throw IllegalStateException("ContentResolver.call returned null reply")
+            if (!reply.getBoolean(SandboxIpcContract.KEY_OK, false)) {
+                val code = reply.getString(SandboxIpcContract.KEY_ERROR_CODE) ?: CODE_IPC_REMOTE_ERROR
+                val msg = reply.getString(SandboxIpcContract.KEY_ERROR_MESSAGE) ?: "Virtual package not found"
+                throw IllegalStateException("[$code] $msg")
+            }
+            val raw = reply.getString(SandboxIpcContract.KEY_PAYLOAD_JSON)
+                ?: throw IllegalStateException("Missing payload_json in fetch_virtual_package reply")
+            json.decodeFromString<VirtualPackageDto>(raw)
+        }
 
     private fun fetchViaContentProvider(
         targetPackageName: String,

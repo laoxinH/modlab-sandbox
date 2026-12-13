@@ -38,6 +38,7 @@ fun ModulesListContent(
     onNavigateToDiagnostics: () -> Unit,
     modifier: Modifier = Modifier,
     onOpenModuleLogs: (String) -> Unit = {},
+    onOpenModuleSettings: (XposedModule) -> Unit = {},
 ) {
     val bottomClearance = FloatingToolbarDefaults.ContainerSize +
         FloatingToolbarDefaults.ScreenOffset +
@@ -98,6 +99,7 @@ fun ModulesListContent(
                 uiState = uiState,
                 onEvent = onEvent,
                 onOpenModuleLogs = onOpenModuleLogs,
+                onOpenModuleSettings = onOpenModuleSettings,
             )
         }
     }
@@ -132,6 +134,7 @@ private fun LazyListScope.renderDualSourceSections(
     uiState: ModulesUiState,
     onEvent: (ModulesUiEvent) -> Unit,
     onOpenModuleLogs: (String) -> Unit,
+    onOpenModuleSettings: (XposedModule) -> Unit,
 ) {
     if (uiState.visibleHostModules.isNotEmpty()) {
         moduleSection(
@@ -141,6 +144,7 @@ private fun LazyListScope.renderDualSourceSections(
             uiState = uiState,
             onEvent = onEvent,
             onOpenModuleLogs = onOpenModuleLogs,
+            onOpenModuleSettings = onOpenModuleSettings,
         )
     }
     if (uiState.visibleHostModules.isNotEmpty() && uiState.visibleLocalModules.isNotEmpty()) {
@@ -156,6 +160,7 @@ private fun LazyListScope.renderDualSourceSections(
             uiState = uiState,
             onEvent = onEvent,
             onOpenModuleLogs = onOpenModuleLogs,
+            onOpenModuleSettings = onOpenModuleSettings,
         )
     }
 }
@@ -168,6 +173,7 @@ private fun LazyListScope.moduleSection(
     uiState: ModulesUiState,
     onEvent: (ModulesUiEvent) -> Unit,
     onOpenModuleLogs: (String) -> Unit,
+    onOpenModuleSettings: (XposedModule) -> Unit,
 ) {
     item(key = sectionKey) {
         Text(
@@ -186,12 +192,15 @@ private fun LazyListScope.moduleSection(
             index = index,
             count = modules.size,
             isBusy = module.packageName in uiState.busyModules,
+            isInstalledInSandbox = module.packageName in uiState.sandboxInstalledPackages,
             scopeCount = uiState.scopeCounts[module.packageName],
             onToggleEnabled = { enabled ->
                 onEvent(ModulesUiEvent.ToggleModuleEnabled(module.packageName, enabled))
             },
             onOpenScopes = { onEvent(ModulesUiEvent.OpenScopeEditor(module)) },
             onOpenLogs = { onOpenModuleLogs(module.packageName) },
+            onOpenSettings = { onOpenModuleSettings(module) },
+            onImportToSandbox = { onEvent(ModulesUiEvent.ImportModuleToSandbox(module)) },
         )
     }
 }

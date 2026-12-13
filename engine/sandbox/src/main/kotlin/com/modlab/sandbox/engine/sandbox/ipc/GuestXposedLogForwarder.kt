@@ -97,13 +97,25 @@ class GuestXposedLogForwarder(
     }
 
     override fun onFault(error: EngineError.Xposed) {
+        val modulePkg = error.modulePackage.ifBlank { UNKNOWN_MODULE_PACKAGE }
+        logger.e(
+            TAG,
+            "[$modulePkg] ${error.code}: ${error.message}",
+            mapOf(
+                "module" to modulePkg,
+                "code" to error.code,
+                "targetPackage" to currentTargetPackage,
+            ),
+            error.cause,
+        )
         enqueue(
-            modulePackage = error.modulePackage.ifBlank { UNKNOWN_MODULE_PACKAGE },
+            modulePackage = modulePkg,
             priority = XposedLogLevel.ERROR.androidPriority,
             tag = error.code,
             message = error.message,
             throwable = error.cause,
         )
+        signalFlusher()
     }
 
     fun enqueue(modulePackage: String, priority: Int, tag: String, message: String, throwable: Throwable? = null) {
@@ -122,7 +134,7 @@ class GuestXposedLogForwarder(
             },
         )
         offerDropOldest(item)
-        if (queue.size >= batchThreshold) {
+        if (queue.size >= batchThreshold || priority >= XposedLogLevel.ERROR.androidPriority) {
             signalFlusher()
         }
     }

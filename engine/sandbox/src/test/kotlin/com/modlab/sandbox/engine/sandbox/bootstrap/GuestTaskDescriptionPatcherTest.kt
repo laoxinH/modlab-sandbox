@@ -31,14 +31,14 @@ class GuestTaskDescriptionPatcherTest {
     }
 
     @Test
-    fun `formatTaskLabel appends displayAlias when provided`() {
+    fun `formatTaskLabel prefers direct displayAlias without redundant parentheses`() {
         val cloneWithAlias = GuestTaskDescriptionPatcher.formatTaskLabel(
             appLabel = "Bilibili",
             displayAlias = " 小号 ",
             userId = 1,
             fallbackPackage = "tv.danmaku.bili",
         )
-        assertEquals("Bilibili (小号)", cloneWithAlias)
+        assertEquals("小号", cloneWithAlias)
 
         val primaryWithAlias = GuestTaskDescriptionPatcher.formatTaskLabel(
             appLabel = "Bilibili",
@@ -46,7 +46,7 @@ class GuestTaskDescriptionPatcherTest {
             userId = VirtualApp.DEFAULT_USER_ID,
             fallbackPackage = "tv.danmaku.bili",
         )
-        assertEquals("Bilibili (主号)", primaryWithAlias)
+        assertEquals("主号", primaryWithAlias)
     }
 
     @Test

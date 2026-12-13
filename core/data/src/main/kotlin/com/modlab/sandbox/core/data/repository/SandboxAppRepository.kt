@@ -24,6 +24,12 @@ interface SandboxAppRepository {
 
     suspend fun upsertApp(app: VirtualApp): AppResult<Unit>
 
+    suspend fun updateAppDisplayAlias(
+        packageName: String,
+        userId: Int = VirtualApp.DEFAULT_USER_ID,
+        displayAlias: String?,
+    ): AppResult<VirtualApp?>
+
     suspend fun deleteApp(packageName: String, userId: Int = VirtualApp.DEFAULT_USER_ID): AppResult<Boolean>
 }
 
@@ -112,6 +118,25 @@ class DefaultSandboxAppRepository @Inject constructor(
             context = mapOf("packageName" to app.packageName, "userId" to app.userId.toString()),
         ) {
             virtualAppDao.upsert(app.toEntity(installedAtMs = System.currentTimeMillis()))
+        }
+    }
+
+    override suspend fun updateAppDisplayAlias(
+        packageName: String,
+        userId: Int,
+        displayAlias: String?,
+    ): AppResult<VirtualApp?> {
+        val validationError = validatePackageName(packageName) ?: validateUserId(userId)
+        if (validationError != null) return AppResult.Failure(validationError)
+        val normalized = displayAlias?.trim()?.ifBlank { null }
+        return safeStorageCall(
+            dispatcher = dispatchers.io,
+            location = STORAGE_LOCATION,
+            code = CODE_WRITE_FAILED,
+            context = mapOf("packageName" to packageName, "userId" to userId.toString()),
+        ) {
+            val updated = virtualAppDao.updateDisplayAlias(packageName, userId, normalized)
+            if (updated > 0) virtualAppDao.getByPackage(packageName, userId)?.toDomain() else null
         }
     }
 

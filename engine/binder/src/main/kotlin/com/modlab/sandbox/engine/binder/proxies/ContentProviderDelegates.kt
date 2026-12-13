@@ -25,4 +25,11 @@ interface ContentProviderUriTransformer {
     fun decodeStubUri(uri: Uri): Uri
 
     fun rewriteCallArguments(methodName: String, args: Array<Any?>, targetGuestAuthority: String?): Array<Any?> = args
+
+    fun rewriteCallArguments(
+        methodName: String,
+        args: Array<Any?>,
+        paramTypes: Array<Class<*>>,
+        targetGuestAuthority: String?,
+    ): Array<Any?> = rewriteCallArguments(methodName, args, targetGuestAuthority)
 }

@@ -8,11 +8,14 @@
     java.lang.Object onNativeCallback(java.lang.Object[]);
 }
 
-# Complete libxposed API 102 surface dynamically called by external module APKs
+# Complete libxposed API 102 & service surface dynamically called by external module APKs
 -keep interface io.github.libxposed.api.** { *; }
 -keep class io.github.libxposed.api.** { *; }
+-keep interface io.github.libxposed.service.** { *; }
+-keep class io.github.libxposed.service.** { *; }
 
 # ModLab libxposed API 102 runtime implementations exposed across classloader boundaries
+-keep class com.modlab.sandbox.engine.xposed.ModLabXposedServiceStub { *; }
 -keep class com.modlab.sandbox.engine.xposed.ModLabXposedInterface { *; }
 -keep class com.modlab.sandbox.engine.xposed.ModLabXposedInterface$* { *; }
 -keep class com.modlab.sandbox.engine.xposed.ModLabModuleLoadedParam { *; }
@@ -23,5 +26,9 @@
 -keep class com.modlab.sandbox.engine.xposed.CtorInvokerImpl { *; }
 -keep class com.modlab.sandbox.engine.xposed.XposedChainDispatcher$ManagedHookHandle { *; }
 -keep class com.modlab.sandbox.engine.xposed.XposedChainDispatcher$ChainStep { *; }
+-keep class com.modlab.sandbox.engine.xposed.ModuleRemotePreferences { *; }
+-keep class com.modlab.sandbox.engine.xposed.ModuleRemotePreferences$* { *; }
+-keep class com.modlab.sandbox.engine.xposed.ModuleRemoteStorage { *; }
+-keep class com.modlab.sandbox.engine.xposed.ModuleApiFilterClassLoader { *; }
 
 -keepattributes Signature,InnerClasses,EnclosingMethod,*Annotation*

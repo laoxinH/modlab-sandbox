@@ -31,10 +31,12 @@ import com.modlab.sandbox.shortcut.SandboxShortcutPinHelper
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
@@ -58,9 +60,10 @@ class GuestLaunchSplashActivity : ComponentActivity() {
 
     private var activeRequest by mutableStateOf<GuestLaunchRequest?>(null)
     private var splashState by mutableStateOf<GuestLaunchSplashState>(
-        GuestLaunchSplashState.Launching(PHASE_PREPARING),
+        GuestLaunchSplashState.Launching(PHASE_PREPARING, LaunchStage.PREPARING_ENVIRONMENT.progress),
     )
     private val handoffPhase = MutableStateFlow(SplashHandoffPhase.PREWARMING)
+    private var highestProgress: Float = 0f
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -106,7 +109,8 @@ class GuestLaunchSplashActivity : ComponentActivity() {
         setIntent(intent)
         val nextRequest = parseLaunchRequest(intent) ?: return
         handoffPhase.value = SplashHandoffPhase.PREWARMING
-        splashState = GuestLaunchSplashState.Launching(PHASE_PREPARING)
+        highestProgress = 0f
+        splashState = GuestLaunchSplashState.Launching(PHASE_PREPARING, LaunchStage.PREPARING_ENVIRONMENT.progress)
         activeRequest = nextRequest
     }
 
@@ -118,23 +122,33 @@ class GuestLaunchSplashActivity : ComponentActivity() {
         }
     }
 
-    private suspend fun executeGuestLaunch(request: GuestLaunchRequest) {
+    private suspend fun executeGuestLaunch(request: GuestLaunchRequest) = coroutineScope {
         handoffPhase.value = SplashHandoffPhase.PREWARMING
-        splashState = GuestLaunchSplashState.Launching(PHASE_PREPARING)
+        highestProgress = 0f
+        splashState = GuestLaunchSplashState.Launching(PHASE_PREPARING, LaunchStage.PREPARING_ENVIRONMENT.progress)
 
-        val result = sandboxAppController.launchAppWithProgress(
-            packageName = request.packageName,
-            userId = request.userId,
-            onStageChanged = { stage -> onLaunchStageChanged(stage) },
-        )
-        when (result) {
-            is AppResult.Failure -> {
-                handoffPhase.value = SplashHandoffPhase.FINISHED_OR_FAILED
-                logger.w(TAG, "Guest launch failed for ${request.packageName}: ${result.error.message}")
-                splashState = GuestLaunchSplashState.Failed(result.error)
+        val progressJob = launch(Dispatchers.Default) {
+            sandboxAppController.observeLaunchProgress(request.packageName, request.userId)
+                .catch { cause -> if (cause is CancellationException) throw cause }
+                .collect { stage -> onLaunchStageChanged(stage) }
+        }
+        try {
+            val result = sandboxAppController.launchAppWithProgress(
+                packageName = request.packageName,
+                userId = request.userId,
+                onStageChanged = { stage -> onLaunchStageChanged(stage) },
+            )
+            when (result) {
+                is AppResult.Failure -> {
+                    handoffPhase.value = SplashHandoffPhase.FINISHED_OR_FAILED
+                    logger.w(TAG, "Guest launch failed for ${request.packageName}: ${result.error.message}")
+                    splashState = GuestLaunchSplashState.Failed(result.error)
+                }
+
+                is AppResult.Success -> awaitGuestForegroundHandoff(request)
             }
-
-            is AppResult.Success -> awaitGuestForegroundHandoff(request)
+        } finally {
+            progressJob.cancel()
         }
     }
 
@@ -144,8 +158,14 @@ class GuestLaunchSplashActivity : ComponentActivity() {
             handoffPhase.value = SplashHandoffPhase.AWAITING_GUEST_FOREGROUND
         }
         runOnUiThread {
-            if (splashState !is GuestLaunchSplashState.Failed) {
-                splashState = GuestLaunchSplashState.Launching(message)
+            if (stage == LaunchStage.FIRST_FRAME_RENDERED) {
+                handoffPhase.value = SplashHandoffPhase.FINISHED_OR_FAILED
+                finishWithFade()
+                return@runOnUiThread
+            }
+            if (splashState !is GuestLaunchSplashState.Failed && stage.progress >= highestProgress) {
+                highestProgress = stage.progress
+                splashState = GuestLaunchSplashState.Launching(message, stage.progress)
             }
         }
     }
@@ -185,16 +205,24 @@ class GuestLaunchSplashActivity : ComponentActivity() {
 
     companion object {
         private const val TAG = "GuestLaunchSplash"
-        const val PHASE_PREPARING = "正在初始化沙盒环境..."
-        const val PHASE_PREWARMING = "正在预加载应用与模块..."
-        const val PHASE_STARTING = "即将进入应用..."
+        const val PHASE_PREPARING = "正在分配沙盒槽位..."
+        const val PHASE_PREWARMING = "正在预热应用进程槽..."
+        const val PHASE_MOUNTING_IO = "正在挂载隔离文件与系统代理..."
+        const val PHASE_LOADING_XPOSED = "正在加载 Xposed 模块..."
+        const val PHASE_INITIALIZING_APP = "正在初始化应用运行环境..."
+        const val PHASE_STARTING = "正在启动应用首屏界面..."
+        const val PHASE_FIRST_FRAME = "即将进入应用..."
         const val CODE_LAUNCH_TIMEOUT = "ENG_PROC_TIMEOUT"
         const val HANDOFF_TIMEOUT_MS = 18_000L
 
         fun stageToMessage(stage: LaunchStage): String = when (stage) {
             LaunchStage.PREPARING_ENVIRONMENT -> PHASE_PREPARING
             LaunchStage.PREWARMING_PROCESS -> PHASE_PREWARMING
+            LaunchStage.MOUNTING_SANDBOX_IO -> PHASE_MOUNTING_IO
+            LaunchStage.LOADING_XPOSED_MODULES -> PHASE_LOADING_XPOSED
+            LaunchStage.INITIALIZING_APPLICATION -> PHASE_INITIALIZING_APP
             LaunchStage.STARTING_ACTIVITY -> PHASE_STARTING
+            LaunchStage.FIRST_FRAME_RENDERED -> PHASE_FIRST_FRAME
         }
 
         fun createIntent(

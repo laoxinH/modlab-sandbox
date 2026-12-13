@@ -10,6 +10,7 @@ import com.modlab.sandbox.core.model.XposedLogEntry
 import com.modlab.sandbox.core.model.XposedModule
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.emptyFlow
 
 data class EngineHealthSnapshot(
     val isHiddenApiExempted: Boolean,
@@ -22,10 +23,14 @@ data class EngineHealthSnapshot(
     val xposedLazySkipped: Boolean = false,
 )
 
-enum class LaunchStage {
-    PREPARING_ENVIRONMENT,
-    PREWARMING_PROCESS,
-    STARTING_ACTIVITY,
+enum class LaunchStage(val progress: Float) {
+    PREPARING_ENVIRONMENT(0.15f),
+    PREWARMING_PROCESS(0.28f),
+    MOUNTING_SANDBOX_IO(0.45f),
+    LOADING_XPOSED_MODULES(0.62f),
+    INITIALIZING_APPLICATION(0.78f),
+    STARTING_ACTIVITY(0.92f),
+    FIRST_FRAME_RENDERED(1.0f),
 }
 
 interface SandboxAppController {
@@ -49,6 +54,12 @@ interface SandboxAppController {
         packageName: String,
         sourceUserId: Int = VirtualApp.DEFAULT_USER_ID,
         displayAlias: String? = null,
+    ): AppResult<VirtualApp>
+
+    suspend fun renameApp(
+        packageName: String,
+        userId: Int = VirtualApp.DEFAULT_USER_ID,
+        displayAlias: String?,
     ): AppResult<VirtualApp>
 
     suspend fun exportAppDataBackup(
@@ -76,6 +87,9 @@ interface SandboxAppController {
         onStageChanged(LaunchStage.STARTING_ACTIVITY)
         return launchApp(packageName, userId)
     }
+
+    fun observeLaunchProgress(packageName: String, userId: Int = VirtualApp.DEFAULT_USER_ID): Flow<LaunchStage> =
+        emptyFlow()
 
     suspend fun forceStopApp(packageName: String, userId: Int = VirtualApp.DEFAULT_USER_ID): AppResult<Unit>
 

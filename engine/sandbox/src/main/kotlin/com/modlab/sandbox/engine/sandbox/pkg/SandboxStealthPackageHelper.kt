@@ -25,11 +25,13 @@ internal class SandboxStealthPackageHelper(
     private val stealthPolicy: StealthPolicy = StealthPolicy(),
     private val packageSignature: PackageSignatureSnapshot? = null,
     hiddenPackageNames: Set<String> = emptySet(),
+    private val activeLoadedModulePackages: Set<String> = emptySet(),
     private val hostPackageName: String = DEFAULT_HOST_PACKAGE,
     private val activeGuestPackageName: String? = null,
     private val reflector: HiddenApiReflector = HiddenApiReflector(),
     private val signingInfoBuilder: SigningInfoBuilder = SigningInfoBuilder(reflector),
     private val installSourceInfoFactory: ((String) -> Any?)? = null,
+    private val callerStackProvider: () -> Array<StackTraceElement> = { Thread.currentThread().stackTrace },
 ) {
     private val packageFilter = StealthPackageFilter(
         policy = stealthPolicy,
@@ -38,7 +40,21 @@ internal class SandboxStealthPackageHelper(
         guestPackageName = activeGuestPackageName,
     )
 
-    fun isHiddenPackage(packageName: String): Boolean = packageFilter.shouldHidePackage(packageName)
+    fun isHiddenPackage(packageName: String): Boolean {
+        if (!packageFilter.shouldHidePackage(packageName)) return false
+        if (packageName in activeLoadedModulePackages && isCalledFromActiveModule(packageName)) {
+            return false
+        }
+        return true
+    }
+
+    private fun isCalledFromActiveModule(modulePackage: String): Boolean {
+        val stack = runCatching { callerStackProvider() }.getOrNull() ?: return false
+        val prefix = "$modulePackage."
+        return stack.any { frame ->
+            frame.className.startsWith(prefix) || frame.className == modulePackage
+        }
+    }
 
     fun resolveInstallerPackage(): String = packageFilter.resolveInstallerPackage(hostPackageName)
 
@@ -51,15 +67,27 @@ internal class SandboxStealthPackageHelper(
         }
     }
 
-    fun resolvePackagesForUid(uid: Int, hostUid: Int, virtualPackages: List<String>): Array<String>? {
-        if (!stealthPolicy.isPackageHidingActive || hostUid <= 0 || uid != hostUid) {
+    fun resolvePackagesForUid(
+        uid: Int,
+        hostUid: Int,
+        virtualPackages: List<String>,
+        activeCallerPackage: String? = null,
+    ): Array<String>? {
+        if (hostUid <= 0 || uid != hostUid) {
             return null
         }
+        val normalizedCaller = activeCallerPackage?.trim()?.takeIf { it.isNotEmpty() }
         val candidates = buildList {
+            normalizedCaller?.let(::add)
             activeGuestPackageName?.trim()?.takeIf { it.isNotEmpty() }?.let(::add)
             addAll(virtualPackages)
         }.distinct()
-        val filtered = packageFilter.filterPackageNames(candidates)
+        if (candidates.isEmpty()) return null
+        val filtered = if (stealthPolicy.isPackageHidingActive) {
+            candidates.filter { pkg -> pkg == normalizedCaller || !isHiddenPackage(pkg) }
+        } else {
+            candidates
+        }
         return filtered.takeIf { it.isNotEmpty() }?.toTypedArray()
     }
 
@@ -93,13 +121,20 @@ internal class SandboxStealthPackageHelper(
     }
 
     @Suppress("DEPRECATION")
-    fun applySignatureSpoofing(packageInfo: PackageInfo, record: VirtualPackageRecord) {
-        val snapshot = packageSignature
-        if (!stealthPolicy.isSignatureSpoofingActive || snapshot == null ||
-            snapshot.packageName != record.packageName
-        ) {
-            return
-        }
+    fun applySignatureSpoofing(
+        packageInfo: PackageInfo,
+        record: VirtualPackageRecord,
+        includeSigningInfo: Boolean = false,
+        lazySignatureResolver: ((VirtualPackageRecord) -> PackageSignatureSnapshot?)? = null,
+    ) {
+        val snapshot = when {
+            packageSignature != null && packageSignature.packageName == record.packageName &&
+                (stealthPolicy.isSignatureSpoofingActive || includeSigningInfo) -> packageSignature
+
+            includeSigningInfo -> lazySignatureResolver?.invoke(record)
+
+            else -> null
+        } ?: return
         val signingInfo = (signingInfoBuilder.buildSigningInfo(snapshot) as? AppResult.Success)?.data
         if (signingInfo != null) {
             packageInfo.signingInfo = signingInfo

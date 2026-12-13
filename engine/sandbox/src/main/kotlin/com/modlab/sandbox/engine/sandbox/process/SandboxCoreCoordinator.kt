@@ -1,6 +1,7 @@
 package com.modlab.sandbox.engine.sandbox.process
 
 import android.app.ActivityManager
+import android.app.ActivityOptions
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -37,6 +38,9 @@ interface GuestProcessLauncher {
 
     fun startStubActivity(stubIntent: Intent, slotIndex: Int): AppResult<Unit>
 
+    fun startStubActivity(stubIntent: Intent, slotIndex: Int, clearExistingTask: Boolean): AppResult<Unit> =
+        startStubActivity(stubIntent, slotIndex)
+
     fun terminateSlotProcess(slotIndex: Int, pid: Int?): AppResult<Unit>
 
     fun prewarmSlotProcess(slotIndex: Int, packageName: String, userId: Int): PrewarmOutcome =
@@ -53,21 +57,35 @@ class AndroidGuestProcessLauncher(private val context: Context) : GuestProcessLa
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
 
-    override fun startStubActivity(stubIntent: Intent, slotIndex: Int): AppResult<Unit> = runCatchingResult(
-        errorMapper = { cause ->
-            EngineError.Process(
-                slotIndex = slotIndex,
-                packageName = context.packageName,
-                code = CODE_LAUNCH_ACTIVITY_FAILED,
-                message = "Failed to start StubActivity\$P$slotIndex: ${cause.message}",
-                cause = cause,
-            )
-        },
-    ) {
-        stubIntent.removeFlags(Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
-        stubIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        context.startActivity(stubIntent)
-    }
+    override fun startStubActivity(stubIntent: Intent, slotIndex: Int): AppResult<Unit> =
+        startStubActivity(stubIntent, slotIndex, clearExistingTask = false)
+
+    override fun startStubActivity(stubIntent: Intent, slotIndex: Int, clearExistingTask: Boolean): AppResult<Unit> =
+        runCatchingResult(
+            errorMapper = { cause ->
+                EngineError.Process(
+                    slotIndex = slotIndex,
+                    packageName = context.packageName,
+                    code = CODE_LAUNCH_ACTIVITY_FAILED,
+                    message = "Failed to start StubActivity\$P$slotIndex: ${cause.message}",
+                    cause = cause,
+                )
+            },
+        ) {
+            if (clearExistingTask) {
+                stubIntent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK)
+            }
+            stubIntent.removeFlags(Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
+            stubIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            val options = runCatching {
+                ActivityOptions.makeCustomAnimation(context, android.R.anim.fade_in, android.R.anim.fade_out).toBundle()
+            }.getOrNull()
+            if (options != null) {
+                context.startActivity(stubIntent, options)
+            } else {
+                context.startActivity(stubIntent)
+            }
+        }
 
     override fun terminateSlotProcess(slotIndex: Int, pid: Int?): AppResult<Unit> = runCatchingResult(
         errorMapper = { cause ->

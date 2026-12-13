@@ -44,6 +44,7 @@ class GuestPrewarmLaunchOrchestratorTest {
         )
         assertEquals(listOf(0), launcher.prewarmedSlots)
         assertEquals(listOf(0), launcher.startedSlots)
+        assertEquals(listOf(0 to true), launcher.startedClearTaskFlags)
     }
 
     @Test
@@ -67,6 +68,7 @@ class GuestPrewarmLaunchOrchestratorTest {
         assertTrue(launcher.prewarmedSlots.isEmpty())
         assertEquals(listOf(LaunchStage.PREPARING_ENVIRONMENT, LaunchStage.STARTING_ACTIVITY), stages)
         assertEquals(listOf(0), launcher.startedSlots)
+        assertEquals(listOf(0 to false), launcher.startedClearTaskFlags.takeLast(1))
     }
 
     @Test
@@ -166,12 +168,21 @@ class GuestPrewarmLaunchOrchestratorTest {
     ) : GuestProcessLauncher {
         val prewarmedSlots = mutableListOf<Int>()
         val startedSlots = mutableListOf<Int>()
+        val startedClearTaskFlags = mutableListOf<Pair<Int, Boolean>>()
         val terminatedSlots = mutableListOf<Int>()
 
         override fun createTargetActivityIntent(packageName: String, className: String): Intent = mockk(relaxed = true)
 
-        override fun startStubActivity(stubIntent: Intent, slotIndex: Int): AppResult<Unit> {
+        override fun startStubActivity(stubIntent: Intent, slotIndex: Int): AppResult<Unit> =
+            startStubActivity(stubIntent, slotIndex, clearExistingTask = false)
+
+        override fun startStubActivity(
+            stubIntent: Intent,
+            slotIndex: Int,
+            clearExistingTask: Boolean,
+        ): AppResult<Unit> {
             startedSlots += slotIndex
+            startedClearTaskFlags += slotIndex to clearExistingTask
             return AppResult.Success(Unit)
         }
 

@@ -28,10 +28,10 @@ class GuestLaunchSplashRequestTest {
         requireNotNull(request)
         assertEquals("tv.danmaku.bili", request.packageName)
         assertEquals(2, request.userId)
-        assertEquals("Bilibili", request.displayName)
-        assertEquals("二号", request.cloneBadgeLabel)
+        assertEquals("二号", request.displayName)
+        assertEquals("分身 2", request.cloneBadgeLabel)
         assertEquals("/data/icon.png", request.iconPath)
-        assertEquals("B", request.monogramInitial)
+        assertEquals("二", request.monogramInitial)
     }
 
     @Test
@@ -81,8 +81,24 @@ class GuestLaunchSplashRequestTest {
             GuestLaunchSplashActivity.stageToMessage(LaunchStage.PREWARMING_PROCESS),
         )
         assertEquals(
+            GuestLaunchSplashActivity.PHASE_MOUNTING_IO,
+            GuestLaunchSplashActivity.stageToMessage(LaunchStage.MOUNTING_SANDBOX_IO),
+        )
+        assertEquals(
+            GuestLaunchSplashActivity.PHASE_LOADING_XPOSED,
+            GuestLaunchSplashActivity.stageToMessage(LaunchStage.LOADING_XPOSED_MODULES),
+        )
+        assertEquals(
+            GuestLaunchSplashActivity.PHASE_INITIALIZING_APP,
+            GuestLaunchSplashActivity.stageToMessage(LaunchStage.INITIALIZING_APPLICATION),
+        )
+        assertEquals(
             GuestLaunchSplashActivity.PHASE_STARTING,
             GuestLaunchSplashActivity.stageToMessage(LaunchStage.STARTING_ACTIVITY),
+        )
+        assertEquals(
+            GuestLaunchSplashActivity.PHASE_FIRST_FRAME,
+            GuestLaunchSplashActivity.stageToMessage(LaunchStage.FIRST_FRAME_RENDERED),
         )
     }
 }

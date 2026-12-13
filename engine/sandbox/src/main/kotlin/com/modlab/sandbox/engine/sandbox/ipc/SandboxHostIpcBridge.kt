@@ -13,9 +13,6 @@ import com.modlab.sandbox.core.model.SharedPublicDirectory.Companion.toAllExempt
 import com.modlab.sandbox.core.model.StealthPolicy
 import com.modlab.sandbox.core.model.VirtualApp
 import com.modlab.sandbox.core.model.XposedModule
-import com.modlab.sandbox.engine.binder.BinderHealthSnapshot
-import com.modlab.sandbox.engine.binder.BinderInstallReport
-import com.modlab.sandbox.engine.nativeio.NativeIoStatus
 import com.modlab.sandbox.engine.sandbox.bootstrap.BootstrapTelemetrySink
 import com.modlab.sandbox.engine.sandbox.controller.SandboxPackageInstaller
 import com.modlab.sandbox.engine.sandbox.diagnostics.XposedLogRingBuffer
@@ -30,7 +27,6 @@ import com.modlab.sandbox.engine.sandbox.process.ProcessSlotPool
 import com.modlab.sandbox.engine.sandbox.process.SandboxCoreCoordinator
 import com.modlab.sandbox.engine.stealth.signature.OriginalSignatureExtractor
 import com.modlab.sandbox.engine.stealth.signature.PackageSignatureCache
-import com.modlab.sandbox.engine.xposed.ModuleLoadReport
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -56,6 +52,7 @@ fun interface ApkSignatureExtractor {
  *
  * Pure Kotlin + injected dependencies so all cross-process sync paths are 100% JVM unit-testable.
  */
+@Suppress("TooManyFunctions")
 class SandboxHostIpcBridge(
     private val hostPackageName: String,
     private val hostUid: Int,
@@ -76,6 +73,7 @@ class SandboxHostIpcBridge(
     private val signatureCache: PackageSignatureCache = PackageSignatureCache,
     private val onCrashLoopDetected: (EngineError.Process) -> Unit = {},
     private val xposedLogRingBuffer: XposedLogRingBuffer = XposedLogRingBuffer(),
+    private val launchProgressBus: GuestLaunchProgressBus = GuestLaunchProgressBus(),
     private val slotDeathMonitor: SlotDeathMonitor = SlotDeathMonitor(),
     private val deathCleanupScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
     private val onSyncTaskWatcher: (Int) -> Unit = {},
@@ -92,6 +90,29 @@ class SandboxHostIpcBridge(
         publishLaunchForSlot = { pkg, uid, slot, proc ->
             prepareAndFetchLaunchBundle(pkg, uid, slot, targetProcessName = proc)
         },
+        logger = logger,
+        json = json,
+    )
+
+    private val xposedServiceRegistry = XposedServiceHostRegistry(
+        pathLayout = pathLayout,
+        persistence = persistence,
+        coreCoordinator = coreCoordinator,
+        hostUid = hostUid,
+        moduleVersionCodeResolver = { modulePkg ->
+            packageStore.get(modulePkg, VirtualApp.DEFAULT_USER_ID)?.versionCode ?: 0L
+        },
+        logger = logger,
+    )
+
+    private val virtualProviderHost = SandboxVirtualProviderResolverHost(
+        packageStore = packageStore,
+        componentResolver = com.modlab.sandbox.engine.sandbox.pkg.VirtualComponentResolver(packageStore),
+        listPersistedPackagesForUser = { uid ->
+            SandboxVirtualProviderResolverHost.loadPersistedPackageNames { persistence.observeApps(uid) }
+        },
+        resolveOrHydratePackage = ::resolveOrHydratePackage,
+        resolveComponentSlot = { pkg, proc, uid -> extension.handleResolveComponentSlot(pkg, proc, uid) },
         logger = logger,
         json = json,
     )
@@ -168,6 +189,10 @@ class SandboxHostIpcBridge(
             stealthPolicy = stealthPolicy.toDto(),
             packageSignature = packageSignature?.toDto(),
             hiddenPackageNames = hiddenPackages,
+            activeModulePackages = modules.map { it.packageName }.distinct().sorted(),
+            sandboxPackageNames = SandboxVirtualProviderResolverHost.loadPersistedPackageNames {
+                persistence.observeApps(userId)
+            },
             targetProcessName = resolvedProcess,
             appLabel = persistedApp?.label?.takeIf { it.isNotBlank() } ?: pkgRecord.label,
             displayAlias = persistedApp?.displayAlias,
@@ -235,42 +260,8 @@ class SandboxHostIpcBridge(
         }
     }
 
-    fun handleGuestTelemetry(payload: GuestTelemetryPayload): AppResult<Unit> {
-        telemetrySink.onHiddenApiExempted(payload.hiddenApiExempted)
-        telemetrySink.onNativeIoUpdated(
-            NativeIoStatus(
-                libraryLoaded = payload.nativeIoReady,
-                initialized = payload.nativeIoReady,
-                interceptionEnabled = payload.nativeIoReady,
-                backendName = payload.nativeIoBackend,
-                activeHookCount = payload.activeHookCount,
-                ruleCount = payload.ruleCount,
-            ),
-        )
-        telemetrySink.onBinderProxiesInstalled(
-            BinderInstallReport(
-                results = emptyMap(),
-                healthSnapshot = BinderHealthSnapshot(
-                    totalCount = payload.activeBinderProxyCount,
-                    installedCount = payload.activeBinderProxyCount,
-                    degradedCount = 0,
-                    failedCount = 0,
-                    totalInvocations = 0L,
-                    totalErrors = 0L,
-                    services = emptyList(),
-                ),
-            ),
-        )
-        telemetrySink.onXposedReady(
-            ready = payload.xposedReady,
-            report = ModuleLoadReport(
-                loadedModulePackages = payload.loadedModulePackages,
-                failures = emptyList(),
-                lazySkipped = payload.xposedLazySkipped,
-            ),
-        )
-        return AppResult.Success(Unit)
-    }
+    fun handleGuestTelemetry(payload: GuestTelemetryPayload): AppResult<Unit> =
+        extension.dispatchGuestTelemetry(telemetrySink, payload)
 
     private suspend fun resolveOrHydratePackage(packageName: String, userId: Int): AppResult<VirtualPackageRecord> {
         packageStore.get(packageName, userId)?.let { return AppResult.Success(it) }
@@ -285,22 +276,13 @@ class SandboxHostIpcBridge(
     }
 
     private suspend fun loadSharedPublicDirectories(): Set<SharedPublicDirectory> =
-        runCatching { sharedPublicDirsProvider() }.getOrElse { cause ->
-            logger.w(TAG, "Failed to read shared public directories preference", emptyMap(), cause)
-            emptySet()
-        }
+        runCatching { sharedPublicDirsProvider() }.getOrDefault(emptySet())
 
     private suspend fun loadStealthPolicy(): StealthPolicy =
-        runCatching { stealthPolicyProvider.getStealthPolicy() }.getOrElse { cause ->
-            logger.w(TAG, "Failed to read stealth policy preference", emptyMap(), cause)
-            StealthPolicy()
-        }
+        runCatching { stealthPolicyProvider.getStealthPolicy() }.getOrDefault(StealthPolicy())
 
     private suspend fun loadIconBadgePolicy(): IconBadgePolicy =
-        runCatching { iconBadgePolicyProvider.getIconBadgePolicy() }.getOrElse { cause ->
-            logger.w(TAG, "Failed to read icon badge policy preference", emptyMap(), cause)
-            IconBadgePolicy()
-        }
+        runCatching { iconBadgePolicyProvider.getIconBadgePolicy() }.getOrDefault(IconBadgePolicy())
 
     private suspend fun loadPersistedApp(packageName: String, userId: Int): VirtualApp? =
         (persistence.getApp(packageName, userId) as? AppResult.Success)?.data
@@ -329,14 +311,7 @@ class SandboxHostIpcBridge(
     }
 
     private suspend fun loadAllKnownModules(): List<XposedModule> =
-        when (val result = persistence.observeModules().first()) {
-            is AppResult.Success -> result.data
-
-            is AppResult.Failure -> {
-                logger.w(TAG, "Failed to read Xposed modules for guest IPC", mapOf("code" to result.error.code))
-                emptyList()
-            }
-        }
+        (persistence.observeModules().first() as? AppResult.Success)?.data.orEmpty()
 
     private suspend fun filterEnabledModulesForTarget(
         allModules: List<XposedModule>,
@@ -350,18 +325,7 @@ class SandboxHostIpcBridge(
     }
 
     private suspend fun loadScopesForTarget(targetPackageName: String, userId: Int): List<ModuleScope> =
-        when (val result = persistence.getScopesForTarget(targetPackageName, userId)) {
-            is AppResult.Success -> result.data
-
-            is AppResult.Failure -> {
-                logger.w(
-                    TAG,
-                    "Failed to read module scopes for guest IPC",
-                    mapOf("packageName" to targetPackageName, "code" to result.error.code),
-                )
-                emptyList()
-            }
-        }
+        (persistence.getScopesForTarget(targetPackageName, userId) as? AppResult.Success)?.data.orEmpty()
 
     suspend fun handleCrashLoop(payload: CrashLoopPayload): AppResult<Unit> {
         val error = EngineError.Process(
@@ -392,6 +356,27 @@ class SandboxHostIpcBridge(
 
     fun handleXposedLogs(payload: XposedLogBatchPayload): AppResult<Unit> = extension.handleXposedLogBatch(payload)
 
+    fun handleLaunchStageReport(slotIndex: Int, packageName: String, userId: Int, stageName: String): AppResult<Unit> {
+        val stage = com.modlab.sandbox.engine.api.LaunchStage.entries.firstOrNull { it.name == stageName }
+            ?: return AppResult.Failure(
+                EngineError.Binder(
+                    serviceName = "SandboxIpcProvider",
+                    methodName = SandboxIpcContract.METHOD_REPORT_LAUNCH_STAGE,
+                    code = CODE_IPC_PAYLOAD_INVALID,
+                    message = "Unknown launch stage '$stageName'",
+                ),
+            )
+        launchProgressBus.publish(
+            GuestLaunchProgressEvent(
+                packageName = packageName,
+                userId = userId,
+                slotIndex = slotIndex,
+                stage = stage,
+            ),
+        )
+        return AppResult.Success(Unit)
+    }
+
     suspend fun handleResolveComponentSlot(
         packageName: String,
         processName: String,
@@ -407,6 +392,15 @@ class SandboxHostIpcBridge(
         processName: String,
         userId: Int,
     ): AppResult<String> = extension.handleResolveComponentSlotJson(packageName, processName, userId)
+
+    fun handleGetXposedServiceBinder(modulePackage: String): AppResult<IBinder> =
+        xposedServiceRegistry.getOrCreateServiceBinder(modulePackage)
+
+    suspend fun handleResolveProviderAuthorityJson(authority: String, userId: Int): AppResult<String> =
+        virtualProviderHost.resolveProviderAuthorityJson(authority, userId)
+
+    suspend fun handleFetchVirtualPackageJson(packageName: String, userId: Int): AppResult<String> =
+        virtualProviderHost.fetchVirtualPackageJson(packageName, userId)
 
     fun decodeXposedLogs(payloadJson: String): AppResult<XposedLogBatchPayload> =
         extension.decodeXposedLogBatch(payloadJson)

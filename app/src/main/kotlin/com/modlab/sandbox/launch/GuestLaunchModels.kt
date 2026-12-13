@@ -14,18 +14,17 @@ data class GuestLaunchRequest(
     val iconPath: String? = null,
 ) {
     val displayName: String
-        get() = appLabel.trim().ifBlank { packageName }
+        get() = displayAlias?.trim()?.takeIf { it.isNotEmpty() } ?: appLabel.trim().ifBlank { packageName }
 
     val cloneBadgeLabel: String?
-        get() = displayAlias?.trim()?.takeIf { it.isNotEmpty() }
-            ?: if (userId > VirtualApp.DEFAULT_USER_ID) "分身 $userId" else null
+        get() = if (userId > VirtualApp.DEFAULT_USER_ID) "分身 $userId" else null
 
     val monogramInitial: String
         get() = displayName.firstOrNull()?.uppercaseChar()?.toString() ?: "M"
 }
 
 sealed interface GuestLaunchSplashState {
-    data class Launching(val phaseMessage: String) : GuestLaunchSplashState
+    data class Launching(val phaseMessage: String, val progress: Float = 0.15f) : GuestLaunchSplashState
 
     data class Failed(val error: ModLabError) : GuestLaunchSplashState
 }

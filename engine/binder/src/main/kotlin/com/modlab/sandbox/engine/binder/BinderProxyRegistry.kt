@@ -26,6 +26,7 @@ import com.modlab.sandbox.engine.binder.proxies.PermissionManagerProxy
 import com.modlab.sandbox.engine.binder.proxies.ShortcutManagerProxy
 import com.modlab.sandbox.engine.binder.proxies.StorageManagerProxy
 import com.modlab.sandbox.engine.binder.proxies.StorageVolumeDelegate
+import com.modlab.sandbox.engine.binder.proxies.TaskDescriptionProtector
 import com.modlab.sandbox.engine.binder.proxies.UriGrantsManagerProxy
 import com.modlab.sandbox.engine.binder.proxies.UserManagerProxy
 import com.modlab.sandbox.engine.binder.proxies.VirtualPackageDelegate
@@ -47,6 +48,7 @@ data class BinderProxyDelegates(
     val jobInfoDelegate: JobInfoDelegate? = null,
     val contentProviderResolutionDelegate: ContentProviderResolutionDelegate? = null,
     val contentProviderUriTransformer: ContentProviderUriTransformer? = null,
+    val taskDescriptionProtector: TaskDescriptionProtector? = null,
 )
 
 /**
@@ -198,11 +200,13 @@ class BinderProxyRegistry(private val binderContext: BinderContext) {
                 binderContext = binderContext,
                 serviceManagerHook = serviceManagerHook,
                 startIntentDelegate = delegates.activityStartIntentDelegate,
+                taskDescriptionProtector = delegates.taskDescriptionProtector,
             ),
             ActivityClientProxy(
                 binderContext = binderContext,
                 serviceManagerHook = serviceManagerHook,
                 lifecycleListener = delegates.activityClientLifecycleListener,
+                taskDescriptionProtector = delegates.taskDescriptionProtector,
             ),
             PackageManagerProxy(
                 binderContext = binderContext,

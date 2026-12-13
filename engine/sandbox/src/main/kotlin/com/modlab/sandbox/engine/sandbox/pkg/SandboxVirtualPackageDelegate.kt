@@ -11,6 +11,8 @@ import android.content.pm.ProviderInfo
 import android.content.pm.ResolveInfo
 import android.content.pm.ServiceInfo
 import android.os.Bundle
+import com.modlab.sandbox.core.common.logging.ModLabLogger
+import com.modlab.sandbox.core.common.logging.NoOpModLabLogger
 import com.modlab.sandbox.core.common.reflection.HiddenApiReflector
 import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.core.model.PackageSignatureSnapshot
@@ -18,7 +20,11 @@ import com.modlab.sandbox.core.model.StealthPolicy
 import com.modlab.sandbox.core.model.VirtualApp
 import com.modlab.sandbox.engine.binder.proxies.VirtualPackageDelegate
 import com.modlab.sandbox.engine.sandbox.path.SandboxPathLayout
+import com.modlab.sandbox.engine.sandbox.runtime.GuestProviderCallingIdentity
+import com.modlab.sandbox.engine.stealth.signature.OriginalSignatureExtractor
 import com.modlab.sandbox.engine.stealth.signature.SigningInfoBuilder
+import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Bridges [VirtualPackageStore] and [VirtualComponentResolver] into `engine:binder`'s [VirtualPackageDelegate].
@@ -33,16 +39,34 @@ class SandboxVirtualPackageDelegate(
     stealthPolicy: StealthPolicy = StealthPolicy(),
     packageSignature: PackageSignatureSnapshot? = null,
     hiddenPackageNames: Set<String> = emptySet(),
+    activeLoadedModulePackages: Set<String> = emptySet(),
+    private val siblingSandboxPackages: Set<String> = emptySet(),
+    private val remotePackageFetcher: ((String, Int) -> VirtualPackageRecord?)? = null,
+    private val activeCallerPackageProvider: () -> String? = GuestProviderCallingIdentity::currentCallerPackage,
+    private val apkSignatureExtractor: (VirtualPackageRecord) -> PackageSignatureSnapshot? = { record ->
+        val apkFile = File(record.baseApkPath)
+        if (apkFile.isFile) {
+            (
+                OriginalSignatureExtractor.extractFromApkJar(apkFile, record.packageName, record.versionCode)
+                    as? AppResult.Success
+                )?.data
+        } else {
+            null
+        }
+    },
     hostPackageName: String = SandboxStealthPackageHelper.DEFAULT_HOST_PACKAGE,
     private val activeGuestPackageName: String? = null,
     signingInfoBuilder: SigningInfoBuilder = SigningInfoBuilder(reflector),
     installSourceInfoFactory: ((String) -> Any?)? = null,
     private val bundleFactory: () -> Bundle = ::Bundle,
+    private val logger: ModLabLogger = NoOpModLabLogger,
 ) : VirtualPackageDelegate {
+    private val extractedSignatureCache = ConcurrentHashMap<String, PackageSignatureSnapshot>()
     private val stealthHelper = SandboxStealthPackageHelper(
         stealthPolicy = stealthPolicy,
         packageSignature = packageSignature,
         hiddenPackageNames = hiddenPackageNames,
+        activeLoadedModulePackages = activeLoadedModulePackages,
         hostPackageName = hostPackageName,
         activeGuestPackageName = activeGuestPackageName,
         reflector = reflector,
@@ -54,6 +78,15 @@ class SandboxVirtualPackageDelegate(
 
     override fun resolveHasSigningCertificate(packageName: String, certificate: ByteArray, type: Int): Boolean? =
         stealthHelper.resolveHasSigningCertificate(packageName, certificate, type)
+            ?: resolveVirtualPackageRecord(packageName)
+                ?.let(::resolveLazyPackageSignature)
+                ?.let { snapshot ->
+                    com.modlab.sandbox.engine.stealth.signature.PackageSignatureCache.verifyCertificate(
+                        snapshot = snapshot,
+                        certificate = certificate,
+                        type = type,
+                    )
+                }
 
     override fun resolveInstallSourceInfo(packageName: String): Any? {
         val isVirtual = packageStore.get(packageName, userId) != null || activeGuestPackageName == packageName
@@ -63,25 +96,53 @@ class SandboxVirtualPackageDelegate(
     override fun resolvePackagesForUid(uid: Int): Array<String>? = stealthHelper.resolvePackagesForUid(
         uid = uid,
         hostUid = hostUid,
-        virtualPackages = packageStore.listPackages(userId).map { it.packageName },
+        virtualPackages = buildList {
+            addAll(packageStore.listPackages(userId).map { it.packageName })
+            addAll(siblingSandboxPackages)
+        },
+        activeCallerPackage = activeCallerPackageProvider(),
     )
+
+    override fun resolvePackageUid(packageName: String): Int? =
+        if (hostUid > 0 && resolveVirtualPackageRecord(packageName) != null) hostUid else null
+
+    override fun resolveContentProvider(authority: String, args: Array<Any?>): Any? {
+        val component = resolver.resolveProviderByAuthority(authority, userId) ?: return null
+        val record = resolveVirtualPackageRecord(component.packageName) ?: return null
+        val includeMetaData = hasMetaDataFlag(args)
+        return toProviderInfo(component, toApplicationInfo(record, includeMetaData), includeMetaData)
+    }
 
     override fun filterInstalledResult(methodName: String, result: Any?): Any? =
         stealthHelper.filterInstalledResult(result)
 
     override fun resolvePackageQuery(methodName: String, packageName: String, args: Array<Any?>): Any? {
-        val record = packageStore.get(packageName, userId) ?: return null
+        val record = resolveVirtualPackageRecord(packageName) ?: return null
         val includeMetaData = hasMetaDataFlag(args)
+        val includeSigning = hasSigningFlag(args)
         return when (methodName) {
             "getApplicationInfo" -> toApplicationInfo(record, includeMetaData = includeMetaData)
-            "getPackageInfo", "getPackageInfoVersioned" -> toPackageInfo(record, includeMetaData = includeMetaData)
+
+            "getPackageInfo", "getPackageInfoVersioned" -> toPackageInfo(
+                record = record,
+                includeMetaData = includeMetaData,
+                includeSigningInfo = includeSigning,
+            )
+
             "getInstallerPackageName" -> stealthHelper.resolveInstallerPackage()
+
             else -> null
         }
     }
 
+    private fun resolveVirtualPackageRecord(packageName: String): VirtualPackageRecord? {
+        packageStore.get(packageName, userId)?.let { return it }
+        if (packageName !in siblingSandboxPackages) return null
+        return remotePackageFetcher?.invoke(packageName, userId)
+    }
+
     override fun resolveComponentQuery(methodName: String, component: ComponentName, args: Array<Any?>): Any? {
-        val record = packageStore.get(component.packageName, userId)
+        val record = resolveVirtualPackageRecord(component.packageName)
         val kind = methodToComponentKind(methodName)
         val comp = if (record != null && kind != null) {
             resolver.resolveComponent(component.packageName, component.className, kind, userId)
@@ -160,31 +221,62 @@ class SandboxVirtualPackageDelegate(
             stealthHelper.applyVirtualCodePaths(this, record)
         }
 
-    fun toPackageInfo(record: VirtualPackageRecord, includeMetaData: Boolean = false): PackageInfo =
-        PackageInfo().apply {
-            val appInfo = toApplicationInfo(record, includeMetaData = includeMetaData)
-            packageName = record.packageName
-            versionName = record.versionName
-            longVersionCode = record.versionCode
-            applicationInfo = appInfo
-            activities = record.components
-                .filter { it.kind == VirtualComponentKind.ACTIVITY }
-                .map { toActivityInfo(it, appInfo, includeMetaData = includeMetaData) }
-                .toTypedArray()
-            services = record.components
-                .filter { it.kind == VirtualComponentKind.SERVICE }
-                .map { toServiceInfo(it, appInfo, includeMetaData = includeMetaData) }
-                .toTypedArray()
-            receivers = record.components
-                .filter { it.kind == VirtualComponentKind.RECEIVER }
-                .map { toActivityInfo(it, appInfo, includeMetaData = includeMetaData) }
-                .toTypedArray()
-            providers = record.components
-                .filter { it.kind == VirtualComponentKind.PROVIDER }
-                .map { toProviderInfo(it, appInfo, includeMetaData = includeMetaData) }
-                .toTypedArray()
-            stealthHelper.applySignatureSpoofing(this, record)
+    fun toPackageInfo(
+        record: VirtualPackageRecord,
+        includeMetaData: Boolean = false,
+        includeSigningInfo: Boolean = false,
+    ): PackageInfo = PackageInfo().apply {
+        val appInfo = toApplicationInfo(record, includeMetaData = includeMetaData)
+        val apkTimestampMs = resolvePackageInstallTimestampMs(record.baseApkPath)
+        packageName = record.packageName
+        versionName = record.versionName
+        longVersionCode = record.versionCode
+        firstInstallTime = apkTimestampMs
+        lastUpdateTime = apkTimestampMs
+        baseRevisionCode = 0
+        applicationInfo = appInfo
+        activities = record.components
+            .filter { it.kind == VirtualComponentKind.ACTIVITY }
+            .map { toActivityInfo(it, appInfo, includeMetaData = includeMetaData) }
+            .toTypedArray()
+        services = record.components
+            .filter { it.kind == VirtualComponentKind.SERVICE }
+            .map { toServiceInfo(it, appInfo, includeMetaData = includeMetaData) }
+            .toTypedArray()
+        receivers = record.components
+            .filter { it.kind == VirtualComponentKind.RECEIVER }
+            .map { toActivityInfo(it, appInfo, includeMetaData = includeMetaData) }
+            .toTypedArray()
+        providers = record.components
+            .filter { it.kind == VirtualComponentKind.PROVIDER }
+            .map { toProviderInfo(it, appInfo, includeMetaData = includeMetaData) }
+            .toTypedArray()
+        stealthHelper.applySignatureSpoofing(
+            packageInfo = this,
+            record = record,
+            includeSigningInfo = includeSigningInfo,
+            lazySignatureResolver = ::resolveLazyPackageSignature,
+        )
+        if (includeSigningInfo) {
+            logger.i(
+                TAG,
+                "Resolved virtual PackageInfo signing metadata",
+                mapOf(
+                    "packageName" to record.packageName,
+                    "versionCode" to record.versionCode.toString(),
+                    "lastUpdateTime" to apkTimestampMs.toString(),
+                    "hasSigningInfo" to (signingInfo != null).toString(),
+                    "apkSigners" to (signingInfo?.apkContentsSigners?.size ?: 0).toString(),
+                    "historySigners" to (signingInfo?.signingCertificateHistory?.size ?: 0).toString(),
+                ),
+            )
         }
+    }
+
+    private fun resolveLazyPackageSignature(record: VirtualPackageRecord): PackageSignatureSnapshot? {
+        extractedSignatureCache[record.packageName]?.let { return it }
+        return apkSignatureExtractor(record)?.also { extractedSignatureCache[record.packageName] = it }
+    }
 
     @SuppressLint("WrongConstant")
     fun toActivityInfo(
@@ -253,6 +345,13 @@ class SandboxVirtualPackageDelegate(
     private fun hasMetaDataFlag(args: Array<Any?>): Boolean =
         (extractQueryFlags(args) and PackageManager.GET_META_DATA.toLong()) != 0L
 
+    @Suppress("DEPRECATION")
+    private fun hasSigningFlag(args: Array<Any?>): Boolean {
+        val flags = extractQueryFlags(args)
+        val mask = PackageManager.GET_SIGNING_CERTIFICATES.toLong() or PackageManager.GET_SIGNATURES.toLong()
+        return (flags and mask) != 0L
+    }
+
     private fun extractQueryFlags(args: Array<Any?>): Long {
         val longFlags = args.firstOrNull { it is Long } as? Long
         return longFlags ?: (args.firstOrNull { it is Int } as? Int)?.toLong() ?: 0L
@@ -312,5 +411,14 @@ class SandboxVirtualPackageDelegate(
         "queryIntentReceivers" -> VirtualComponentKind.RECEIVER
         "queryIntentContentProviders" -> VirtualComponentKind.PROVIDER
         else -> null
+    }
+
+    companion object {
+        private const val TAG = "VirtualPkgDelegate"
+
+        internal fun resolvePackageInstallTimestampMs(baseApkPath: String): Long {
+            val modified = java.io.File(baseApkPath).takeIf { it.isFile }?.lastModified() ?: 0L
+            return if (modified > 0L) modified else 0L
+        }
     }
 }

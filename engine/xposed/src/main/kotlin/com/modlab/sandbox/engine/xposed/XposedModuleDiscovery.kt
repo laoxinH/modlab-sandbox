@@ -1,6 +1,8 @@
 package com.modlab.sandbox.engine.xposed
 
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
 import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.core.error.EngineError
 import com.modlab.sandbox.core.model.ModuleScope
@@ -14,6 +16,8 @@ data class InstalledPackageRecord(
     val label: String,
     val versionName: String,
     val apkPath: String,
+    val settingsActivityClassName: String? = null,
+    val hasXposedServiceProvider: Boolean = false,
 )
 
 /**
@@ -27,15 +31,23 @@ class AndroidHostPackageProvider(private val context: Context) : HostPackageProv
     @Suppress("TooGenericExceptionCaught")
     override fun listInstalledPackages(): AppResult<List<InstalledPackageRecord>> = try {
         val pm = context.packageManager
-        val packages = pm.getInstalledPackages(0)
+        val packages = pm.getInstalledPackages(
+            PackageManager.PackageInfoFlags.of(PackageManager.GET_PROVIDERS.toLong()),
+        )
         val records = packages.mapNotNull { pkgInfo ->
             val appInfo = pkgInfo.applicationInfo ?: return@mapNotNull null
             val apkPath = appInfo.sourceDir ?: return@mapNotNull null
+            val hasServiceProvider = pkgInfo.providers?.any { provider ->
+                provider.name == XPOSED_PROVIDER_CLASS ||
+                    provider.authority?.split(';')?.any { it.endsWith(XPOSED_SERVICE_AUTHORITY_SUFFIX) } == true
+            } == true
             InstalledPackageRecord(
                 packageName = pkgInfo.packageName,
                 label = appInfo.loadLabel(pm).toString(),
                 versionName = pkgInfo.versionName ?: DEFAULT_VERSION,
                 apkPath = apkPath,
+                settingsActivityClassName = resolveSettingsActivity(pm, pkgInfo.packageName),
+                hasXposedServiceProvider = hasServiceProvider,
             )
         }
         AppResult.Success(records)
@@ -50,8 +62,34 @@ class AndroidHostPackageProvider(private val context: Context) : HostPackageProv
         )
     }
 
+    private fun resolveSettingsActivity(pm: PackageManager, packageName: String): String? {
+        val flags = PackageManager.ResolveInfoFlags.of(0L)
+        for (category in SETTINGS_CATEGORIES_PRIORITY) {
+            val intent = Intent(Intent.ACTION_MAIN).apply {
+                addCategory(category)
+                setPackage(packageName)
+            }
+            val match = runCatching { pm.queryIntentActivities(intent, flags) }
+                .getOrNull()
+                ?.firstOrNull { info -> info.activityInfo?.enabled == true && !info.activityInfo?.name.isNullOrBlank() }
+            if (match != null) {
+                return match.activityInfo.name
+            }
+        }
+        return null
+    }
+
     companion object {
         private const val DEFAULT_VERSION = "0.0.0"
+        const val XPOSED_PROVIDER_CLASS = "io.github.libxposed.service.XposedProvider"
+        const val XPOSED_SERVICE_AUTHORITY_SUFFIX = ".XposedService"
+        const val CATEGORY_XPOSED_SETTINGS = "de.robv.android.xposed.category.MODULE_SETTINGS"
+        const val CATEGORY_LIBXPOSED_SETTINGS = "io.github.libxposed.category.MODULE_SETTINGS"
+        val SETTINGS_CATEGORIES_PRIORITY: List<String> = listOf(
+            CATEGORY_XPOSED_SETTINGS,
+            CATEGORY_LIBXPOSED_SETTINGS,
+            Intent.CATEGORY_LAUNCHER,
+        )
     }
 }
 
@@ -81,6 +119,8 @@ class DualSourceModuleLoader(
         displayName: String? = null,
         versionName: String? = null,
         isEnabled: Boolean = false,
+        settingsActivityClassName: String? = null,
+        hasXposedServiceProvider: Boolean = false,
     ): AppResult<DiscoveredXposedModule> = when (val parsed = metadataParser.parseApk(apkFile, packageName)) {
         is AppResult.Failure -> parsed
 
@@ -100,6 +140,10 @@ class DualSourceModuleLoader(
                 source = ModuleSource.LOCAL_IMPORTED,
                 apkPath = apkFile.absolutePath,
                 isEnabled = isEnabled,
+                defaultScopes = metadata.defaultScopes,
+                staticScope = metadata.staticScope,
+                settingsActivityClassName = settingsActivityClassName,
+                hasXposedServiceProvider = hasXposedServiceProvider,
             )
             AppResult.Success(DiscoveredXposedModule(module = module, metadata = metadata))
         }
@@ -153,6 +197,10 @@ class DualSourceModuleLoader(
             source = ModuleSource.HOST_INSTALLED,
             apkPath = record.apkPath,
             isEnabled = false,
+            defaultScopes = metadata.defaultScopes,
+            staticScope = metadata.staticScope,
+            settingsActivityClassName = record.settingsActivityClassName,
+            hasXposedServiceProvider = record.hasXposedServiceProvider,
         )
         return DiscoveredXposedModule(module = module, metadata = metadata)
     }

@@ -30,6 +30,11 @@ interface VirtualAppDao {
     @Upsert
     suspend fun upsertAll(entities: List<VirtualAppEntity>)
 
+    @Query(
+        "UPDATE virtual_apps SET display_alias = :displayAlias WHERE package_name = :packageName AND user_id = :userId",
+    )
+    suspend fun updateDisplayAlias(packageName: String, userId: Int, displayAlias: String?): Int
+
     @Query("DELETE FROM virtual_apps WHERE package_name = :packageName AND user_id = :userId")
     suspend fun delete(packageName: String, userId: Int = VirtualApp.DEFAULT_USER_ID): Int
 

@@ -19,4 +19,36 @@ class ModLabDatabaseMigrationTest {
             db.execSQL("ALTER TABLE virtual_apps ADD COLUMN display_alias TEXT DEFAULT NULL")
         }
     }
+
+    @Test
+    fun `MIGRATION_2_3 adds xposed module metadata columns non-destructively`() {
+        val db = mockk<SupportSQLiteDatabase>(relaxed = true)
+        assertEquals(2, ModLabDatabase.MIGRATION_2_3.startVersion)
+        assertEquals(3, ModLabDatabase.MIGRATION_2_3.endVersion)
+
+        ModLabDatabase.MIGRATION_2_3.migrate(db)
+
+        verify(exactly = 1) {
+            db.execSQL("ALTER TABLE xposed_modules ADD COLUMN default_scopes TEXT NOT NULL DEFAULT ''")
+        }
+        verify(exactly = 1) {
+            db.execSQL("ALTER TABLE xposed_modules ADD COLUMN static_scope INTEGER NOT NULL DEFAULT 0")
+        }
+        verify(exactly = 1) {
+            db.execSQL("ALTER TABLE xposed_modules ADD COLUMN settings_activity TEXT DEFAULT NULL")
+        }
+    }
+
+    @Test
+    fun `MIGRATION_3_4 adds has_xposed_service column non-destructively`() {
+        val db = mockk<SupportSQLiteDatabase>(relaxed = true)
+        assertEquals(3, ModLabDatabase.MIGRATION_3_4.startVersion)
+        assertEquals(4, ModLabDatabase.MIGRATION_3_4.endVersion)
+
+        ModLabDatabase.MIGRATION_3_4.migrate(db)
+
+        verify(exactly = 1) {
+            db.execSQL("ALTER TABLE xposed_modules ADD COLUMN has_xposed_service INTEGER NOT NULL DEFAULT 0")
+        }
+    }
 }

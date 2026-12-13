@@ -6,6 +6,7 @@ import com.modlab.sandbox.core.common.logging.ModLabLogger
 import com.modlab.sandbox.core.common.logging.NoOpModLabLogger
 import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.core.model.VirtualApp
+import com.modlab.sandbox.engine.api.LaunchStage
 import com.modlab.sandbox.engine.binder.ActivityLaunchCallback
 import com.modlab.sandbox.engine.binder.BinderContext
 import com.modlab.sandbox.engine.binder.BinderHookResult
@@ -19,6 +20,7 @@ import com.modlab.sandbox.engine.sandbox.ipc.GuestControlChannel
 import com.modlab.sandbox.engine.sandbox.ipc.GuestLaunchBundle
 import com.modlab.sandbox.engine.sandbox.ipc.GuestTelemetryPayload
 import com.modlab.sandbox.engine.sandbox.ipc.GuestXposedLogForwarder
+import com.modlab.sandbox.engine.sandbox.ipc.ModuleLoadFailureDto
 import com.modlab.sandbox.engine.sandbox.ipc.SlotHeartbeatPayload
 import com.modlab.sandbox.engine.sandbox.ipc.toDomain
 import com.modlab.sandbox.engine.sandbox.path.SandboxPathLayout
@@ -34,6 +36,7 @@ import com.modlab.sandbox.engine.sandbox.stub.StubLifecycleHook
 import com.modlab.sandbox.engine.sandbox.stub.StubRuntimeHooks
 import kotlinx.coroutines.runBlocking
 import java.io.File
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -64,6 +67,9 @@ class GuestSlotRuntimeCoordinator(
     private val earlyHooksInstalled = AtomicBoolean(false)
     private val bootstrapLock = Any()
     private val prewarmRunner = GuestPrewarmRunner(hostPackageName = hostPackageName, logger = logger)
+    private val stageReportExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "modlab-stage-report").apply { isDaemon = true }
+    }
 
     @Volatile
     private var activeSlotIndex: Int = UNASSIGNED_SLOT
@@ -118,6 +124,15 @@ class GuestSlotRuntimeCoordinator(
             override fun onStubActivityFinished(slotIndex: Int) {
                 this@GuestSlotRuntimeCoordinator.onStubActivityFinished(
                     if (slotIndex >= 0) slotIndex else activeSlotIndex,
+                )
+            }
+
+            override fun onGuestFirstFrameRendered(slotIndex: Int, packageName: String, userId: Int) {
+                reportLaunchStageAsync(
+                    slotIndex = if (slotIndex >= 0) slotIndex else activeSlotIndex,
+                    packageName = packageName,
+                    userId = userId,
+                    stage = LaunchStage.FIRST_FRAME_RENDERED,
                 )
             }
         }
@@ -221,11 +236,14 @@ class GuestSlotRuntimeCoordinator(
     fun ensureBootstrappedForProvider(slotIndex: Int): AppResult<GuestBootstrapReport> {
         bootstrappedReport?.let { return AppResult.Success(it) }
         val resolvedSlot = if (slotIndex >= 0) slotIndex else activeSlotIndex
-        val bundleResult = controlChannel.fetchLaunchBundle("", VirtualApp.DEFAULT_USER_ID, resolvedSlot)
-        if (bundleResult is AppResult.Failure) return bundleResult
-        val bundle = (bundleResult as AppResult.Success).data
-        val pkg = bundle.packageRecord
-        return ensureBootstrappedWithBundle(bundle, pkg.packageName, pkg.userId)
+        return prewarmRunner.runOnMainLooper(resolvedSlot) {
+            bootstrappedReport?.let { return@runOnMainLooper AppResult.Success(it) }
+            val bundleResult = controlChannel.fetchLaunchBundle("", VirtualApp.DEFAULT_USER_ID, resolvedSlot)
+            if (bundleResult is AppResult.Failure) return@runOnMainLooper bundleResult
+            val bundle = (bundleResult as AppResult.Success).data
+            val pkg = bundle.packageRecord
+            ensureBootstrappedWithBundle(bundle, pkg.packageName, pkg.userId)
+        }
     }
 
     fun ensureBootstrapped(slotIndex: Int, targetPackageName: String, userId: Int): AppResult<GuestBootstrapReport> {
@@ -255,7 +273,10 @@ class GuestSlotRuntimeCoordinator(
             userId = pkgRecord.userId,
         )
         val request = GuestBootstrapBundleConverter.toBootstrapRequest(bundle, pkgRecord)
-        when (val reportResult = bootstrapper.bootstrap(request)) {
+        val stageReporter: (LaunchStage) -> Unit = { stage ->
+            reportLaunchStageAsync(bundle.slotIndex, pkgRecord.packageName, pkgRecord.userId, stage)
+        }
+        when (val reportResult = bootstrapper.bootstrap(request, onStageChanged = stageReporter)) {
             is AppResult.Failure -> reportResult
 
             is AppResult.Success -> {
@@ -325,6 +346,15 @@ class GuestSlotRuntimeCoordinator(
         }
     }
 
+    private fun reportLaunchStageAsync(slotIndex: Int, packageName: String, userId: Int, stage: LaunchStage) {
+        if (packageName.isBlank()) return
+        runCatching {
+            stageReportExecutor.execute {
+                controlChannel.reportLaunchStage(slotIndex, packageName, userId, stage)
+            }
+        }
+    }
+
     private fun reportHeartbeatSafe(slotIndex: Int, packageName: String, userId: Int) {
         val result = controlChannel.reportSlotHeartbeat(
             SlotHeartbeatPayload(
@@ -353,6 +383,13 @@ class GuestSlotRuntimeCoordinator(
             xposedReady = GuestBootstrapStep.XPOSED_RUNTIME in report.completedSteps &&
                 !report.xposedReport.lazySkipped,
             loadedModulePackages = report.xposedReport.loadedModulePackages,
+            moduleLoadFailures = report.xposedReport.failures.map { err ->
+                ModuleLoadFailureDto(
+                    modulePackage = err.modulePackage,
+                    code = err.code,
+                    message = err.message,
+                )
+            },
             xposedLazySkipped = report.xposedReport.lazySkipped,
         )
         val result = controlChannel.reportTelemetry(payload)

@@ -43,6 +43,8 @@ interface UserPreferencesRepository {
 
     suspend fun setSandboxIconBadgePosition(position: IconBadgePosition): AppResult<Unit> = AppResult.Success(Unit)
 
+    suspend fun setShowModulesInAppList(show: Boolean): AppResult<Unit> = AppResult.Success(Unit)
+
     suspend fun resetToDefaults(): AppResult<Unit>
 }
 
@@ -139,6 +141,12 @@ class DefaultUserPreferencesRepository @Inject constructor(
         keyName = UserPreferenceKeys.SANDBOX_ICON_BADGE_POSITION.name,
     ) { prefs ->
         prefs[UserPreferenceKeys.SANDBOX_ICON_BADGE_POSITION] = position.name
+    }
+
+    override suspend fun setShowModulesInAppList(show: Boolean): AppResult<Unit> = editPreferences(
+        keyName = UserPreferenceKeys.SHOW_MODULES_IN_APP_LIST.name,
+    ) { prefs ->
+        prefs[UserPreferenceKeys.SHOW_MODULES_IN_APP_LIST] = show
     }
 
     override suspend fun resetToDefaults(): AppResult<Unit> = editPreferences(keyName = "reset") { prefs ->

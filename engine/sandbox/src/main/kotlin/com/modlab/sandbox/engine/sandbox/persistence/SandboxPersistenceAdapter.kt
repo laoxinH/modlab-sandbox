@@ -24,6 +24,23 @@ interface SandboxPersistenceAdapter {
 
     suspend fun upsertApp(app: VirtualApp): AppResult<Unit>
 
+    suspend fun updateAppDisplayAlias(
+        packageName: String,
+        userId: Int = VirtualApp.DEFAULT_USER_ID,
+        displayAlias: String?,
+    ): AppResult<VirtualApp?> = when (val existing = getApp(packageName, userId)) {
+        is AppResult.Failure -> existing
+
+        is AppResult.Success -> {
+            val current = existing.data ?: return AppResult.Success(null)
+            val updated = current.copy(displayAlias = displayAlias?.trim()?.ifBlank { null })
+            when (val saved = upsertApp(updated)) {
+                is AppResult.Failure -> saved
+                is AppResult.Success -> AppResult.Success(updated)
+            }
+        }
+    }
+
     suspend fun deleteApp(packageName: String, userId: Int = VirtualApp.DEFAULT_USER_ID): AppResult<Boolean>
 
     fun observeModules(): Flow<AppResult<List<XposedModule>>>

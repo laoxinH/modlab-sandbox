@@ -28,6 +28,8 @@ interface ActivityThreadBindingAdapter {
 
     fun bindActivityThreadApplication(application: Application): AppResult<Unit>
 
+    fun clearActivityThreadInitialApplication(): AppResult<Unit> = AppResult.Success(Unit)
+
     fun bindOuterContext(guestContext: Context, application: Application): AppResult<Unit>
 }
 
@@ -67,13 +69,13 @@ class AndroidActivityThreadBindingAdapter(private val reflector: HiddenApiReflec
     }
 
     override fun bindLoadedApkApplication(loadedApk: Any, application: Application): AppResult<Unit> =
-        runBinding(application.packageName ?: UNKNOWN_PKG, CODE_BIND_APP_REF) {
+        runBinding(safePackageName(application), CODE_BIND_APP_REF) {
             writeFieldIfPresent(loadedApk, "mApplication", application)
         }
 
     @Suppress("UNCHECKED_CAST")
     override fun bindActivityThreadApplication(application: Application): AppResult<Unit> =
-        runBinding(application.packageName ?: UNKNOWN_PKG, CODE_BIND_INITIAL_APP) {
+        runBinding(safePackageName(application), CODE_BIND_INITIAL_APP) {
             val activityThread = currentActivityThread()
             writeFieldIfPresent(activityThread, "mInitialApplication", application)
             val allApps = readField(activityThread, "mAllApplications") as? MutableList<Application>
@@ -82,8 +84,14 @@ class AndroidActivityThreadBindingAdapter(private val reflector: HiddenApiReflec
             }
         }
 
+    override fun clearActivityThreadInitialApplication(): AppResult<Unit> =
+        runBinding(UNKNOWN_PKG, CODE_BIND_INITIAL_APP) {
+            val activityThread = currentActivityThread()
+            writeFieldIfPresent(activityThread, "mInitialApplication", null)
+        }
+
     override fun bindOuterContext(guestContext: Context, application: Application): AppResult<Unit> =
-        runBinding(application.packageName ?: UNKNOWN_PKG, CODE_BIND_OUTER_CTX) {
+        runBinding(safePackageName(application, guestContext), CODE_BIND_OUTER_CTX) {
             val method = reflector.findMethod(guestContext.javaClass, "setOuterContext", Context::class.java)
             if (method is AppResult.Success) {
                 reflector.invokeMethod(method.data, guestContext, application)
@@ -91,6 +99,11 @@ class AndroidActivityThreadBindingAdapter(private val reflector: HiddenApiReflec
                 writeFieldIfPresent(guestContext, "mOuterContext", application)
             }
         }
+
+    private fun safePackageName(application: Application, fallbackContext: Context? = null): String =
+        runCatching { application.baseContext?.packageName }.getOrNull()
+            ?: runCatching { fallbackContext?.packageName }.getOrNull()
+            ?: UNKNOWN_PKG
 
     private fun currentActivityThread(): Any {
         val atClass = unwrapOrThrow(reflector.findClass(ACTIVITY_THREAD_CLASS))
@@ -169,6 +182,8 @@ class ActivityThreadStateBinder(
             }
         }
     }
+
+    fun clearInitialApplication(): AppResult<Unit> = adapter.clearActivityThreadInitialApplication()
 
     fun bindApplicationState(loadedApk: Any?, application: Application, guestContext: Context): AppResult<Unit> {
         if (loadedApk != null) {

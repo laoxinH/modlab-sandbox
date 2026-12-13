@@ -418,4 +418,55 @@ class AppsViewModelTest {
         advanceUntilIdle()
         assertEquals(disabledPolicy, viewModel.uiState.value.iconBadgePolicy)
     }
+
+    @Test
+    fun `renames primary app instance and clears custom display alias back to default`() = runTest(testDispatcher) {
+        val primary = TestFixtures.virtualApp(packageName = "tv.danmaku.bili", label = "哔哩哔哩", userId = 0)
+        val controller = FakeSandboxAppController(initialApps = listOf(primary))
+        val viewModel = createViewModel(controller)
+        advanceUntilIdle()
+
+        viewModel.onEvent(AppsUiEvent.RequestRenameApp(primary))
+        assertEquals(primary, viewModel.uiState.value.pendingRenameApp)
+
+        viewModel.onEvent(AppsUiEvent.ConfirmRenameApp("B站测试"))
+        advanceUntilIdle()
+        assertNull(viewModel.uiState.value.pendingRenameApp)
+        assertEquals("B站测试", viewModel.uiState.value.apps.first().displayTitle)
+
+        viewModel.onEvent(AppsUiEvent.RequestRenameApp(viewModel.uiState.value.apps.first()))
+        viewModel.onEvent(AppsUiEvent.ConfirmRenameApp(null))
+        advanceUntilIdle()
+        assertNull(viewModel.uiState.value.apps.first().displayAlias)
+        assertEquals("哔哩哔哩", viewModel.uiState.value.apps.first().displayTitle)
+    }
+
+    @Test
+    fun `hides sandboxed Xposed modules by default and toggles visibility via persisted preference`() =
+        runTest(testDispatcher) {
+            val guestApp = TestFixtures.virtualApp(packageName = "com.guest.app", label = "Guest", isRunning = false)
+            val moduleApp = TestFixtures.virtualApp(packageName = "com.xp.mod", label = "Module", isRunning = true)
+            val controller = FakeSandboxAppController(initialApps = listOf(guestApp, moduleApp))
+            val moduleController = com.modlab.sandbox.core.testing.FakeXposedModuleController(
+                initialModules = listOf(TestFixtures.xposedModule(packageName = "com.xp.mod", name = "Module")),
+            )
+            val viewModel = AppsViewModel(controller, preferencesRepository, moduleController, dispatchers)
+            advanceUntilIdle()
+
+            assertFalse(viewModel.uiState.value.showModulesInAppList)
+            assertEquals(1, viewModel.uiState.value.sandboxedModuleCount)
+            assertEquals(1, viewModel.uiState.value.visibleAppCount)
+            assertEquals(0, viewModel.uiState.value.runningCount)
+            assertEquals(listOf("com.guest.app"), viewModel.uiState.value.filteredApps.map { it.packageName })
+
+            viewModel.onEvent(AppsUiEvent.ToggleShowModulesInAppList(true))
+            advanceUntilIdle()
+            assertTrue(viewModel.uiState.value.showModulesInAppList)
+            assertEquals(2, viewModel.uiState.value.visibleAppCount)
+            assertEquals(1, viewModel.uiState.value.runningCount)
+            assertEquals(
+                listOf("com.xp.mod", "com.guest.app"),
+                viewModel.uiState.value.filteredApps.map { it.packageName },
+            )
+        }
 }

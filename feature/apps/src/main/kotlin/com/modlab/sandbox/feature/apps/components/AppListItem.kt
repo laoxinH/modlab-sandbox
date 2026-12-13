@@ -43,12 +43,14 @@ fun AppListItem(
     isBusy: Boolean,
     onLaunch: () -> Unit,
     onForceStop: () -> Unit,
+    onRename: () -> Unit,
     onCreateClone: () -> Unit,
     onPinShortcut: () -> Unit,
     onExportBackup: () -> Unit,
     onRestoreBackup: () -> Unit,
     onUninstall: () -> Unit,
     modifier: Modifier = Modifier,
+    isXposedModule: Boolean = false,
 ) {
     ModLabSegmentedListItem(
         index = index,
@@ -63,8 +65,11 @@ fun AppListItem(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 AppRunningBadge(isRunning = app.isRunning)
+                if (isXposedModule) {
+                    AppCloneBadge(label = "模块")
+                }
                 if (app.isClone) {
-                    AppCloneBadge(label = app.displayAlias ?: "分身 ${app.userId}")
+                    AppCloneBadge(label = "分身 ${app.userId}")
                 }
             }
         },
@@ -83,6 +88,7 @@ fun AppListItem(
                 isBusy = isBusy,
                 onLaunch = onLaunch,
                 onForceStop = onForceStop,
+                onRename = onRename,
                 onCreateClone = onCreateClone,
                 onPinShortcut = onPinShortcut,
                 onExportBackup = onExportBackup,
@@ -92,7 +98,7 @@ fun AppListItem(
         },
     ) {
         Text(
-            text = app.label,
+            text = app.displayTitle,
             style = MaterialTheme.typography.titleMediumEmphasized,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -161,6 +167,7 @@ private fun AppActionSplitButton(
     isBusy: Boolean,
     onLaunch: () -> Unit,
     onForceStop: () -> Unit,
+    onRename: () -> Unit,
     onCreateClone: () -> Unit,
     onPinShortcut: () -> Unit,
     onExportBackup: () -> Unit,
@@ -213,6 +220,7 @@ private fun AppActionSplitButton(
             onDismiss = { menuExpanded = false },
             onLaunch = onLaunch,
             onForceStop = onForceStop,
+            onRename = onRename,
             onCreateClone = onCreateClone,
             onPinShortcut = onPinShortcut,
             onExportBackup = onExportBackup,
@@ -229,6 +237,7 @@ private fun AppOverflowMenu(
     onDismiss: () -> Unit,
     onLaunch: () -> Unit,
     onForceStop: () -> Unit,
+    onRename: () -> Unit,
     onCreateClone: () -> Unit,
     onPinShortcut: () -> Unit,
     onExportBackup: () -> Unit,
@@ -251,6 +260,14 @@ private fun AppOverflowMenu(
             onClick = {
                 onDismiss()
                 onForceStop()
+            },
+        )
+        DropdownMenuItem(
+            text = { Text(text = "重命名") },
+            leadingIcon = { Icon(imageVector = ModLabIcons.Edit, contentDescription = null) },
+            onClick = {
+                onDismiss()
+                onRename()
             },
         )
         DropdownMenuItem(

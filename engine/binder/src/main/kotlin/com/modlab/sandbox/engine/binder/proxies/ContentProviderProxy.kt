@@ -124,11 +124,11 @@ class ContentProviderProxy(
     private fun interceptProviderCall(invocation: InvocationContext): Any? {
         val transformer = uriTransformer
         if (transformer != null) {
-            invocation.rewriteArgs(RewriteOptions.PACKAGE_AND_ATTRIBUTION_ONLY)
-            transformIncomingUriArgs(invocation.args, transformer)
             if (invocation.method.name in CALL_ARG_REWRITE_METHODS) {
                 applyCallArgumentRewrite(invocation, transformer, activeTargetAuthority.get())
             }
+            invocation.rewriteArgs(RewriteOptions.PACKAGE_AND_ATTRIBUTION_ONLY)
+            transformIncomingUriArgs(invocation.args, transformer)
         } else {
             invocation.rewriteArgs(PROVIDER_REWRITE_OPTIONS)
         }
@@ -210,7 +210,12 @@ class ContentProviderProxy(
         transformer: ContentProviderUriTransformer,
         targetGuestAuthority: String?,
     ) {
-        val rewritten = transformer.rewriteCallArguments(invocation.method.name, invocation.args, targetGuestAuthority)
+        val rewritten = transformer.rewriteCallArguments(
+            methodName = invocation.method.name,
+            args = invocation.args,
+            paramTypes = invocation.method.parameterTypes,
+            targetGuestAuthority = targetGuestAuthority,
+        )
         if (rewritten !== invocation.args) {
             val limit = minOf(rewritten.size, invocation.args.size)
             rewritten.copyInto(invocation.args, destinationOffset = 0, startIndex = 0, endIndex = limit)

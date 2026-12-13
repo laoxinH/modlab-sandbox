@@ -44,13 +44,20 @@ object SandboxIpcContract {
     const val METHOD_REPORT_CRASH_LOOP = "report_crash_loop"
     const val METHOD_REPORT_XPOSED_LOGS = "report_xposed_logs"
     const val METHOD_RESOLVE_COMPONENT_SLOT = "resolve_component_slot"
+    const val METHOD_REPORT_LAUNCH_STAGE = "report_launch_stage"
+    const val METHOD_GET_XPOSED_SERVICE_BINDER = "get_xposed_service_binder"
+    const val METHOD_RESOLVE_PROVIDER_AUTHORITY = "resolve_provider_authority"
+    const val METHOD_FETCH_VIRTUAL_PACKAGE = "fetch_virtual_package"
 
     const val KEY_PACKAGE_NAME = "package_name"
     const val KEY_PROCESS_NAME = "process_name"
+    const val KEY_AUTHORITY = "authority"
     const val KEY_USER_ID = "user_id"
     const val KEY_SLOT_INDEX = "slot_index"
+    const val KEY_LAUNCH_STAGE = "launch_stage"
     const val KEY_STUB_AUTHORITY = "stub_authority"
     const val KEY_PROCESS_TOKEN = "process_token"
+    const val KEY_SERVICE_BINDER = "service_binder"
     const val KEY_PAYLOAD_JSON = "payload_json"
     const val KEY_OK = "ok"
     const val KEY_ERROR_CODE = "error_code"
@@ -128,6 +135,10 @@ data class XposedModuleDto(
     val source: String,
     val apkPath: String,
     val isEnabled: Boolean,
+    val defaultScopes: List<String> = emptyList(),
+    val staticScope: Boolean = false,
+    val settingsActivityClassName: String? = null,
+    val hasXposedServiceProvider: Boolean = false,
 )
 
 @Serializable
@@ -171,6 +182,8 @@ data class GuestLaunchBundle(
     val stealthPolicy: StealthPolicyDto = StealthPolicyDto(),
     val packageSignature: PackageSignatureDto? = null,
     val hiddenPackageNames: List<String> = emptyList(),
+    val activeModulePackages: List<String> = emptyList(),
+    val sandboxPackageNames: List<String> = emptyList(),
     val targetProcessName: String = "",
     val appLabel: String = "",
     val displayAlias: String? = null,
@@ -190,6 +203,9 @@ data class SlotHeartbeatPayload(
 )
 
 @Serializable
+data class ModuleLoadFailureDto(val modulePackage: String, val code: String, val message: String)
+
+@Serializable
 data class GuestTelemetryPayload(
     val slotIndex: Int,
     val packageName: String,
@@ -201,6 +217,7 @@ data class GuestTelemetryPayload(
     val activeBinderProxyCount: Int,
     val xposedReady: Boolean,
     val loadedModulePackages: List<String> = emptyList(),
+    val moduleLoadFailures: List<ModuleLoadFailureDto> = emptyList(),
     val xposedLazySkipped: Boolean = false,
 )
 

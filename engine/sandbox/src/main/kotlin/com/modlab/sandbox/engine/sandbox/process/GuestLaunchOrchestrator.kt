@@ -199,7 +199,11 @@ internal class GuestLaunchOrchestrator(
             return rewriteResult
         }
         val stubIntent = (rewriteResult as AppResult.Success).data
-        val startResult = processLauncher.startStubActivity(stubIntent, allocation.slotIndex)
+        val startResult = processLauncher.startStubActivity(
+            stubIntent = stubIntent,
+            slotIndex = allocation.slotIndex,
+            clearExistingTask = !allocation.reused,
+        )
         if (startResult is AppResult.Failure) {
             rollbackAllocation(allocation)
             return startResult

@@ -55,6 +55,7 @@ fun ModuleScopeBottomSheet(
     onToggleTarget: (ScopeTargetKey) -> Unit,
     onSelectAll: () -> Unit,
     onClearAll: () -> Unit,
+    onApplyRecommended: () -> Unit = {},
     onSave: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -79,6 +80,15 @@ fun ModuleScopeBottomSheet(
                 onSelectAll = onSelectAll,
                 onClearAll = onClearAll,
             )
+            if (!editorState.isLoadingScopes) {
+                ModuleRecommendedScopesSection(
+                    module = editorState.module,
+                    installedApps = installedApps,
+                    selectedTargets = editorState.selectedTargets,
+                    onToggleTarget = onToggleTarget,
+                    onApplyRecommended = onApplyRecommended,
+                )
+            }
             if (installedApps.isNotEmpty() && !editorState.isLoadingScopes) {
                 ModLabSearchBar(
                     query = editorState.searchQuery,
@@ -300,7 +310,7 @@ private fun ScopeAppTargetRow(
         },
     ) {
         Text(
-            text = app.label,
+            text = app.displayTitle,
             style = MaterialTheme.typography.titleMedium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
