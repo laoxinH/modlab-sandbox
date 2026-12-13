@@ -373,6 +373,36 @@ class CrossSlotContentProviderProxyTest {
         assertEquals(1L, amProxy.snapshot().errorCount)
     }
 
+    @Test
+    fun `local in-process ContentProviderHolder with null provider and null connection skips cold-start polling`() {
+        val localHolder = FakeProviderHolder(provider = null, connection = null)
+        val amsTarget = ColdStartRecordingAms(listOf(localHolder))
+        val sleptMs = mutableListOf<Long>()
+        val amProxy = ActivityManagerProxy(
+            binderContext = context,
+            contentProviderResolutionDelegate = ContentProviderResolutionDelegate { authority ->
+                if (authority == REMOTE_AUTHORITY) {
+                    ResolvedStubProvider(REMOTE_AUTHORITY, "com.modlab.sandbox.stub.provider.p0", slotIndex = 0)
+                } else {
+                    null
+                }
+            },
+            coldStartConfig = ContentProviderColdStartConfig(
+                pollIntervalMs = 25L,
+                maxWaitMs = 5_000L,
+                sleepMs = { sleptMs.add(it) },
+            ),
+        )
+        val ams = (amProxy.createProxyForTarget(amsTarget) as AppResult.Success).data as FakeColdStartActivityManager
+
+        val resultHolder = ams.getContentProvider("$HOST_PKG:p0", GUEST_PKG, REMOTE_AUTHORITY, 0, true)
+
+        assertSame(localHolder, resultHolder)
+        assertEquals(1, amsTarget.getContentProviderCalls)
+        assertEquals(emptyList<Long>(), sleptMs)
+        assertEquals(0L, amProxy.snapshot().errorCount)
+    }
+
     private fun createAuthorityRewritingTransformer(
         seenAuthorities: MutableList<String?>,
         stubAuthority: String,

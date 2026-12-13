@@ -26,7 +26,9 @@
         android:allowBackup="false"
         android:label="@string/app_name"
         android:supportsRtl="true"
-        android:theme="@style/Theme.ModLab.Starting">
+        android:theme="@style/Theme.ModLab.Starting"
+        android:usesCleartextTraffic="true"
+        tools:ignore="UsesCleartextTraffic">
         <activity
             android:name=".MainActivity"
             android:exported="true">

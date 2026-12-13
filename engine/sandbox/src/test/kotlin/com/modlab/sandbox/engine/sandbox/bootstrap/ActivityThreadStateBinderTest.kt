@@ -238,6 +238,47 @@ class ActivityThreadStateBinderTest {
         verify(exactly = 1) { wrapperApp.onCreate() }
     }
 
+    @Test
+    fun `AndroidActivityThreadBindingAdapter updates runtime Process setArgV0 and sProcessName`() {
+        FakeRuntimeProcessHolder.reset()
+        val adapter = AndroidActivityThreadBindingAdapter()
+
+        adapter.updateRuntimeProcessName("com.example.guest", FakeRuntimeProcessHolder::class.java.name)
+
+        assertEquals("com.example.guest", FakeRuntimeProcessHolder.lastArgV0)
+        assertEquals("com.example.guest", FakeRuntimeProcessHolder.sProcessName)
+    }
+
+    @Test
+    fun `AndroidActivityThreadBindingAdapter ignores blank process name`() {
+        FakeRuntimeProcessHolder.reset()
+        val adapter = AndroidActivityThreadBindingAdapter()
+
+        adapter.updateRuntimeProcessName("   ", FakeRuntimeProcessHolder::class.java.name)
+
+        assertEquals(null, FakeRuntimeProcessHolder.lastArgV0)
+        assertEquals(null, FakeRuntimeProcessHolder.sProcessName)
+    }
+
+    private object FakeRuntimeProcessHolder {
+        @JvmField
+        var sProcessName: String? = null
+
+        @JvmStatic
+        var lastArgV0: String? = null
+
+        @JvmStatic
+        @Suppress("unused")
+        fun setArgV0(text: String) {
+            lastArgV0 = text
+        }
+
+        fun reset() {
+            sProcessName = null
+            lastArgV0 = null
+        }
+    }
+
     private fun samplePackedRecordWithProviders(): VirtualPackageRecord = VirtualPackageRecord(
         packageName = "com.example.packed",
         label = "Packed",

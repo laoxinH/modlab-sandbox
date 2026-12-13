@@ -1,5 +1,6 @@
 #include "elf_got_patcher.h"
 
+#include "elf_android_rela.h"
 #include "proc_maps_protector.h"
 
 #include <android/log.h>
@@ -15,9 +16,11 @@ namespace modlab::nativeio {
 namespace {
 
 constexpr const char* kLogTag = "ModLabElfGot";
+constexpr Elf64_Word kRelocAarch64Abs64 = 257;
 constexpr Elf64_Word kRelocAarch64GlobDat = 1025;
 constexpr Elf64_Word kRelocAarch64JumpSlot = 1026;
-constexpr Elf64_Sxword kDtAndroidRela = 0x6000000f;
+constexpr Elf64_Sxword kDtAndroidRela = 0x60000011;
+constexpr Elf64_Sxword kDtAndroidRelaSz = 0x60000012;
 
 struct DynamicRelocInfo {
     const char* strtab = nullptr;
@@ -26,7 +29,8 @@ struct DynamicRelocInfo {
     std::size_t jmprel_count = 0;
     const Elf64_Rela* rela = nullptr;
     std::size_t rela_count = 0;
-    bool has_android_rela = false;
+    const std::uint8_t* android_rela = nullptr;
+    std::size_t android_relasz = 0;
 };
 
 struct RecordedPatch {
@@ -138,7 +142,10 @@ bool ExtractDynamicRelocInfo(const struct dl_phdr_info* info, DynamicRelocInfo& 
                 relasz = static_cast<std::size_t>(dyn->d_un.d_val);
                 break;
             case kDtAndroidRela:
-                out.has_android_rela = true;
+                out.android_rela = reinterpret_cast<const std::uint8_t*>(ResolveDynamicPtr(info->dlpi_addr, dyn->d_un.d_ptr));
+                break;
+            case kDtAndroidRelaSz:
+                out.android_relasz = static_cast<std::size_t>(dyn->d_un.d_val);
                 break;
             default:
                 break;
@@ -154,7 +161,7 @@ bool ExtractDynamicRelocInfo(const struct dl_phdr_info* info, DynamicRelocInfo& 
     if (out.rela != nullptr) {
         out.rela_count = relasz / sizeof(Elf64_Rela);
     }
-    return out.jmprel_count > 0 || out.rela_count > 0;
+    return out.jmprel_count > 0 || out.rela_count > 0 || (out.android_rela != nullptr && out.android_relasz > 4U);
 }
 
 bool HasApplicableEntry(const char* library_path, const std::vector<GotHookEntry>& entries) noexcept {
@@ -200,7 +207,10 @@ int PatchRelaTable(
     int patched = 0;
     for (std::size_t i = 0; i < count; ++i) {
         const Elf64_Word type = ELF64_R_TYPE(table[i].r_info);
-        if (type != kRelocAarch64JumpSlot && type != kRelocAarch64GlobDat) {
+        const bool is_hookable = type == kRelocAarch64JumpSlot ||
+            type == kRelocAarch64GlobDat ||
+            (type == kRelocAarch64Abs64 && table[i].r_addend == 0);
+        if (!is_hookable) {
             continue;
         }
         const Elf64_Word sym_idx = ELF64_R_SYM(table[i].r_info);
@@ -265,14 +275,6 @@ int OnLoadedElf(struct dl_phdr_info* info, std::size_t /*size*/, void* data) {
     if (!ExtractDynamicRelocInfo(info, reloc_info)) {
         return 0;
     }
-    if (reloc_info.has_android_rela) {
-        __android_log_print(
-            ANDROID_LOG_DEBUG,
-            kLogTag,
-            "DT_ANDROID_RELA detected in %s",
-            info->dlpi_name != nullptr ? info->dlpi_name : "<unknown>");
-    }
-
     int patched = 0;
     if (reloc_info.jmprel != nullptr && reloc_info.jmprel_count > 0) {
         patched += PatchRelaTable(
@@ -281,6 +283,14 @@ int OnLoadedElf(struct dl_phdr_info* info, std::size_t /*size*/, void* data) {
     if (reloc_info.rela != nullptr && reloc_info.rela_count > 0) {
         patched += PatchRelaTable(
             info->dlpi_addr, info->dlpi_name, reloc_info.rela, reloc_info.rela_count, reloc_info, *ctx);
+    }
+    if (reloc_info.android_rela != nullptr && reloc_info.android_relasz > 4U) {
+        std::vector<Elf64_Rela> unpacked;
+        DecodeAndroidPackedRela(reloc_info.android_rela, reloc_info.android_relasz, unpacked);
+        if (!unpacked.empty()) {
+            patched += PatchRelaTable(
+                info->dlpi_addr, info->dlpi_name, unpacked.data(), unpacked.size(), reloc_info, *ctx);
+        }
     }
     if (patched > 0) {
         ctx->stats.libraries_patched++;
@@ -333,22 +343,16 @@ GotPatchStats ElfGotPatcher::PatchInternalLocked(
 
     if (ctx.stats.slots_patched > 0) {
         __android_log_print(
-            ANDROID_LOG_INFO,
-            kLogTag,
+            ANDROID_LOG_INFO, kLogTag,
             "ElfGotPatcher(%s) patched %d slots across %d/%d libraries (pageSize=%zu)",
-            only_new ? "incremental" : "full",
-            ctx.stats.slots_patched,
-            ctx.stats.libraries_patched,
-            ctx.stats.libraries_scanned,
-            page_size);
+            only_new ? "incremental" : "full", ctx.stats.slots_patched,
+            ctx.stats.libraries_patched, ctx.stats.libraries_scanned, page_size);
     }
     return ctx.stats;
 }
 
 int ElfGotPatcher::RestoreSlotsForReplacement(void* replacement) noexcept {
-    if (replacement == nullptr) {
-        return 0;
-    }
+    if (replacement == nullptr) return 0;
     std::lock_guard<std::recursive_mutex> lock(mutex_);
     return RestoreMatchingLocked(replacement);
 }
@@ -361,9 +365,7 @@ int ElfGotPatcher::RestoreAllSlots() noexcept {
 }
 
 int ElfGotPatcher::RestoreMatchingLocked(void* replacement_filter) noexcept {
-    if (patched_slots_.empty()) {
-        return 0;
-    }
+    if (patched_slots_.empty()) return 0;
     const std::size_t page_size = QuerySystemPageSize();
     const std::vector<MemoryRegion> regions = ReadProcessMemoryMaps();
     int restored = 0;
@@ -377,14 +379,11 @@ int ElfGotPatcher::RestoreMatchingLocked(void* replacement_filter) noexcept {
         }
         const auto addr = reinterpret_cast<std::uintptr_t>(item.slot);
         const MemoryRegion* region = FindMemoryRegion(regions, addr, sizeof(void*));
-        if (region == nullptr || (region->prot & PROT_READ) == 0) {
-            continue;
-        }
+        if (region == nullptr || (region->prot & PROT_READ) == 0) continue;
         void* current = __atomic_load_n(item.slot, __ATOMIC_ACQUIRE);
-        if (current == item.replacement && item.original_value != nullptr) {
-            if (WriteSlotWithExactProtRestore(item.slot, item.original_value, page_size, regions)) {
-                ++restored;
-            }
+        if (current == item.replacement && item.original_value != nullptr &&
+            WriteSlotWithExactProtRestore(item.slot, item.original_value, page_size, regions)) {
+            ++restored;
         }
     }
 

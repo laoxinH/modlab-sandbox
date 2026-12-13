@@ -118,6 +118,14 @@ internal class SandboxStealthPackageHelper(
             appInfo.splitPublicSourceDirs = virtualSplits
         }
         appInfo.nativeLibraryDir = StealthVirtualCodePath.virtualNativeLibDir(record.packageName, record.userId)
+        val virtualDataDir = "/data/user/0/${record.packageName}"
+        val virtualDeDataDir = "/data/user_de/0/${record.packageName}"
+        appInfo.dataDir = virtualDataDir
+        appInfo.deviceProtectedDataDir = virtualDeDataDir
+        val credField = reflector.findField(ApplicationInfo::class.java, "credentialProtectedDataDir")
+        if (credField is AppResult.Success) {
+            reflector.setFieldValue(credField.data, appInfo, virtualDataDir)
+        }
     }
 
     @Suppress("DEPRECATION")

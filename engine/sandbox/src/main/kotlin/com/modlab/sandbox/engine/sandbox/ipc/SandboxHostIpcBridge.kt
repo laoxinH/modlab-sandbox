@@ -185,7 +185,8 @@ class SandboxHostIpcBridge(
             moduleCandidates = modules.map { it.toDto() },
             explicitScopes = scopes.map { it.toDto() },
             exemptIoPrefixes = exemptPrefixes,
-            debugLogging = debugLogging,
+            debugLogging =
+            debugLogging || runCatching { stealthPolicyProvider.isNativeIoDebugLogEnabled() }.getOrDefault(false),
             stealthPolicy = stealthPolicy.toDto(),
             packageSignature = packageSignature?.toDto(),
             hiddenPackageNames = hiddenPackages,

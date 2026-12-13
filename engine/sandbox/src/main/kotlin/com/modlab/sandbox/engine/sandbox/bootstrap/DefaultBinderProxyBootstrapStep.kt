@@ -81,7 +81,7 @@ class DefaultBinderProxyBootstrapStep(
             activityLaunchCallback = createLaunchCallback(virtualDelegate),
             newIntentUnwrapper = NewIntentUnwrapper(::unwrapNewIntentWithGuestLoader),
             sharedActivityThreadHandlerProxy = handlerHolder.current(),
-            activityStartIntentDelegate = router.createStartActivityDelegate(),
+            activityStartIntentDelegate = createGuardedStartActivityDelegate(router),
             activityServiceIntentDelegate = router.createServiceIntentDelegate(),
             virtualPackageDelegate = virtualDelegate,
             contentProviderResolutionDelegate = router.createContentProviderResolutionDelegate(),
@@ -200,6 +200,19 @@ class DefaultBinderProxyBootstrapStep(
             guestClassLoader?.let { loader -> runCatching { target.setExtrasClassLoader(loader) } }
         }
         return target
+    }
+
+    private fun createGuardedStartActivityDelegate(
+        router: GuestSlotProcessRouter,
+    ): com.modlab.sandbox.engine.binder.proxies.ActivityStartIntentDelegate {
+        val inner = router.createStartActivityDelegate()
+        return com.modlab.sandbox.engine.binder.proxies.ActivityStartIntentDelegate { methodName, intent ->
+            val rewritten = inner.rewriteStartIntent(methodName, intent)
+            if (rewritten != null && handlerHolder.current()?.ensureFrontmostCallback() == true) {
+                logger.i(TAG, "Re-seated displaced ActivityThread.mH.mCallback before $methodName")
+            }
+            rewritten
+        }
     }
 
     private fun createLaunchCallback(virtualDelegate: SandboxVirtualPackageDelegate): ActivityLaunchCallback =

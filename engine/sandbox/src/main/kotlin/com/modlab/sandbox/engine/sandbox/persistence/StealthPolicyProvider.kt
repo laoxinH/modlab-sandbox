@@ -12,4 +12,6 @@ fun interface StealthPolicyProvider {
 
     suspend fun getStealthPolicyForApp(packageName: String, userId: Int = VirtualApp.DEFAULT_USER_ID): StealthPolicy =
         getStealthPolicy()
+
+    suspend fun isNativeIoDebugLogEnabled(): Boolean = false
 }

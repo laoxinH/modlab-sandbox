@@ -8,8 +8,10 @@
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <dirent.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <unistd.h>
@@ -272,7 +274,17 @@ char* HookRealpath(const char* path, char* resolved_path) {
     PltCallScope scope(__builtin_return_address(0));
     ResolvedPath resolved;
     const char* target = GetPathRedirector().Redirect(path, resolved);
-    return CallOriginal(&HookRealpath, target, resolved_path);
+    char* result = CallOriginal(&HookRealpath, target, resolved_path);
+    if (result != nullptr && GetProcVirtualizer().IsEnabled()) {
+        const size_t orig_len = std::strlen(result);
+        const size_t max_len = (resolved_path != nullptr) ? (PATH_MAX - 1) : orig_len;
+        const ssize_t new_len = GetProcVirtualizer().RewriteReadlinkResult(
+            nullptr, result, max_len, static_cast<ssize_t>(orig_len));
+        if (new_len >= 0 && static_cast<size_t>(new_len) <= max_len) {
+            result[new_len] = '\0';
+        }
+    }
+    return result;
 }
 
 int HookMkdir(const char* path, mode_t mode) {

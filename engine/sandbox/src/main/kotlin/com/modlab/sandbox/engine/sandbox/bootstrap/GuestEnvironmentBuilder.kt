@@ -168,7 +168,17 @@ class DefaultGuestEnvironmentBuilder(
             processName = request.resolvedProcessName
         }
 
-        val dexPath = record.allApkPaths().joinToString(separator = File.pathSeparator)
+        record.allApkPaths()
+            .filter { it.isNotBlank() }
+            .forEach { path -> File(path).takeIf(File::isFile)?.setReadOnly() }
+        val dexPath = if (request.stealthPolicy.isCodePathSpoofingActive) {
+            buildList {
+                appInfo.sourceDir?.takeIf { it.isNotBlank() }?.let(::add)
+                appInfo.splitSourceDirs?.filter { it.isNotBlank() }?.let(::addAll)
+            }.ifEmpty { record.allApkPaths() }.joinToString(separator = File.pathSeparator)
+        } else {
+            record.allApkPaths().joinToString(separator = File.pathSeparator)
+        }
         val parentLoader = hostContext.classLoader?.parent ?: ClassLoader.getSystemClassLoader()
         val baseClassLoader = frameworkBridge.createClassLoader(dexPath, record.nativeLibDir, parentLoader)
         val factory = instantiateAppComponentFactory(record.appComponentFactory, baseClassLoader)

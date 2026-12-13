@@ -156,6 +156,8 @@ class SandboxVirtualPackageStealthTest {
         assertArrayEquals(arrayOf("$expectedAppDir/split_config.arm64_v8a.apk"), appInfo.splitSourceDirs)
         assertArrayEquals(arrayOf("$expectedAppDir/split_config.arm64_v8a.apk"), appInfo.splitPublicSourceDirs)
         assertEquals(expectedLib, appInfo.nativeLibraryDir)
+        assertEquals("/data/user/0/${record.packageName}", appInfo.dataDir)
+        assertEquals("/data/user_de/0/${record.packageName}", appInfo.deviceProtectedDataDir)
         assertEquals(
             "$SANDBOX_ROOT/users/0/app/com.example.guest/base.apk",
             record.baseApkPath,
@@ -224,6 +226,54 @@ class SandboxVirtualPackageStealthTest {
             assertEquals(record.baseApkPath, appInfo.sourceDir)
             assertEquals(record.nativeLibDir, appInfo.nativeLibraryDir)
         }
+
+    @Test
+    fun `DefaultGuestEnvironmentBuilder passes virtual dexPath when code-path spoofing is enabled`() = runTest {
+        val store = VirtualPackageStore()
+        val record = sampleRecord()
+        store.put(record)
+        var capturedDexPath = ""
+        val bridge = object : com.modlab.sandbox.engine.sandbox.bootstrap.GuestFrameworkBridge {
+            override fun createClassLoader(dexPath: String, nativeLibDir: String, parent: ClassLoader): ClassLoader {
+                capturedDexPath = dexPath
+                return parent
+            }
+
+            override fun createLoadedApk(
+                applicationInfo: android.content.pm.ApplicationInfo,
+                classLoader: ClassLoader,
+            ): com.modlab.sandbox.core.error.AppResult<Any?> = com.modlab.sandbox.core.error.AppResult.Success(null)
+
+            override fun createIsolatedContext(
+                loadedApk: Any?,
+                hostContext: android.content.Context,
+            ): com.modlab.sandbox.core.error.AppResult<android.content.Context> =
+                com.modlab.sandbox.core.error.AppResult.Success(hostContext)
+        }
+        val hostContext = io.mockk.mockk<android.content.Context>(relaxed = true)
+        io.mockk.every { hostContext.packageName } returns "com.modlab.sandbox"
+        io.mockk.every { hostContext.classLoader } returns ClassLoader.getSystemClassLoader()
+        val builder = com.modlab.sandbox.engine.sandbox.bootstrap.DefaultGuestEnvironmentBuilder(
+            hostContext = hostContext,
+            packageStore = store,
+            componentResolver = VirtualComponentResolver(store),
+            frameworkBridge = bridge,
+        )
+        val request = com.modlab.sandbox.engine.sandbox.bootstrap.GuestBootstrapRequest(
+            hostPackageName = "com.modlab.sandbox",
+            packageRecord = record,
+            slotIndex = 0,
+            sandboxRoot = SANDBOX_ROOT,
+            stealthPolicy = StealthPolicy(enabled = true, spoofProcessAndCodePath = true),
+        )
+
+        val result = builder.buildEnvironment(request)
+
+        assertTrue(result is com.modlab.sandbox.core.error.AppResult.Success)
+        assertTrue(capturedDexPath.contains("/data/app/~~virtual==/com.example.guest-u0/base.apk"))
+        assertTrue(capturedDexPath.contains("/data/app/~~virtual==/com.example.guest-u0/split_config.arm64_v8a.apk"))
+        assertFalse(capturedDexPath.contains("com.modlab.sandbox"))
+    }
 
     private fun sampleRecord(): VirtualPackageRecord = VirtualPackageRecord(
         packageName = "com.example.guest",

@@ -220,6 +220,40 @@ class ActivityThreadHandlerProxyTest {
         assertSame(sharedProxy, adapter.installedCallback)
     }
 
+    @Test
+    fun `ensureFrontmostCallback re-seats proxy when guest SDK overwrites mH mCallback`() {
+        val handler = mockk<Handler>()
+        val targetIntent = mockk<Intent>(relaxed = true)
+        val launchItem = FakeLaunchItem(intent = mockk(relaxed = true), info = null, token = null)
+        val adapter = FakeHandlerAdapter(handlerResult = AppResult.Success(handler))
+        val proxy = ActivityThreadHandlerProxy(
+            binderContext = context,
+            handlerAdapter = adapter,
+            initialCallback = ActivityLaunchCallback {
+                LaunchActivityResolution.Rewrite(targetIntent = targetIntent, targetActivityInfo = null)
+            },
+        )
+        assertInstanceOf(BinderHookResult.Installed::class.java, proxy.install())
+        assertFalse(proxy.ensureFrontmostCallback())
+
+        // Simulate a guest SDK hijacking ActivityThread.mH.mCallback with a wrapper that calls our proxy back.
+        var guestCallbackInvoked = 0
+        val hijacker = Handler.Callback { msg ->
+            guestCallbackInvoked++
+            proxy.handleMessage(msg)
+            true
+        }
+        adapter.installedCallback = hijacker
+
+        assertTrue(proxy.ensureFrontmostCallback())
+        assertSame(proxy, adapter.installedCallback)
+
+        val handled = proxy.handleMessage(mockMessage(what = 159, obj = FakeClientTransaction(launchItem)))
+        assertTrue(handled)
+        assertSame(targetIntent, launchItem.intent)
+        assertEquals(1, guestCallbackInvoked)
+    }
+
     private fun mockMessage(what: Int, obj: Any?): Message {
         val msg = mockk<Message>(relaxed = true)
         msg.what = what

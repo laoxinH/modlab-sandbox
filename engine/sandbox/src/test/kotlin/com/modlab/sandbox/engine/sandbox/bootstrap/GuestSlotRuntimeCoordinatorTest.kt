@@ -105,6 +105,7 @@ class GuestSlotRuntimeCoordinatorTest {
         val store = VirtualPackageStore()
         val handlerProxy = mockk<ActivityThreadHandlerProxy>()
         every { handlerProxy.install() } returns BinderHookResult.Installed("activity_thread_h")
+        every { handlerProxy.ensureFrontmostCallback() } returns false
         val coordinator = GuestSlotRuntimeCoordinator(
             hostPackageName = "com.modlab.sandbox",
             hiddenApiStep = HiddenApiExemptionStep { AppResult.Success(Unit) },
@@ -200,6 +201,7 @@ class GuestSlotRuntimeCoordinatorTest {
         val store = VirtualPackageStore()
         val handlerProxy = mockk<ActivityThreadHandlerProxy>()
         every { handlerProxy.install() } returns BinderHookResult.Installed("activity_thread_h")
+        every { handlerProxy.ensureFrontmostCallback() } returns false
         return GuestSlotRuntimeCoordinator(
             hostPackageName = "com.modlab.sandbox",
             hiddenApiStep = HiddenApiExemptionStep { AppResult.Success(Unit) },

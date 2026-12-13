@@ -1,5 +1,6 @@
 #include "dlopen_plt_monitor.h"
 
+#include "path_redirector.h"
 #include "proc_maps_protector.h"
 
 #include <android/dlext.h>
@@ -191,37 +192,47 @@ void NotifyLibraryLoaded(const char* filename, int flags, void* handle) noexcept
     cb();
 }
 
+const char* RedirectDlopenPath(const char* filename, ResolvedPath& resolved) noexcept {
+    return (filename != nullptr && filename[0] == '/') ? GetPathRedirector().Redirect(filename, resolved) : filename;
+}
+
 void* HookDlopen(const char* filename, int flags) {
     const void* caller = StripPacFromReturnAddress(__builtin_return_address(0));
+    ResolvedPath resolved;
+    const char* target = RedirectDlopenPath(filename, resolved);
     void* handle = nullptr;
     if (auto* loader_fn = reinterpret_cast<LoaderDlopenFn>(g_orig_loader_dlopen.load(std::memory_order_acquire))) {
-        handle = loader_fn(filename, flags, caller);
+        handle = loader_fn(target, flags, caller);
     } else if (auto* orig_fn = reinterpret_cast<DlopenFn>(g_orig_dlopen.load(std::memory_order_acquire))) {
-        handle = orig_fn(filename, flags);
+        handle = orig_fn(target, flags);
     }
-    NotifyLibraryLoaded(filename, flags, handle);
+    NotifyLibraryLoaded(target, flags, handle);
     return handle;
 }
 
 void* HookAndroidDlopenExt(const char* filename, int flags, const android_dlextinfo* extinfo) {
     const void* caller = StripPacFromReturnAddress(__builtin_return_address(0));
+    ResolvedPath resolved;
+    const char* target = RedirectDlopenPath(filename, resolved);
     void* handle = nullptr;
     if (auto* loader_fn = reinterpret_cast<LoaderAndroidDlopenExtFn>(
             g_orig_loader_android_dlopen_ext.load(std::memory_order_acquire))) {
-        handle = loader_fn(filename, flags, extinfo, caller);
+        handle = loader_fn(target, flags, extinfo, caller);
     } else if (auto* orig_fn =
                    reinterpret_cast<AndroidDlopenExtFn>(g_orig_android_dlopen_ext.load(std::memory_order_acquire))) {
-        handle = orig_fn(filename, flags, extinfo);
+        handle = orig_fn(target, flags, extinfo);
     }
-    NotifyLibraryLoaded(filename, flags, handle);
+    NotifyLibraryLoaded(target, flags, handle);
     return handle;
 }
 
 void* HookLoaderDlopen(const char* filename, int flags, const void* caller_addr) {
     auto* orig_fn = reinterpret_cast<LoaderDlopenFn>(g_orig_loader_dlopen.load(std::memory_order_acquire));
     const void* caller = caller_addr != nullptr ? StripPacFromReturnAddress(caller_addr) : nullptr;
-    void* handle = orig_fn != nullptr ? orig_fn(filename, flags, caller) : nullptr;
-    NotifyLibraryLoaded(filename, flags, handle);
+    ResolvedPath resolved;
+    const char* target = RedirectDlopenPath(filename, resolved);
+    void* handle = orig_fn != nullptr ? orig_fn(target, flags, caller) : nullptr;
+    NotifyLibraryLoaded(target, flags, handle);
     return handle;
 }
 
@@ -233,8 +244,10 @@ void* HookLoaderAndroidDlopenExt(
     auto* orig_fn = reinterpret_cast<LoaderAndroidDlopenExtFn>(
         g_orig_loader_android_dlopen_ext.load(std::memory_order_acquire));
     const void* caller = caller_addr != nullptr ? StripPacFromReturnAddress(caller_addr) : nullptr;
-    void* handle = orig_fn != nullptr ? orig_fn(filename, flags, extinfo, caller) : nullptr;
-    NotifyLibraryLoaded(filename, flags, handle);
+    ResolvedPath resolved;
+    const char* target = RedirectDlopenPath(filename, resolved);
+    void* handle = orig_fn != nullptr ? orig_fn(target, flags, extinfo, caller) : nullptr;
+    NotifyLibraryLoaded(target, flags, handle);
     return handle;
 }
 
@@ -264,25 +277,16 @@ const char* ResolveSymbolIfUnset(
 }
 
 void BuildMonitorEntries(std::vector<GotHookEntry>& out) noexcept {
+    constexpr auto kFilter = &DlopenPltMonitor::ShouldMonitorLibrary;
     const GotHookEntry kEntries[] = {
-        {"dlopen", reinterpret_cast<void*>(&HookDlopen), &g_orig_dlopen, &DlopenPltMonitor::ShouldMonitorLibrary},
-        {"android_dlopen_ext",
-         reinterpret_cast<void*>(&HookAndroidDlopenExt),
-         &g_orig_android_dlopen_ext,
-         &DlopenPltMonitor::ShouldMonitorLibrary},
-        {"__loader_dlopen",
-         reinterpret_cast<void*>(&HookLoaderDlopen),
-         &g_orig_loader_dlopen,
-         &DlopenPltMonitor::ShouldMonitorLibrary},
-        {"__loader_android_dlopen_ext",
-         reinterpret_cast<void*>(&HookLoaderAndroidDlopenExt),
-         &g_orig_loader_android_dlopen_ext,
-         &DlopenPltMonitor::ShouldMonitorLibrary},
+        {"dlopen", reinterpret_cast<void*>(&HookDlopen), &g_orig_dlopen, kFilter},
+        {"android_dlopen_ext", reinterpret_cast<void*>(&HookAndroidDlopenExt), &g_orig_android_dlopen_ext, kFilter},
+        {"__loader_dlopen", reinterpret_cast<void*>(&HookLoaderDlopen), &g_orig_loader_dlopen, kFilter},
+        {"__loader_android_dlopen_ext", reinterpret_cast<void*>(&HookLoaderAndroidDlopenExt),
+         &g_orig_loader_android_dlopen_ext, kFilter},
     };
     try {
-        for (const auto& entry : kEntries) {
-            out.push_back(entry);
-        }
+        out.insert(out.end(), std::begin(kEntries), std::end(kEntries));
     } catch (...) {
         // Best effort under OOM.
     }
@@ -299,16 +303,8 @@ bool DlopenPltMonitor::ShouldMonitorLibrary(const char* library_path) noexcept {
         return false;
     }
     static constexpr std::string_view kExcludedLibs[] = {
-        "libmodlab_io.so",
-        "libmodlab_xposed.so",
-        "libbytehook.so",
-        "libshadowhook.so",
-        "libshadowhook_nothing.so",
-        "liblsplant.so",
-        "libxdl.so",
-        "libc.so",
-        "libdl.so",
-        "libm.so",
+        "libmodlab_io.so", "libmodlab_xposed.so", "libbytehook.so", "libshadowhook.so",
+        "libshadowhook_nothing.so", "liblsplant.so", "libxdl.so", "libc.so", "libdl.so", "libm.so",
     };
     for (const auto& soname : kExcludedLibs) {
         if (MatchesLibraryName(view, soname)) {

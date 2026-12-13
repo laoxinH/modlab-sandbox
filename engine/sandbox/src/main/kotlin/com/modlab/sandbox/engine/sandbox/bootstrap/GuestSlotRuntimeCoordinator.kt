@@ -1,5 +1,6 @@
 package com.modlab.sandbox.engine.sandbox.bootstrap
 
+import android.app.Activity
 import android.content.pm.ActivityInfo
 import android.os.Process
 import com.modlab.sandbox.core.common.logging.ModLabLogger
@@ -111,31 +112,26 @@ class GuestSlotRuntimeCoordinator(
         }
 
         StubRuntimeHooks.lifecycleHook = object : StubLifecycleHook {
-            override fun onStubComponentCreated(componentKind: String, slotIndex: Int, component: Any) {
-                this@GuestSlotRuntimeCoordinator.onStubComponentCreated(
-                    componentKind,
-                    if (slotIndex >= 0) slotIndex else activeSlotIndex,
-                )
-            }
+            override fun onStubComponentCreated(componentKind: String, slotIndex: Int, component: Any) =
+                this@GuestSlotRuntimeCoordinator.onStubComponentCreated(componentKind, resolveSlot(slotIndex))
 
-            override fun onStubTaskRemoved(slotIndex: Int) {
-                this@GuestSlotRuntimeCoordinator.onStubTaskRemoved(if (slotIndex >= 0) slotIndex else activeSlotIndex)
-            }
-
-            override fun onStubActivityFinished(slotIndex: Int) {
-                this@GuestSlotRuntimeCoordinator.onStubActivityFinished(
-                    if (slotIndex >= 0) slotIndex else activeSlotIndex,
+            override fun onStubActivityUnexpectedlyCreated(slotIndex: Int, activity: Activity): Boolean =
+                StubActivityRecoveryHelper.recoverIfStubBypassed(
+                    resolveSlot(slotIndex),
+                    activity,
+                    intentRewriter,
+                    handlerHolder,
+                    logger,
                 )
-            }
 
-            override fun onGuestFirstFrameRendered(slotIndex: Int, packageName: String, userId: Int) {
-                reportLaunchStageAsync(
-                    slotIndex = if (slotIndex >= 0) slotIndex else activeSlotIndex,
-                    packageName = packageName,
-                    userId = userId,
-                    stage = LaunchStage.FIRST_FRAME_RENDERED,
-                )
-            }
+            override fun onStubTaskRemoved(slotIndex: Int) =
+                this@GuestSlotRuntimeCoordinator.onStubTaskRemoved(resolveSlot(slotIndex))
+
+            override fun onStubActivityFinished(slotIndex: Int) =
+                this@GuestSlotRuntimeCoordinator.onStubActivityFinished(resolveSlot(slotIndex))
+
+            override fun onGuestFirstFrameRendered(slotIndex: Int, packageName: String, userId: Int) =
+                reportLaunchStageAsync(resolveSlot(slotIndex), packageName, userId, LaunchStage.FIRST_FRAME_RENDERED)
         }
         StubRuntimeHooks.serviceDispatcher = VirtualActiveServices(
             intentRewriter = intentRewriter,
@@ -313,6 +309,9 @@ class GuestSlotRuntimeCoordinator(
             is AppResult.Success -> {
                 val report = reportResult.data
                 bootstrappedReport = report
+                if (handlerHolder.current()?.ensureFrontmostCallback() == true) {
+                    logger.i(TAG, "Re-seated displaced ActivityThread.mH.mCallback after guest Application.onCreate")
+                }
                 reportHeartbeatSafe(report.slotIndex, report.packageName, report.userId)
                 reportTelemetrySafe(report)
                 AppResult.Success(report)
@@ -362,6 +361,8 @@ class GuestSlotRuntimeCoordinator(
         logger.i(TAG, "Last guest activity finished; reporting slot exit", mapOf("slot" to slotIndex.toString()))
         reportSlotExitedSafe(slotIndex)
     }
+
+    private fun resolveSlot(slotIndex: Int): Int = if (slotIndex >= 0) slotIndex else activeSlotIndex
 
     private fun reportSlotExitedSafe(slotIndex: Int) {
         val result = controlChannel.reportSlotExited(slotIndex)

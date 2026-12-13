@@ -1,3 +1,4 @@
+#include "dl_stealth_hooks.h"
 #include "dlopen_plt_monitor.h"
 #include "elf_got_patcher.h"
 #include "plt_hook_backend.h"
@@ -183,7 +184,7 @@ private:
         std::vector<GotHookEntry> entries;
         const std::size_t count = record_count_.load(std::memory_order_acquire);
         try {
-            entries.reserve(count + 4);
+            entries.reserve(count + 6);
             for (std::size_t i = 0; i < count; ++i) {
                 if (records_[i].active.load(std::memory_order_acquire)) {
                     entries.push_back(GotHookEntry{
@@ -198,6 +199,7 @@ private:
         }
 
         dlopen_monitor_.AppendMonitorEntries(entries);
+        AppendDlStealthHookEntries(entries);
         if (entries.empty()) {
             return 0;
         }

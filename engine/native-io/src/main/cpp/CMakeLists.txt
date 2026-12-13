@@ -27,6 +27,8 @@ if(MODLAB_PLT_BACKEND STREQUAL "BYTEHOOK")
 elseif(MODLAB_PLT_BACKEND STREQUAL "LSPLT")
     list(APPEND MODLAB_IO_SOURCES
         lsplt_backend.cpp
+        dl_stealth_hooks.cpp
+        elf_android_rela.cpp
         elf_got_patcher.cpp
         proc_maps_protector.cpp
         dlopen_plt_monitor.cpp

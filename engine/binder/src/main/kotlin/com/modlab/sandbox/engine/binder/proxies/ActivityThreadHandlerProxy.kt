@@ -252,6 +252,29 @@ class ActivityThreadHandlerProxy(
         is AppResult.Success -> installOnHandler(handlerResult.data)
     }
 
+    /**
+     * Ensures this proxy remains at the front of `ActivityThread.mH.mCallback` if guest code or
+     * third-party SDKs replaced `mCallback` after bootstrap (e.g. crash-protection hooks).
+     *
+     * @return `true` if `mCallback` had been displaced and was re-seated; `false` otherwise.
+     */
+    fun ensureFrontmostCallback(): Boolean {
+        val handler = hookedHandler
+            ?: (handlerAdapter.resolveMainHandler() as? AppResult.Success)?.data
+            ?: return false
+        val current = (handlerAdapter.getHandlerCallback(handler) as? AppResult.Success)?.data
+        if (current === this) return false
+        previousCallback = current
+        return when (handlerAdapter.setHandlerCallback(handler, this)) {
+            is AppResult.Success -> {
+                hookedHandler = handler
+                true
+            }
+
+            is AppResult.Failure -> false
+        }
+    }
+
     private fun installOnHandler(handler: Handler): BinderHookResult =
         if (state == BinderProxyState.INSTALLED && hookedHandler === handler) {
             BinderHookResult.Installed(serviceName)

@@ -16,6 +16,8 @@ import java.util.concurrent.TimeUnit
 fun interface StubLifecycleHook {
     fun onStubComponentCreated(componentKind: String, slotIndex: Int, component: Any)
 
+    fun onStubActivityUnexpectedlyCreated(slotIndex: Int, activity: Activity): Boolean = false
+
     fun onStubTaskRemoved(slotIndex: Int) = Unit
 
     fun onStubActivityFinished(slotIndex: Int) = Unit
@@ -119,6 +121,9 @@ open class StubActivity : Activity() {
         if (breakerCallback != null) {
             finishAndRemoveTask()
             breakerCallback()
+            return
+        }
+        if (StubRuntimeHooks.lifecycleHook?.onStubActivityUnexpectedlyCreated(slotIndex, this) == true) {
             return
         }
         StubRuntimeHooks.lifecycleHook?.onStubComponentCreated(KIND_ACTIVITY, slotIndex, this)

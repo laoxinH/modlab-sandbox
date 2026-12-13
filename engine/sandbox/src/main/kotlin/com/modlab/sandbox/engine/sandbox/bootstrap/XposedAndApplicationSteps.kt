@@ -128,11 +128,17 @@ class DefaultGuestApplicationLauncher(
             )
         },
     ) {
+        executeApplicationStartup(request, environment)
+    }
+
+    private fun executeApplicationStartup(
+        request: GuestBootstrapRequest,
+        environment: GuestEnvironment,
+    ): GuestApplicationSession {
         val application = createGuestApplication(environment)
         val guestProviders = buildProviderInfos(environment, request.resolvedProcessName)
         // Follow exact AOSP LoadedApk.makeApplicationInner / handleBindApplication order:
-        // 1) Sync mBoundApplication.providers to guest providers before attachBaseContext so
-        //    wrappers that defer provider installation see guest providers (never host stubs);
+        // 1) Sync mBoundApplication.providers to guest providers before attachBaseContext;
         // 2) Clear mInitialApplication & run Application.attach(guestContext);
         // 3) Bind LoadedApk.mApplication & ActivityThread.mInitialApplication (preserving swaps);
         // 4) Install remaining mBoundApplication.providers and dispatch callApplicationOnCreate.
@@ -169,8 +175,12 @@ class DefaultGuestApplicationLauncher(
         xposedServiceHandshakeInjector?.injectIfDeclared(request, environment)
         onBeforeApplicationCreate(request, environment)
         callApplicationOnCreate(activeApplication)
+        val postCreateInitial = stateBinder.currentInitialApplication()
         onApplicationReady()
-        GuestApplicationSession(application = activeApplication, installedProviderCount = providerCount)
+        return GuestApplicationSession(
+            application = postCreateInitial ?: activeApplication,
+            installedProviderCount = providerCount,
+        )
     }
 
     private fun isDeferredByWrapper(

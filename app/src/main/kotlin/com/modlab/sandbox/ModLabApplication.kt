@@ -62,6 +62,7 @@ class ModLabApplication : Application() {
         ApplicationProcessRouter.onCreate(
             role = processRole,
             onHostMain = {
+                runCatching { externalCacheDir?.mkdirs() }
                 SandboxHostBridgeRegistry.activeBridge = hostIpcBridge.get()
                 logger.i(TAG, "Host main process initialized and IPC bridge registered")
             },

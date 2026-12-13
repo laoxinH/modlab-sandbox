@@ -208,6 +208,8 @@ bool ProcessProcLine(
             }
         } else if (len >= 11 && std::memcmp(line, "NoNewPrivs:", 11) == 0) {
             if (!WriteAllSyscall(vfd, "NoNewPrivs:\t0", 13)) return false;
+        } else if (len >= 16 && std::memcmp(line, "Seccomp_filters:", 16) == 0) {
+            if (!WriteAllSyscall(vfd, "Seccomp_filters:\t1", 18)) return false;
         } else if (!WriteAllSyscall(vfd, line, len)) {
             return false;
         }

@@ -92,8 +92,25 @@ internal class ContentProviderColdStartHelper(
     private fun inspectProviderField(holder: Any): ProviderFieldState =
         when (val result = BinderReflection.getFieldValue(holder, holder.javaClass, PROVIDER_FIELD, serviceName)) {
             is AppResult.Failure -> ProviderFieldState.UNAVAILABLE
-            is AppResult.Success -> if (result.data != null) ProviderFieldState.READY else ProviderFieldState.PENDING
+
+            is AppResult.Success -> when {
+                result.data != null -> ProviderFieldState.READY
+                isLocalInProcessHolder(holder) -> ProviderFieldState.READY
+                else -> ProviderFieldState.PENDING
+            }
         }
+
+    /**
+     * Android AMS intentionally returns `provider == null` with `noReleaseNeeded == true` and
+     * `connection == null` when the requested provider belongs to the caller's own process so
+     * `ActivityThread.installProvider` can instantiate it locally. Do not block-poll for those.
+     */
+    private fun isLocalInProcessHolder(holder: Any): Boolean {
+        val noRelease = BinderReflection.getFieldValue(holder, holder.javaClass, NO_RELEASE_FIELD, serviceName)
+        if ((noRelease as? AppResult.Success)?.data == true) return true
+        val conn = BinderReflection.getFieldValue(holder, holder.javaClass, CONNECTION_FIELD, serviceName)
+        return conn is AppResult.Success && conn.data == null
+    }
 
     private fun sleepInterruptSafely(durationMs: Long): InterruptedException? = try {
         config.sleepMs(durationMs)
@@ -152,6 +169,7 @@ internal class ContentProviderColdStartHelper(
     companion object {
         private const val PROVIDER_FIELD = "provider"
         private const val CONNECTION_FIELD = "connection"
+        private const val NO_RELEASE_FIELD = "noReleaseNeeded"
         private const val REMOVE_CONTENT_PROVIDER_METHOD = "removeContentProvider"
         private val REMOVE_CONTENT_PROVIDER_PARAMS: Array<Class<*>> = arrayOf(
             IBinder::class.java,

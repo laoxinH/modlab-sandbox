@@ -86,6 +86,60 @@ void RecordEventAsyncSafe(std::int32_t nr, const char* path, std::uint8_t flags)
 
 #if defined(__aarch64__)
 
+void ResolveFdPathLocalAsyncSafe(int fd, char* out_buf, std::size_t out_cap) noexcept {
+    if (out_buf == nullptr || out_cap == 0) return;
+    out_buf[0] = '\0';
+    if (fd < 0) return;
+    char link_path[48] = "/proc/self/fd/";
+    std::size_t pos = 14;
+    char digits[16];
+    std::size_t n_digits = 0;
+    unsigned int v = static_cast<unsigned int>(fd);
+    do {
+        digits[n_digits++] = static_cast<char>('0' + (v % 10U));
+        v /= 10U;
+    } while (v > 0 && n_digits < sizeof(digits));
+    while (n_digits > 0 && pos + 1 < sizeof(link_path)) {
+        link_path[pos++] = digits[--n_digits];
+    }
+    link_path[pos] = '\0';
+    const long n = modlab_raw_syscall6(
+        __NR_readlinkat, AT_FDCWD, reinterpret_cast<long>(link_path),
+        reinterpret_cast<long>(out_buf), static_cast<long>(out_cap - 1), 0, 0);
+    if (n > 0 && static_cast<std::size_t>(n) < out_cap) {
+        out_buf[n] = '\0';
+    } else {
+        out_buf[0] = '\0';
+    }
+}
+
+const char* ResolveRelativePathAsyncSafe(
+    int dirfd,
+    const char* raw_path,
+    char* out_buf,
+    std::size_t out_cap) noexcept {
+    if (raw_path == nullptr || raw_path[0] == '/' || dirfd == AT_FDCWD || dirfd < 0) {
+        return raw_path;
+    }
+    char dir_path[512];
+    ResolveFdPathLocalAsyncSafe(dirfd, dir_path, sizeof(dir_path));
+    if (dir_path[0] != '/') {
+        return raw_path;
+    }
+    const std::size_t dlen = std::strlen(dir_path);
+    const std::size_t rlen = std::strlen(raw_path);
+    if (dlen + 1 + rlen >= out_cap) {
+        return raw_path;
+    }
+    std::memcpy(out_buf, dir_path, dlen);
+    std::size_t pos = dlen;
+    if (pos == 0 || out_buf[pos - 1] != '/') {
+        out_buf[pos++] = '/';
+    }
+    std::memcpy(out_buf + pos, raw_path, rlen + 1);
+    return out_buf;
+}
+
 void HandleOpenatAsyncSafe(
     const SeccompFlatSnapshot& snap,
     std::uint64_t* regs) noexcept {
@@ -94,32 +148,37 @@ void HandleOpenatAsyncSafe(
     const long flags = static_cast<long>(regs[2]);
     const long mode = static_cast<long>(regs[3]);
 
+    char abs_buf[1024];
+    const char* lookup_path = ResolveRelativePathAsyncSafe(dirfd, raw_path, abs_buf, sizeof(abs_buf));
+    const int match_dirfd = (lookup_path != raw_path) ? AT_FDCWD : dirfd;
+
     SeccompProcKind proc_kind = SeccompProcKind::kNone;
-    if (MatchProcPathAsyncSafe(snap, dirfd, raw_path, proc_kind)) {
+    if (MatchProcPathAsyncSafe(snap, match_dirfd, lookup_path, proc_kind)) {
         int result_fd = -1;
         if (proc_kind == SeccompProcKind::kCmdline) {
             result_fd = VirtualizeProcFdAsyncSafe(snap, -1, proc_kind);
         } else {
             const long real_fd = modlab_raw_syscall6(
-                __NR_openat, dirfd, reinterpret_cast<long>(raw_path), flags, mode, 0, 0);
+                __NR_openat, match_dirfd, reinterpret_cast<long>(lookup_path), flags, mode, 0, 0);
             result_fd = real_fd >= 0 ? VirtualizeProcFdAsyncSafe(snap, static_cast<int>(real_fd), proc_kind)
                                      : static_cast<int>(real_fd);
         }
         g_proc_virt_count.fetch_add(1, std::memory_order_relaxed);
-        RecordEventAsyncSafe(__NR_openat, raw_path, 0x02U);
+        RecordEventAsyncSafe(__NR_openat, lookup_path, 0x02U);
         regs[0] = static_cast<std::uint64_t>(static_cast<std::int64_t>(result_fd));
         return;
     }
 
     char redirected[1024];
-    const bool did_redirect = RedirectPathAsyncSafe(snap, raw_path, redirected, sizeof(redirected));
+    const bool did_redirect = RedirectPathAsyncSafe(snap, lookup_path, redirected, sizeof(redirected));
     const char* effective = did_redirect ? redirected : raw_path;
+    const long effective_dirfd = did_redirect ? AT_FDCWD : static_cast<long>(dirfd);
     if (did_redirect) {
         g_redirect_count.fetch_add(1, std::memory_order_relaxed);
     }
-    RecordEventAsyncSafe(__NR_openat, raw_path, did_redirect ? 0x01U : 0x00U);
+    RecordEventAsyncSafe(__NR_openat, lookup_path, did_redirect ? 0x01U : 0x00U);
     const long rc = modlab_raw_syscall6(
-        __NR_openat, dirfd, reinterpret_cast<long>(effective), flags, mode, 0, 0);
+        __NR_openat, effective_dirfd, reinterpret_cast<long>(effective), flags, mode, 0, 0);
     regs[0] = static_cast<std::uint64_t>(rc);
 }
 
@@ -157,17 +216,21 @@ void HandlePathAtSyscallAsyncSafe(
     const SeccompFlatSnapshot& snap,
     long nr,
     std::uint64_t* regs) noexcept {
+    const int dirfd = static_cast<int>(static_cast<std::int64_t>(regs[0]));
     const char* raw_path = reinterpret_cast<const char*>(regs[1]);
+    char abs_buf[1024];
+    const char* lookup_path = ResolveRelativePathAsyncSafe(dirfd, raw_path, abs_buf, sizeof(abs_buf));
     char redirected[1024];
-    const bool did_redirect = RedirectPathAsyncSafe(snap, raw_path, redirected, sizeof(redirected));
+    const bool did_redirect = RedirectPathAsyncSafe(snap, lookup_path, redirected, sizeof(redirected));
     const char* effective = did_redirect ? redirected : raw_path;
+    const long effective_dirfd = did_redirect ? AT_FDCWD : static_cast<long>(regs[0]);
     if (did_redirect) {
         g_redirect_count.fetch_add(1, std::memory_order_relaxed);
     }
-    RecordEventAsyncSafe(static_cast<std::int32_t>(nr), raw_path, did_redirect ? 0x01U : 0x00U);
+    RecordEventAsyncSafe(static_cast<std::int32_t>(nr), lookup_path, did_redirect ? 0x01U : 0x00U);
     const long rc = modlab_raw_syscall6(
         nr,
-        static_cast<long>(regs[0]),
+        effective_dirfd,
         reinterpret_cast<long>(effective),
         static_cast<long>(regs[2]),
         static_cast<long>(regs[3]),

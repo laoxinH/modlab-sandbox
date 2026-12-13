@@ -89,6 +89,20 @@ class AndroidActivityThreadBindingAdapter(private val reflector: HiddenApiReflec
         writeFieldIfPresent(boundApp, "info", loadedApk)
         writeFieldIfPresent(boundApp, "appInfo", applicationInfo)
         writeFieldIfPresent(boundApp, "processName", processName)
+        updateRuntimeProcessName(processName)
+    }
+
+    internal fun updateRuntimeProcessName(processName: String, processClassName: String = PROCESS_CLASS) {
+        if (processName.isBlank()) return
+        val processClass = (reflector.findClass(processClassName) as? AppResult.Success)?.data ?: return
+        val setArgV0 = (reflector.findMethod(processClass, "setArgV0", String::class.java) as? AppResult.Success)?.data
+        if (setArgV0 != null) {
+            reflector.invokeMethod(setArgV0, null, processName)
+        }
+        val processNameField = (reflector.findField(processClass, "sProcessName") as? AppResult.Success)?.data
+        if (processNameField != null) {
+            reflector.setFieldValue(processNameField, null, processName)
+        }
     }
 
     override fun updateBoundApplicationProviders(providers: List<ProviderInfo>): AppResult<Unit> =
@@ -199,6 +213,7 @@ class AndroidActivityThreadBindingAdapter(private val reflector: HiddenApiReflec
         const val CODE_BIND_INITIAL_APP = "ENG_PROC_BIND_INITIAL_APP"
         const val CODE_BIND_OUTER_CTX = "ENG_PROC_BIND_OUTER_CTX"
         private const val ACTIVITY_THREAD_CLASS = "android.app.ActivityThread"
+        private const val PROCESS_CLASS = "android.os.Process"
         private const val UNKNOWN_PKG = "unknown"
     }
 }

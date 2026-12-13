@@ -249,6 +249,12 @@ class CoreDataStealthPolicyProvider @Inject constructor(
         val override = (appStealthPolicyRepository.getOverrideForApp(packageName, userId) as? AppResult.Success)?.data
         return override?.resolveEffectivePolicy(globalPolicy) ?: globalPolicy
     }
+
+    override suspend fun isNativeIoDebugLogEnabled(): Boolean =
+        when (val result = preferencesRepository.observePreferences().first()) {
+            is AppResult.Success -> result.data.nativeIoDebugLogEnabled
+            is AppResult.Failure -> false
+        }
 }
 
 @Singleton
