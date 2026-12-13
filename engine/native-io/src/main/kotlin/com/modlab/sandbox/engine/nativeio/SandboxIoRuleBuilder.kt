@@ -166,6 +166,12 @@ class SandboxIoRuleBuilder {
                     addRule("/storage/emulated/$userId/Android/data/$pkg", extData)
                     addRule("/storage/self/primary/Android/data/$pkg", extData)
                 }
+                config.guestExternalObbDir?.let { extObb ->
+                    addRule("/sdcard/Android/obb/$pkg", extObb)
+                    addRule("/storage/emulated/0/Android/obb/$pkg", extObb)
+                    addRule("/storage/emulated/$userId/Android/obb/$pkg", extObb)
+                    addRule("/storage/self/primary/Android/obb/$pkg", extObb)
+                }
             }
 
         private fun SandboxIoRuleBuilder.addProfileAndProcRules(config: SandboxIoConfig): SandboxIoRuleBuilder = apply {

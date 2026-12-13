@@ -5,7 +5,9 @@ import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.core.error.EngineError
 import com.modlab.sandbox.core.error.runCatchingResult
 import com.modlab.sandbox.core.model.VirtualApp
+import com.modlab.sandbox.engine.sandbox.bootstrap.GuestActivityOrientationPatcher
 import com.modlab.sandbox.engine.sandbox.path.SandboxPathLayout
+import com.modlab.sandbox.engine.sandbox.pkg.VirtualComponentRecord
 import java.util.concurrent.ConcurrentHashMap
 
 enum class StubComponentType {
@@ -69,6 +71,7 @@ class StubIntentRewriter(
         targetClassName: String? = null,
         userId: Int = VirtualApp.DEFAULT_USER_ID,
         isTranslucent: Boolean = false,
+        screenOrientation: Int = VirtualComponentRecord.SCREEN_ORIENTATION_UNSPECIFIED,
         stripOuterSingleTop: Boolean = false,
     ): AppResult<Intent> = rewriteComponentIntent(
         targetIntent = targetIntent,
@@ -78,6 +81,7 @@ class StubIntentRewriter(
         targetClassName = targetClassName,
         userId = userId,
         isTranslucent = isTranslucent,
+        screenOrientation = screenOrientation,
         stripOuterSingleTop = stripOuterSingleTop,
     )
 
@@ -162,7 +166,8 @@ class StubIntentRewriter(
         targetPackageName: String?,
         targetClassName: String?,
         userId: Int,
-        isTranslucent: Boolean,
+        isTranslucent: Boolean = false,
+        screenOrientation: Int = VirtualComponentRecord.SCREEN_ORIENTATION_UNSPECIFIED,
         stripOuterSingleTop: Boolean = false,
     ): AppResult<Intent> {
         val componentPair = carrier.readTargetComponent(targetIntent)
@@ -171,7 +176,7 @@ class StubIntentRewriter(
         val validationError = validateRewriteInputs(slotIndex, resolvedPkg, resolvedClass, userId)
         if (validationError != null) return AppResult.Failure(validationError)
 
-        val stubClass = resolveStubClassName(componentType, slotIndex, isTranslucent)
+        val stubClass = resolveStubClassName(componentType, slotIndex, isTranslucent, screenOrientation)
         val rawFlags = carrier.readFlags(targetIntent)
         val outerFlags = if (stripOuterSingleTop) {
             rawFlags and Intent.FLAG_ACTIVITY_SINGLE_TOP.inv()
@@ -204,18 +209,25 @@ class StubIntentRewriter(
         }
     }
 
-    private fun resolveStubClassName(componentType: StubComponentType, slotIndex: Int, isTranslucent: Boolean): String =
-        when (componentType) {
-            StubComponentType.ACTIVITY -> if (isTranslucent) {
-                StubComponentNames.stubTranslucentActivityClassName(slotIndex)
-            } else {
-                StubComponentNames.stubActivityClassName(slotIndex)
-            }
+    private fun resolveStubClassName(
+        componentType: StubComponentType,
+        slotIndex: Int,
+        isTranslucent: Boolean,
+        screenOrientation: Int = VirtualComponentRecord.SCREEN_ORIENTATION_UNSPECIFIED,
+    ): String = when (componentType) {
+        StubComponentType.ACTIVITY -> when {
+            isTranslucent -> StubComponentNames.stubTranslucentActivityClassName(slotIndex)
 
-            StubComponentType.SERVICE -> StubComponentNames.stubServiceClassName(slotIndex)
+            GuestActivityOrientationPatcher.isLandscapeOrientation(screenOrientation) ->
+                StubComponentNames.stubLandscapeActivityClassName(slotIndex)
 
-            StubComponentType.PROVIDER -> StubComponentNames.stubProviderClassName(slotIndex)
+            else -> StubComponentNames.stubActivityClassName(slotIndex)
         }
+
+        StubComponentType.SERVICE -> StubComponentNames.stubServiceClassName(slotIndex)
+
+        StubComponentType.PROVIDER -> StubComponentNames.stubProviderClassName(slotIndex)
+    }
 
     private fun validateRewriteInputs(
         slotIndex: Int,

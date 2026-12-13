@@ -92,6 +92,7 @@ class SandboxPathLayout(rawSandboxRoot: String) {
                 guestDeDataDir = deDataDir(userId, packageName),
                 guestNativeLibDir = nativeLibDir(userId, packageName),
                 guestExternalDataDir = externalDataDir(userId, packageName),
+                guestExternalObbDir = externalObbDir(userId, packageName),
                 guestExternalStorageDir = externalStorageDir(userId),
                 profilesDir = profilesDir(),
                 procCmdlineFile = procCmdlineFile(userId, packageName),

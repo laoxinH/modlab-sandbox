@@ -101,6 +101,9 @@ class StealthProcRuleBuilderTest {
                 "$expectedRoot/users/0/external/Android/data/$guest" to "/storage/emulated/0/Android/data/$guest",
                 "$expectedDataAliasRoot/users/0/external/Android/data/$guest" to
                     "/storage/emulated/0/Android/data/$guest",
+                "$expectedRoot/users/0/external/Android/obb/$guest" to "/storage/emulated/0/Android/obb/$guest",
+                "$expectedDataAliasRoot/users/0/external/Android/obb/$guest" to
+                    "/storage/emulated/0/Android/obb/$guest",
                 "$expectedRoot/users/0/app/$guest" to expectedVirtual,
                 "$expectedDataAliasRoot/users/0/app/$guest" to expectedVirtual,
                 "$expectedRoot/users/0/lib/arm64-v8a/$guest" to "$expectedVirtual/lib/arm64",
