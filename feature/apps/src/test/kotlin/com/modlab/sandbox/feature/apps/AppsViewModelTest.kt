@@ -469,4 +469,41 @@ class AppsViewModelTest {
                 viewModel.uiState.value.filteredApps.map { it.packageName },
             )
         }
+
+    @Test
+    fun `loads storage stats, clears cache, and requires two-step confirmation for clearing data`() =
+        runTest(testDispatcher) {
+            val app = TestFixtures.virtualApp(packageName = "com.example.media", label = "Media", isRunning = true)
+            val controller = FakeSandboxAppController(initialApps = listOf(app))
+            controller.setStorageStats(
+                com.modlab.sandbox.core.model.SandboxAppStorageStats(
+                    packageName = app.packageName,
+                    userId = app.userId,
+                    dataBytes = 2048L,
+                    cacheBytes = 4096L,
+                    externalBytes = 1024L,
+                ),
+            )
+            val viewModel = createViewModel(controller)
+            advanceUntilIdle()
+
+            viewModel.onEvent(AppsUiEvent.OpenStorageDialog(app))
+            advanceUntilIdle()
+            val opened = viewModel.uiState.value.storageDialog
+            assertEquals(6144L, opened?.stats?.totalBytes)
+            assertFalse(opened?.isLoading ?: true)
+
+            viewModel.onEvent(AppsUiEvent.ClearAppCache)
+            advanceUntilIdle()
+            assertEquals(0L, viewModel.uiState.value.storageDialog?.stats?.cacheBytes)
+            assertEquals(2048L, viewModel.uiState.value.storageDialog?.stats?.dataBytes)
+
+            viewModel.onEvent(AppsUiEvent.RequestClearAppData)
+            assertTrue(viewModel.uiState.value.storageDialog?.confirmClearData == true)
+            viewModel.onEvent(AppsUiEvent.ConfirmClearAppData)
+            advanceUntilIdle()
+            assertEquals(0L, viewModel.uiState.value.storageDialog?.stats?.totalBytes)
+            assertFalse(viewModel.uiState.value.apps.first().isRunning)
+            assertTrue(controller.recordedCalls.any { it.operation == SandboxAppOperation.CLEAR_DATA })
+        }
 }

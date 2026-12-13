@@ -202,12 +202,34 @@ class ModulesViewModel private constructor(
         viewModelScope.launch(dispatchers.main) {
             mutableUiState.update { it.copy(isImporting = true) }
             val result = withContext(dispatchers.io) { moduleController.importLocalModule(apkPath) }
-            mutableUiState.update { it.copy(isImporting = false) }
             when (result) {
-                is AppResult.Success -> showInfo("已导入模块 ${result.data.name}")
-                is AppResult.Failure -> recordError(result.error)
+                is AppResult.Success -> {
+                    val module = result.data
+                    val autoSandboxed = autoInstallLocalModuleInSandbox(module)
+                    mutableUiState.update { it.copy(isImporting = false) }
+                    val msg = if (autoSandboxed) {
+                        "已导入模块 ${module.name} 并自动部署至沙盒，可直接打开「管理页」"
+                    } else {
+                        "已导入模块 ${module.name}"
+                    }
+                    showInfo(msg)
+                }
+
+                is AppResult.Failure -> {
+                    mutableUiState.update { it.copy(isImporting = false) }
+                    recordError(result.error)
+                }
             }
         }
+    }
+
+    private suspend fun autoInstallLocalModuleInSandbox(module: XposedModule): Boolean {
+        val needsSandboxApp = !module.settingsActivityClassName.isNullOrBlank() || module.hasXposedServiceProvider
+        if (!needsSandboxApp) return false
+        val installResult = withContext(dispatchers.io) {
+            appController.installFromApkPath(module.apkPath, VirtualApp.DEFAULT_USER_ID)
+        }
+        return installResult is AppResult.Success
     }
 
     private fun toggleModuleEnabled(packageName: String, enabled: Boolean) {

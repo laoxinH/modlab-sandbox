@@ -111,6 +111,12 @@ internal class FailingObserveAppsController : SandboxAppController {
 
     override suspend fun forceStopApp(packageName: String, userId: Int) = error("unused")
 
+    override suspend fun getAppStorageStats(packageName: String, userId: Int) = error("unused")
+
+    override suspend fun clearAppCache(packageName: String, userId: Int) = error("unused")
+
+    override suspend fun clearAppData(packageName: String, userId: Int) = error("unused")
+
     override suspend fun uninstallApp(packageName: String, userId: Int) = error("unused")
 }
 

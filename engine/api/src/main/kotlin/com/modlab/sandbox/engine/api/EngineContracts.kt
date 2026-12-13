@@ -3,6 +3,7 @@ package com.modlab.sandbox.engine.api
 import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.core.model.HostInstalledApp
 import com.modlab.sandbox.core.model.ModuleScope
+import com.modlab.sandbox.core.model.SandboxAppStorageStats
 import com.modlab.sandbox.core.model.SandboxBackupSummary
 import com.modlab.sandbox.core.model.SandboxRestoreSummary
 import com.modlab.sandbox.core.model.VirtualApp
@@ -33,6 +34,7 @@ enum class LaunchStage(val progress: Float) {
     FIRST_FRAME_RENDERED(1.0f),
 }
 
+@Suppress("TooManyFunctions")
 interface SandboxAppController {
     fun observeInstalledApps(userId: Int = VirtualApp.DEFAULT_USER_ID): Flow<List<VirtualApp>>
 
@@ -92,6 +94,21 @@ interface SandboxAppController {
         emptyFlow()
 
     suspend fun forceStopApp(packageName: String, userId: Int = VirtualApp.DEFAULT_USER_ID): AppResult<Unit>
+
+    suspend fun getAppStorageStats(
+        packageName: String,
+        userId: Int = VirtualApp.DEFAULT_USER_ID,
+    ): AppResult<SandboxAppStorageStats>
+
+    suspend fun clearAppCache(
+        packageName: String,
+        userId: Int = VirtualApp.DEFAULT_USER_ID,
+    ): AppResult<SandboxAppStorageStats>
+
+    suspend fun clearAppData(
+        packageName: String,
+        userId: Int = VirtualApp.DEFAULT_USER_ID,
+    ): AppResult<SandboxAppStorageStats>
 
     suspend fun uninstallApp(packageName: String, userId: Int = VirtualApp.DEFAULT_USER_ID): AppResult<Unit>
 }

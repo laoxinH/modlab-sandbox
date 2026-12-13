@@ -225,6 +225,7 @@ private fun LazyListScope.appSection(
             onPinShortcut = { callbacks.onRequestPinShortcut(app, uiState.iconBadgePolicy) },
             onExportBackup = { callbacks.onRequestExportBackup(app) },
             onRestoreBackup = { callbacks.onEvent(AppsUiEvent.RequestRestoreBackup(app)) },
+            onManageStorage = { callbacks.onEvent(AppsUiEvent.OpenStorageDialog(app)) },
             onUninstall = { callbacks.onEvent(AppsUiEvent.RequestUninstall(app)) },
         )
     }

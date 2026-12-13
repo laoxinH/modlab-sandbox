@@ -20,6 +20,7 @@ import com.modlab.sandbox.engine.binder.proxies.InputMethodManagerProxy
 import com.modlab.sandbox.engine.binder.proxies.JobInfoDelegate
 import com.modlab.sandbox.engine.binder.proxies.JobSchedulerProxy
 import com.modlab.sandbox.engine.binder.proxies.LocaleManagerProxy
+import com.modlab.sandbox.engine.binder.proxies.NotificationIconConverter
 import com.modlab.sandbox.engine.binder.proxies.NotificationManagerProxy
 import com.modlab.sandbox.engine.binder.proxies.PackageManagerProxy
 import com.modlab.sandbox.engine.binder.proxies.PermissionManagerProxy
@@ -49,6 +50,7 @@ data class BinderProxyDelegates(
     val contentProviderResolutionDelegate: ContentProviderResolutionDelegate? = null,
     val contentProviderUriTransformer: ContentProviderUriTransformer? = null,
     val taskDescriptionProtector: TaskDescriptionProtector? = null,
+    val notificationIconConverter: NotificationIconConverter? = null,
 )
 
 /**
@@ -235,7 +237,11 @@ class BinderProxyRegistry(private val binderContext: BinderContext) {
                 volumeDelegate = delegates.storageVolumeDelegate,
             ),
             ContentServiceProxy(binderContext, serviceManagerHook),
-            NotificationManagerProxy(binderContext, serviceManagerHook),
+            NotificationManagerProxy(
+                binderContext = binderContext,
+                serviceManagerHook = serviceManagerHook,
+                iconConverter = delegates.notificationIconConverter,
+            ),
             WindowManagerProxy(binderContext, serviceManagerHook),
             JobSchedulerProxy(
                 binderContext = binderContext,

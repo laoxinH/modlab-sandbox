@@ -8,6 +8,7 @@ import com.modlab.sandbox.core.error.AppError
 import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.core.error.EngineError
 import com.modlab.sandbox.core.model.HostInstalledApp
+import com.modlab.sandbox.core.model.SandboxAppStorageStats
 import com.modlab.sandbox.core.model.SandboxBackupSummary
 import com.modlab.sandbox.core.model.SandboxRestoreSummary
 import com.modlab.sandbox.core.model.VirtualApp
@@ -22,6 +23,7 @@ import com.modlab.sandbox.engine.sandbox.pkg.EmptyHostPackageSource
 import com.modlab.sandbox.engine.sandbox.pkg.HostInstalledAppScanner
 import com.modlab.sandbox.engine.sandbox.pkg.VirtualPackageStore
 import com.modlab.sandbox.engine.sandbox.process.SandboxCoreCoordinator
+import com.modlab.sandbox.engine.sandbox.storage.SandboxAppStorageManager
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -35,6 +37,7 @@ import javax.inject.Singleton
  * Production implementation of [SandboxAppController] orchestrating APK installation,
  * 16-slot launching, force-stop, and uninstallation via [SandboxPersistenceAdapter].
  */
+@Suppress("TooManyFunctions")
 @Singleton
 class ModLabSandboxAppController @Inject constructor(
     private val persistence: SandboxPersistenceAdapter,
@@ -53,6 +56,7 @@ class ModLabSandboxAppController @Inject constructor(
     ),
     private val launchProgressBus: GuestLaunchProgressBus = GuestLaunchProgressBus(),
 ) : SandboxAppController {
+    private val storageManager = SandboxAppStorageManager(packageInstaller.pathLayout)
     override fun observeInstalledApps(userId: Int): Flow<List<VirtualApp>> = combine(
         persistence.observeApps(userId),
         coreCoordinator.observeSlots(),
@@ -258,9 +262,6 @@ class ModLabSandboxAppController @Inject constructor(
         zipPath: String,
         pathField: String,
     ): AppResult.Failure? {
-        val coordError = SandboxPathLayout.validatePackageName(packageName)
-            ?: SandboxPathLayout.validateUserId(userId)
-        if (coordError != null) return AppResult.Failure(coordError)
         if (zipPath.isBlank()) {
             return AppResult.Failure(
                 AppError.Validation(
@@ -270,21 +271,7 @@ class ModLabSandboxAppController @Inject constructor(
                 ),
             )
         }
-        return when (val existing = persistence.getApp(packageName, userId)) {
-            is AppResult.Failure -> existing
-
-            is AppResult.Success -> if (existing.data == null) {
-                AppResult.Failure(
-                    EngineError.Package(
-                        packageName = packageName,
-                        code = CODE_CLONE_SOURCE_NOT_INSTALLED,
-                        message = "App $packageName is not installed for user $userId",
-                    ),
-                )
-            } else {
-                null
-            }
-        }
+        return ensureInstalled(packageName, userId)
     }
 
     private suspend fun installStagedPackage(
@@ -360,6 +347,44 @@ class ModLabSandboxAppController @Inject constructor(
             ?: SandboxPathLayout.validateUserId(userId)
         if (validationError != null) return@withContext AppResult.Failure(validationError)
         coreCoordinator.stopPackage(packageName, userId)
+    }
+
+    override suspend fun getAppStorageStats(packageName: String, userId: Int): AppResult<SandboxAppStorageStats> =
+        withContext(dispatchers.io) {
+            ensureInstalled(packageName, userId) ?: storageManager.inspectStorage(packageName, userId)
+        }
+
+    override suspend fun clearAppCache(packageName: String, userId: Int): AppResult<SandboxAppStorageStats> =
+        withContext(dispatchers.io) {
+            ensureInstalled(packageName, userId) ?: storageManager.clearCache(packageName, userId)
+        }
+
+    override suspend fun clearAppData(packageName: String, userId: Int): AppResult<SandboxAppStorageStats> =
+        withContext(dispatchers.io) {
+            ensureInstalled(packageName, userId)?.let { return@withContext it }
+            coreCoordinator.stopPackage(packageName, userId)
+            storageManager.clearData(packageName, userId)
+        }
+
+    private suspend fun ensureInstalled(packageName: String, userId: Int): AppResult.Failure? {
+        val validationError = SandboxPathLayout.validatePackageName(packageName)
+            ?: SandboxPathLayout.validateUserId(userId)
+        if (validationError != null) return AppResult.Failure(validationError)
+        return when (val existing = persistence.getApp(packageName, userId)) {
+            is AppResult.Failure -> existing
+
+            is AppResult.Success -> if (existing.data == null) {
+                AppResult.Failure(
+                    EngineError.Package(
+                        packageName = packageName,
+                        code = CODE_CLONE_SOURCE_NOT_INSTALLED,
+                        message = "App $packageName is not installed for user $userId",
+                    ),
+                )
+            } else {
+                null
+            }
+        }
     }
 
     override suspend fun uninstallApp(packageName: String, userId: Int): AppResult<Unit> = withContext(dispatchers.io) {

@@ -5,6 +5,7 @@ import android.net.Uri
 import com.modlab.sandbox.core.common.logging.ModLabLogger
 import com.modlab.sandbox.core.common.logging.NoOpModLabLogger
 import com.modlab.sandbox.core.error.AppResult
+import com.modlab.sandbox.engine.binder.proxies.ActivityManagerProxy
 import com.modlab.sandbox.engine.binder.proxies.ActivityServiceIntentDelegate
 import com.modlab.sandbox.engine.binder.proxies.ActivityStartIntentDelegate
 import com.modlab.sandbox.engine.binder.proxies.ContentProviderResolutionDelegate
@@ -53,8 +54,20 @@ internal class GuestSlotProcessRouter(
         ActivityServiceIntentDelegate { methodName, intent ->
             when {
                 methodName == "stopService" -> handleStopVirtualService(intent)
-                methodName.contains("Service") -> rewriteIfVirtualService(intent)
-                methodName.startsWith("broadcastIntent") -> rewriteIfVirtualBroadcast(intent)
+
+                methodName == ActivityManagerProxy.METHOD_INTENT_SENDER_ACTIVITY -> rewriteIfVirtualActivity(intent)
+
+                methodName == ActivityManagerProxy.METHOD_INTENT_SENDER_SERVICE ||
+                    methodName.contains("Service") -> rewriteIfVirtualService(intent)
+
+                methodName == ActivityManagerProxy.METHOD_INTENT_SENDER_BROADCAST ||
+                    methodName.startsWith("broadcastIntent") -> rewriteIfVirtualBroadcast(intent)
+
+                methodName.startsWith("getIntentSender") ->
+                    rewriteIfVirtualActivity(intent)
+                        ?: rewriteIfVirtualService(intent)
+                        ?: rewriteIfVirtualBroadcast(intent)
+
                 else -> null
             }
         }
@@ -319,14 +332,27 @@ internal class GuestSlotProcessRouter(
         kind: VirtualComponentKind,
         userId: Int,
     ): VirtualComponentRecord? {
+        if (isExternalSystemIntent(intent)) return null
+        val action = intent.action ?: return null
         val query = VirtualIntentQuery(
-            action = intent.action,
+            action = action,
             categories = intent.categories?.toSet().orEmpty(),
             packageName = intent.`package`,
             scheme = intent.scheme,
             mimeType = intent.type,
+            authority = intent.data?.host,
         )
         return componentResolver.resolveByQuery(query, kind, userId).firstOrNull()
+    }
+
+    internal fun isExternalSystemIntent(intent: Intent): Boolean {
+        val action = intent.action
+        return when {
+            intent.component != null || !intent.`package`.isNullOrBlank() -> false
+            action == null -> true
+            action in EXTERNAL_SYSTEM_ACTIONS -> true
+            else -> action == Intent.ACTION_VIEW && intent.scheme in WEB_SCHEMES
+        }
     }
 
     private data class SlotRouteKey(val packageName: String, val processName: String, val userId: Int)
@@ -351,5 +377,15 @@ internal class GuestSlotProcessRouter(
             "com.android.calendar",
         )
         private val SYSTEM_AUTHORITY_PREFIXES = listOf("android.", "com.android.", "com.google.android.")
+        private val EXTERNAL_SYSTEM_ACTIONS = setOf(
+            Intent.ACTION_GET_CONTENT,
+            Intent.ACTION_OPEN_DOCUMENT,
+            Intent.ACTION_CREATE_DOCUMENT,
+            Intent.ACTION_OPEN_DOCUMENT_TREE,
+            Intent.ACTION_PICK,
+            Intent.ACTION_CHOOSER,
+            "android.provider.action.PICK_IMAGES",
+        )
+        private val WEB_SCHEMES = setOf("http", "https")
     }
 }

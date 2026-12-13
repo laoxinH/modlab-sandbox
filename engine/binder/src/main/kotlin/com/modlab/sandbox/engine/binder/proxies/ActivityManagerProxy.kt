@@ -92,17 +92,9 @@ class ActivityManagerProxy(
             BroadcastPermissionSanitizer.stripCustomBroadcastPermissions(invocation.args)
         }
         val delegate = intentDelegate
-        var anyIntentRewrittenByDelegate = false
-        if (delegate != null) {
-            for (index in invocation.args.indices) {
-                val intent = invocation.args[index] as? Intent ?: continue
-                val mapped = delegate.rewriteIntent(invocation.method.name, intent)
-                if (mapped != null) {
-                    invocation.args[index] = mapped
-                    anyIntentRewrittenByDelegate = true
-                }
-            }
-        }
+        val effectiveMethodName = resolveIntentDispatchMethodName(invocation.method.name, invocation.args)
+        val anyIntentRewrittenByDelegate = delegate != null &&
+            applyIntentDelegate(invocation.args, effectiveMethodName, delegate)
         val options = if (anyIntentRewrittenByDelegate) {
             RewriteOptions.PACKAGE_AND_ATTRIBUTION_ONLY
         } else {
@@ -110,6 +102,60 @@ class ActivityManagerProxy(
         }
         invocation.rewriteArgs(options)
         return invocation.proceed()
+    }
+
+    private fun applyIntentDelegate(
+        args: Array<Any?>,
+        methodName: String,
+        delegate: ActivityServiceIntentDelegate,
+    ): Boolean {
+        var rewrittenAny = false
+        for (index in args.indices) {
+            when (val arg = args[index]) {
+                is Intent -> {
+                    val mapped = delegate.rewriteIntent(methodName, arg)
+                    if (mapped != null) {
+                        args[index] = mapped
+                        rewrittenAny = true
+                    }
+                }
+
+                is Array<*> -> if (rewriteIntentArray(arg, methodName, delegate)) {
+                    rewrittenAny = true
+                }
+            }
+        }
+        return rewrittenAny
+    }
+
+    private fun rewriteIntentArray(
+        array: Array<*>,
+        methodName: String,
+        delegate: ActivityServiceIntentDelegate,
+    ): Boolean {
+        if (!array.isArrayOf<Intent>()) return false
+        @Suppress("UNCHECKED_CAST")
+        val intents = array as Array<Intent?>
+        var rewrittenAny = false
+        for (index in intents.indices) {
+            val item = intents[index] ?: continue
+            val mapped = delegate.rewriteIntent(methodName, item)
+            if (mapped != null) {
+                intents[index] = mapped
+                rewrittenAny = true
+            }
+        }
+        return rewrittenAny
+    }
+
+    private fun resolveIntentDispatchMethodName(methodName: String, args: Array<Any?>): String {
+        if (!methodName.startsWith("getIntentSender")) return methodName
+        return when (args.firstOrNull { it is Int } as? Int) {
+            INTENT_SENDER_BROADCAST -> METHOD_INTENT_SENDER_BROADCAST
+            INTENT_SENDER_ACTIVITY -> METHOD_INTENT_SENDER_ACTIVITY
+            INTENT_SENDER_SERVICE, INTENT_SENDER_FOREGROUND_SERVICE -> METHOD_INTENT_SENDER_SERVICE
+            else -> methodName
+        }
     }
 
     private fun interceptContentProviderAcquisition(invocation: InvocationContext): Any? {
@@ -244,6 +290,13 @@ class ActivityManagerProxy(
 
     companion object {
         const val SERVICE_NAME = "activity"
+        const val METHOD_INTENT_SENDER_BROADCAST = "getIntentSender:broadcast"
+        const val METHOD_INTENT_SENDER_ACTIVITY = "getIntentSender:activity"
+        const val METHOD_INTENT_SENDER_SERVICE = "getIntentSender:service"
+        private const val INTENT_SENDER_BROADCAST = 1
+        private const val INTENT_SENDER_ACTIVITY = 2
+        private const val INTENT_SENDER_SERVICE = 4
+        private const val INTENT_SENDER_FOREGROUND_SERVICE = 5
         private const val STUB_CLASS = "android.app.IActivityManager\$Stub"
         private const val ACTIVITY_MANAGER_CLASS = "android.app.ActivityManager"
     }

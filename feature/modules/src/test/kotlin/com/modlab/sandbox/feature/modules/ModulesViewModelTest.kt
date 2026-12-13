@@ -377,6 +377,42 @@ class ModulesViewModelTest {
         assertNotNull(viewModel.uiState.value.findSandboxApp(hostMod.packageName))
         assertInstanceOf(ModulesSnackbar.Info::class.java, viewModel.uiState.value.snackbar)
     }
+
+    @Test
+    fun `auto installs locally imported module with settings UI or XposedProvider into sandbox`() =
+        runTest(testDispatcher) {
+            val moduleController = FakeXposedModuleController(
+                moduleImporter = { path ->
+                    TestFixtures.xposedModule(
+                        packageName = "com.modlab.sample.xposedmodule",
+                        name = "ModLab Demo Module",
+                        source = ModuleSource.LOCAL_IMPORTED,
+                    ).copy(
+                        apkPath = path,
+                        settingsActivityClassName = "com.modlab.sample.xposedmodule.DemoSettingsActivity",
+                        hasXposedServiceProvider = true,
+                    )
+                },
+            )
+            val appController = FakeSandboxAppController(
+                apkInstaller = { _, userId ->
+                    TestFixtures.virtualApp(
+                        packageName = "com.modlab.sample.xposedmodule",
+                        label = "ModLab Demo Module",
+                        userId = userId,
+                    )
+                },
+            )
+            val viewModel =
+                ModulesViewModel(moduleController, appController, FakeScopeRepository(moduleController), dispatchers)
+            advanceUntilIdle()
+
+            viewModel.onEvent(ModulesUiEvent.ImportLocalModulePath("/sandbox/modules/demo/base.apk"))
+            advanceUntilIdle()
+
+            assertTrue("com.modlab.sample.xposedmodule" in viewModel.uiState.value.sandboxInstalledPackages)
+            assertNotNull(viewModel.uiState.value.findSandboxApp("com.modlab.sample.xposedmodule"))
+        }
 }
 
 private class FakeScopeRepository(private val controller: FakeXposedModuleController) : XposedModuleRepository {

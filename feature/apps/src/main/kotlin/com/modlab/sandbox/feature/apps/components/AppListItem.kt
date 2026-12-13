@@ -51,6 +51,7 @@ fun AppListItem(
     onUninstall: () -> Unit,
     modifier: Modifier = Modifier,
     isXposedModule: Boolean = false,
+    onManageStorage: () -> Unit = {},
 ) {
     ModLabSegmentedListItem(
         index = index,
@@ -93,6 +94,7 @@ fun AppListItem(
                 onPinShortcut = onPinShortcut,
                 onExportBackup = onExportBackup,
                 onRestoreBackup = onRestoreBackup,
+                onManageStorage = onManageStorage,
                 onUninstall = onUninstall,
             )
         },
@@ -172,6 +174,7 @@ private fun AppActionSplitButton(
     onPinShortcut: () -> Unit,
     onExportBackup: () -> Unit,
     onRestoreBackup: () -> Unit,
+    onManageStorage: () -> Unit,
     onUninstall: () -> Unit,
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
@@ -225,6 +228,7 @@ private fun AppActionSplitButton(
             onPinShortcut = onPinShortcut,
             onExportBackup = onExportBackup,
             onRestoreBackup = onRestoreBackup,
+            onManageStorage = onManageStorage,
             onUninstall = onUninstall,
         )
     }
@@ -242,6 +246,7 @@ private fun AppOverflowMenu(
     onPinShortcut: () -> Unit,
     onExportBackup: () -> Unit,
     onRestoreBackup: () -> Unit,
+    onManageStorage: () -> Unit,
     onUninstall: () -> Unit,
 ) {
     DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
@@ -300,6 +305,14 @@ private fun AppOverflowMenu(
             onClick = {
                 onDismiss()
                 onRestoreBackup()
+            },
+        )
+        DropdownMenuItem(
+            text = { Text(text = "存储与清理") },
+            leadingIcon = { Icon(imageVector = ModLabIcons.Memory, contentDescription = null) },
+            onClick = {
+                onDismiss()
+                onManageStorage()
             },
         )
         DropdownMenuItem(

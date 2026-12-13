@@ -13,13 +13,12 @@ import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import com.modlab.sandbox.core.designsystem.components.ModLabSearchBar
 import com.modlab.sandbox.core.designsystem.icon.ModLabIcons
 import com.modlab.sandbox.core.designsystem.theme.ModLabSpacing
 import com.modlab.sandbox.core.model.XposedLogLevel
@@ -80,21 +79,11 @@ private fun SearchAndActionsRow(
         horizontalArrangement = Arrangement.spacedBy(ModLabSpacing.Small),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        OutlinedTextField(
-            value = query,
-            onValueChange = onQueryChange,
+        ModLabSearchBar(
+            query = query,
+            onQueryChange = onQueryChange,
+            placeholder = "搜索日志 / Tag / 包名",
             modifier = Modifier.weight(1f),
-            singleLine = true,
-            shape = MaterialTheme.shapes.large,
-            placeholder = { Text(text = "搜索日志内容、Tag 或包名") },
-            leadingIcon = { Icon(imageVector = ModLabIcons.Search, contentDescription = null) },
-            trailingIcon = {
-                if (query.isNotEmpty()) {
-                    IconButton(onClick = { onQueryChange("") }) {
-                        Icon(imageVector = ModLabIcons.Close, contentDescription = "清除搜索词")
-                    }
-                }
-            },
         )
         FilledTonalIconButton(
             onClick = onCopyLogs,

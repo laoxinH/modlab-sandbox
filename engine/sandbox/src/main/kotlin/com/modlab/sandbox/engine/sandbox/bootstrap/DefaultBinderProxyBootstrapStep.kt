@@ -77,6 +77,7 @@ class DefaultBinderProxyBootstrapStep(
             contentProviderResolutionDelegate = router.createContentProviderResolutionDelegate(),
             contentProviderUriTransformer = router.createContentProviderUriTransformer(),
             taskDescriptionProtector = GuestTaskDescriptionPatcher.createProtector(),
+            notificationIconConverter = GuestNotificationIconConverter.create(),
         )
         val registry = BinderProxyRegistry.createDefault(
             binderContext = binderContext,

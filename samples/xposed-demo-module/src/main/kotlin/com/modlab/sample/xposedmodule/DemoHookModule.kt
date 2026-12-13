@@ -8,8 +8,8 @@ import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface
 
 /**
- * Minimal libxposed API 102 + `sdk:hook-dsl` sample module verifying LSPlant hook execution
- * against `samples:guest-demo`.
+ * Golden `libxposed API 102` + `libxposed-service` + `sdk:hook-dsl` sample module verifying
+ * LSPlant hook execution and cross-process `RemotePreferences` against `samples:guest-demo`.
  */
 class DemoHookModule : XposedModule() {
     override fun onPackageReady(param: XposedModuleInterface.PackageReadyParam) {
@@ -17,14 +17,22 @@ class DemoHookModule : XposedModule() {
         val probeClass = param.classLoader.findClassOrNull(TARGET_CLASS)
         val method = probeClass?.findMethodOrNull(TARGET_METHOD)
         if (method != null) {
+            val resolvedBanner = resolveConfiguredBanner()
             returnConstant(
                 target = method,
-                constantValue = HOOKED_BANNER,
+                constantValue = resolvedBanner,
                 id = HOOK_ID,
             )
-            log(Log.INFO, TAG, HOOKED_LOG_MESSAGE)
+            log(Log.INFO, TAG, "Hooked GuestProbe.getStatusBanner -> $resolvedBanner")
         }
     }
+
+    internal fun resolveConfiguredBanner(): String = runCatching {
+        val prefs = getRemotePreferences(DemoXposedConfig.PREFS_GROUP)
+        val customEnabled = prefs.getBoolean(DemoXposedConfig.KEY_CUSTOM_BANNER_ENABLED, false)
+        val customText = prefs.getString(DemoXposedConfig.KEY_CUSTOM_BANNER_TEXT, null)
+        DemoXposedConfig.resolveEffectiveBanner(customEnabled, customText)
+    }.getOrDefault(HOOKED_BANNER)
 
     companion object {
         const val TAG = "ModLabXposedDemo"
@@ -32,7 +40,8 @@ class DemoHookModule : XposedModule() {
         const val TARGET_PACKAGE = "com.modlab.sample.guest"
         const val TARGET_CLASS = "com.modlab.sample.guest.GuestProbe"
         const val TARGET_METHOD = "getStatusBanner"
-        const val HOOKED_BANNER = "HOOKED_BY_MODLAB_LSPLANT_102"
+        const val HOOKED_BANNER = DemoXposedConfig.DEFAULT_HOOKED_BANNER
+        const val CUSTOM_BANNER = DemoXposedConfig.CUSTOM_HOOKED_BANNER
         const val HOOKED_LOG_MESSAGE = "Hooked GuestProbe.getStatusBanner -> $HOOKED_BANNER"
     }
 }

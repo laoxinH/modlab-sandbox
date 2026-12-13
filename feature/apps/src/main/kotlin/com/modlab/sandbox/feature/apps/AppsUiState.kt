@@ -5,6 +5,7 @@ import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.core.error.ModLabError
 import com.modlab.sandbox.core.model.HostInstalledApp
 import com.modlab.sandbox.core.model.IconBadgePolicy
+import com.modlab.sandbox.core.model.SandboxAppStorageStats
 import com.modlab.sandbox.core.model.VirtualApp
 import kotlinx.serialization.Serializable
 
@@ -55,6 +56,20 @@ data class HostImportPickerState(
 data class BackupProgressState(val app: VirtualApp, val isRestore: Boolean, val progress: Float = 0f)
 
 @Immutable
+data class AppStorageDialogState(
+    val app: VirtualApp,
+    val isLoading: Boolean = true,
+    val isClearingCache: Boolean = false,
+    val isClearingData: Boolean = false,
+    val confirmClearData: Boolean = false,
+    val stats: SandboxAppStorageStats? = null,
+    val error: ModLabError? = null,
+) {
+    val isBusy: Boolean
+        get() = isLoading || isClearingCache || isClearingData
+}
+
+@Immutable
 data class AppsUiState(
     val isLoading: Boolean = true,
     val isImporting: Boolean = false,
@@ -72,6 +87,7 @@ data class AppsUiState(
     val pendingRenameApp: VirtualApp? = null,
     val pendingRestoreConfirmApp: VirtualApp? = null,
     val backupProgress: BackupProgressState? = null,
+    val storageDialog: AppStorageDialogState? = null,
     val bannerError: ModLabError? = null,
     val snackbar: AppsSnackbar? = null,
 ) {
@@ -170,6 +186,20 @@ sealed interface AppsUiEvent {
 
     data class RestoreAppData(val app: VirtualApp, val inputZipPath: String, val deleteAfterRestore: Boolean = false) :
         AppsUiEvent
+
+    sealed interface StorageEvent : AppsUiEvent
+
+    data class OpenStorageDialog(val app: VirtualApp) : StorageEvent
+
+    data object DismissStorageDialog : StorageEvent
+
+    data object ClearAppCache : StorageEvent
+
+    data object RequestClearAppData : StorageEvent
+
+    data object CancelClearAppData : StorageEvent
+
+    data object ConfirmClearAppData : StorageEvent
 
     data class RequestUninstall(val app: VirtualApp) : AppsUiEvent
 

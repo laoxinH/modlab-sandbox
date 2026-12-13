@@ -34,6 +34,7 @@ import com.modlab.sandbox.core.designsystem.icon.ModLabIcons
 import com.modlab.sandbox.core.designsystem.theme.ModLabTheme
 import com.modlab.sandbox.core.model.IconBadgePolicy
 import com.modlab.sandbox.core.model.VirtualApp
+import com.modlab.sandbox.feature.apps.components.AppStorageDialog
 import com.modlab.sandbox.feature.apps.components.AppsFloatingToolbar
 import com.modlab.sandbox.feature.apps.components.AppsListContent
 import com.modlab.sandbox.feature.apps.components.AppsLoadingState
@@ -241,6 +242,17 @@ private fun AppsModalOverlays(
 
     uiState.backupProgress?.let { progressState ->
         BackupProgressDialog(state = progressState)
+    }
+
+    uiState.storageDialog?.let { storageState ->
+        AppStorageDialog(
+            state = storageState,
+            onClearCache = { onEvent(AppsUiEvent.ClearAppCache) },
+            onRequestClearData = { onEvent(AppsUiEvent.RequestClearAppData) },
+            onCancelClearData = { onEvent(AppsUiEvent.CancelClearAppData) },
+            onConfirmClearData = { onEvent(AppsUiEvent.ConfirmClearAppData) },
+            onDismiss = { onEvent(AppsUiEvent.DismissStorageDialog) },
+        )
     }
 }
 

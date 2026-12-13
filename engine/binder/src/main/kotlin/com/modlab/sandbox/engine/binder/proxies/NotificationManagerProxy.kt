@@ -1,5 +1,6 @@
 package com.modlab.sandbox.engine.binder.proxies
 
+import android.os.BadParcelableException
 import android.os.IBinder
 import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.core.error.EngineError
@@ -7,6 +8,8 @@ import com.modlab.sandbox.engine.binder.AbstractBinderProxy
 import com.modlab.sandbox.engine.binder.BinderContext
 import com.modlab.sandbox.engine.binder.BinderErrorCodes
 import com.modlab.sandbox.engine.binder.BinderReflection
+import com.modlab.sandbox.engine.binder.InvocationContext
+import com.modlab.sandbox.engine.binder.MethodInterceptor
 import com.modlab.sandbox.engine.binder.RewriteArgsInterceptor
 import com.modlab.sandbox.engine.binder.ServiceManagerHook
 
@@ -16,6 +19,7 @@ import com.modlab.sandbox.engine.binder.ServiceManagerHook
 class NotificationManagerProxy(
     binderContext: BinderContext,
     serviceManagerHook: ServiceManagerHook = ServiceManagerHook.Default,
+    private val iconConverter: NotificationIconConverter? = null,
 ) : AbstractBinderProxy(
     serviceName = SERVICE_NAME,
     binderContext = binderContext,
@@ -24,12 +28,18 @@ class NotificationManagerProxy(
     override val stubClassName: String = STUB_CLASS
 
     init {
-        registerInterceptors(
+        registerInterceptor(
             "enqueueNotificationWithTag",
-            "cancelNotificationWithTag",
-            "cancelAllNotifications",
+            MethodInterceptor { interceptEnqueueNotification(it) },
+        )
+        registerInterceptors(
             "createNotificationChannels",
             "createNotificationChannelGroups",
+            interceptor = MethodInterceptor { interceptChannelMutation(it) },
+        )
+        registerInterceptors(
+            "cancelNotificationWithTag",
+            "cancelAllNotifications",
             "getNotificationChannel",
             "getNotificationChannels",
             "deleteNotificationChannel",
@@ -41,6 +51,37 @@ class NotificationManagerProxy(
             "cancelToast",
             interceptor = RewriteArgsInterceptor(),
         )
+    }
+
+    private fun interceptEnqueueNotification(invocation: InvocationContext): Any? {
+        NotificationSanitizer.sanitizeArgs(invocation.args, binderContext, iconConverter)
+        invocation.rewriteArgs()
+        return runDegradedOnPolicyFailure(invocation)
+    }
+
+    private fun interceptChannelMutation(invocation: InvocationContext): Any? {
+        invocation.rewriteArgs()
+        return runDegradedOnPolicyFailure(invocation)
+    }
+
+    private fun runDegradedOnPolicyFailure(invocation: InvocationContext): Any? = try {
+        invocation.proceed()
+    } catch (ex: SecurityException) {
+        degradeNotificationCall(invocation, ex)
+    } catch (ex: IllegalArgumentException) {
+        degradeNotificationCall(invocation, ex)
+    } catch (ex: BadParcelableException) {
+        degradeNotificationCall(invocation, ex)
+    }
+
+    private fun degradeNotificationCall(invocation: InvocationContext, cause: Exception): Any? {
+        recordInvocationError(
+            methodName = invocation.method.name,
+            code = BinderErrorCodes.SECURITY_DEGRADED,
+            message = "INotificationManager.${invocation.method.name} degraded safely: ${cause.message}",
+            cause = cause,
+        )
+        return invocation.defaultReturnValue()
     }
 
     override fun onPostInstall(proxyInterface: Any, proxyBinder: IBinder): EngineError.Binder? {

@@ -64,6 +64,15 @@ class AppsViewModel private constructor(
         onError = ::recordError,
     )
 
+    private val storageCoordinator = AppsStorageCoordinator(
+        sandboxAppController = sandboxAppController,
+        dispatchers = dispatchers,
+        scope = viewModelScope,
+        uiState = mutableUiState,
+        onInfo = ::showInfo,
+        onError = ::recordError,
+    )
+
     init {
         observeInstalledApps()
         observeIconBadgePolicy()
@@ -80,6 +89,10 @@ class AppsViewModel private constructor(
     }
 
     fun onEvent(event: AppsUiEvent) {
+        if (event is AppsUiEvent.StorageEvent) {
+            storageCoordinator.handleEvent(event)
+            return
+        }
         if (handleImportEvent(event) || handleCloneAndBackupEvent(event) || handleFilterAndFeedbackEvent(event)) return
         when (event) {
             is AppsUiEvent.LaunchApp -> launchApp(event.packageName, event.userId)

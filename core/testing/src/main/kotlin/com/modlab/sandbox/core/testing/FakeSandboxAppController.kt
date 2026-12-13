@@ -5,6 +5,7 @@ import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.core.error.EngineError
 import com.modlab.sandbox.core.error.ModLabError
 import com.modlab.sandbox.core.model.HostInstalledApp
+import com.modlab.sandbox.core.model.SandboxAppStorageStats
 import com.modlab.sandbox.core.model.SandboxBackupSummary
 import com.modlab.sandbox.core.model.SandboxRestoreSummary
 import com.modlab.sandbox.core.model.VirtualApp
@@ -26,6 +27,9 @@ enum class SandboxAppOperation {
     RESTORE_BACKUP,
     LAUNCH,
     FORCE_STOP,
+    GET_STORAGE_STATS,
+    CLEAR_CACHE,
+    CLEAR_DATA,
     UNINSTALL,
 }
 
@@ -39,6 +43,7 @@ class FakeSandboxAppController(
 ) : SandboxAppController {
     private val appsState = MutableStateFlow(initialApps)
     private val hostAppsState = MutableStateFlow(initialHostApps)
+    private val storageStatsMap = java.util.concurrent.ConcurrentHashMap<String, SandboxAppStorageStats>()
     private val errorInjector = FakeErrorInjector<SandboxAppOperation>()
     private val calls = CopyOnWriteArrayList<RecordedAppCall>()
 
@@ -261,6 +266,60 @@ class FakeSandboxAppController(
         return updateRunningState(packageName, userId, running = false)
     }
 
+    override suspend fun getAppStorageStats(packageName: String, userId: Int): AppResult<SandboxAppStorageStats> {
+        calls += RecordedAppCall(SandboxAppOperation.GET_STORAGE_STATS, packageName, userId)
+        errorInjector.consumeError(SandboxAppOperation.GET_STORAGE_STATS)?.let { return AppResult.Failure(it) }
+        if (appsState.value.none { it.packageName == packageName && it.userId == userId }) {
+            return notInstalledError(packageName, userId)
+        }
+        val stats = storageStatsMap["$packageName:$userId"]
+            ?: SandboxAppStorageStats(packageName = packageName, userId = userId, dataBytes = 0L, cacheBytes = 0L)
+        return AppResult.Success(stats)
+    }
+
+    override suspend fun clearAppCache(packageName: String, userId: Int): AppResult<SandboxAppStorageStats> {
+        calls += RecordedAppCall(SandboxAppOperation.CLEAR_CACHE, packageName, userId)
+        errorInjector.consumeError(SandboxAppOperation.CLEAR_CACHE)?.let { return AppResult.Failure(it) }
+        if (appsState.value.none { it.packageName == packageName && it.userId == userId }) {
+            return notInstalledError(packageName, userId)
+        }
+        val current = storageStatsMap["$packageName:$userId"]
+            ?: SandboxAppStorageStats(packageName = packageName, userId = userId, dataBytes = 0L, cacheBytes = 0L)
+        val updated = current.copy(cacheBytes = 0L)
+        storageStatsMap["$packageName:$userId"] = updated
+        return AppResult.Success(updated)
+    }
+
+    override suspend fun clearAppData(packageName: String, userId: Int): AppResult<SandboxAppStorageStats> {
+        calls += RecordedAppCall(SandboxAppOperation.CLEAR_DATA, packageName, userId)
+        errorInjector.consumeError(SandboxAppOperation.CLEAR_DATA)?.let { return AppResult.Failure(it) }
+        if (appsState.value.none { it.packageName == packageName && it.userId == userId }) {
+            return notInstalledError(packageName, userId)
+        }
+        updateRunningState(packageName, userId, running = false)
+        val cleared = SandboxAppStorageStats(
+            packageName = packageName,
+            userId = userId,
+            dataBytes = 0L,
+            cacheBytes = 0L,
+            externalBytes = 0L,
+        )
+        storageStatsMap["$packageName:$userId"] = cleared
+        return AppResult.Success(cleared)
+    }
+
+    fun setStorageStats(stats: SandboxAppStorageStats) {
+        storageStatsMap["${stats.packageName}:${stats.userId}"] = stats
+    }
+
+    private fun notInstalledError(packageName: String, userId: Int): AppResult.Failure = AppResult.Failure(
+        EngineError.Package(
+            packageName = packageName,
+            code = "ENG_PKG_NOT_FOUND",
+            message = "App $packageName is not installed for user $userId",
+        ),
+    )
+
     override suspend fun uninstallApp(packageName: String, userId: Int): AppResult<Unit> {
         calls += RecordedAppCall(SandboxAppOperation.UNINSTALL, packageName, userId)
         errorInjector.consumeError(SandboxAppOperation.UNINSTALL)?.let { return AppResult.Failure(it) }
@@ -301,6 +360,7 @@ class FakeSandboxAppController(
     fun reset(apps: List<VirtualApp> = emptyList(), hostApps: List<HostInstalledApp> = emptyList()) {
         appsState.value = apps
         hostAppsState.value = hostApps
+        storageStatsMap.clear()
         calls.clear()
         errorInjector.clear()
     }

@@ -82,6 +82,25 @@ data class SandboxRestoreSummary(
     val restoredBytes: Long,
 )
 
+/**
+ * Storage breakdown for a sandboxed guest application instance.
+ *
+ * [dataBytes] covers isolated private data (`data/` excluding `cache`/`code_cache` plus `data_de/`)
+ * and isolated external non-cache files (`external/Android/data/<pkg>` excluding `cache/`).
+ * [cacheBytes] covers internal `cache/`, `code_cache/`, sandbox `cache/<pkg>`, and external `cache/`.
+ * [externalBytes] reports the subset stored under isolated external storage (`external/Android/data/<pkg>`).
+ */
+data class SandboxAppStorageStats(
+    val packageName: String,
+    val userId: Int,
+    val dataBytes: Long,
+    val cacheBytes: Long,
+    val externalBytes: Long = 0L,
+) {
+    val totalBytes: Long
+        get() = dataBytes + cacheBytes
+}
+
 enum class ModuleSource {
     HOST_INSTALLED,
     LOCAL_IMPORTED,

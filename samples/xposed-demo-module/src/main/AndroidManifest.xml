@@ -3,5 +3,22 @@
 
     <application
         android:allowBackup="false"
-        android:label="ModLab Xposed Demo Module" />
+        android:label="ModLab Xposed Demo Module">
+
+        <activity
+            android:name=".DemoSettingsActivity"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="de.robv.android.xposed.category.MODULE_SETTINGS" />
+            </intent-filter>
+        </activity>
+
+        <provider
+            android:name=".DemoXposedProvider"
+            android:authorities="com.modlab.sample.xposedmodule.XposedService"
+            android:exported="true"
+            android:multiprocess="false" />
+    </application>
 </manifest>

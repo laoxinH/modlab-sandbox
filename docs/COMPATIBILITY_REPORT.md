@@ -2,16 +2,16 @@
 
 ## 1. 测试环境与工程基线
 
-| 项目 | 实测配置（Phase 2B 最新基线） |
+| 项目 | 实测配置（Phase 6A 最新基线） |
 | :--- | :--- |
 | **真机型号** | Google Pixel 10 Pro XL（`mustang`） |
 | **操作系统** | Android 17 / API 37（`CP3A.261005.005`） |
 | **CPU ABI / 内核页大小** | `arm64-v8a`（ARM64 PAC `pac_enabled_keys=0x0f`） / `4096 bytes`（宿主 APK 全部 **8/8 `.so` 100% 16KB `0x4000` 对齐，0 个 `libbytehook.so`**） |
 | **Native IO 引擎** | `PltHookBackend`（默认静态 **`LSPLT`**，33 POSIX 符号含 `close`；`ProcMapsProtector` 精确恢复段权限；`DlopenPltMonitor` 仅监听 `libnativeloader.so` + 客体库 + ARM64 `xpaclri` 去 PAC） |
-| **Xposed 引擎** | `lsplant-standalone:6.4-afa9007` + `ShadowHook` + `.gnu_debugdata` MiniDebugInfo + `libxposed API 102`（支持无命中模块按需懒跳过） |
+| **Xposed 引擎** | `lsplant-standalone:6.4-afa9007` + `ShadowHook` + `.gnu_debugdata` MiniDebugInfo + `libxposed API 102` + `libxposed-service` (`IXposedService` API 102) 桥接与 `RemotePreferences` 跨进程同步 |
 | **反检测扩展层** | `:engine:stealth`（纯 Kotlin 零 `.so`，DataStore 总开关默认关闭 + 5 子开关）+ `proc_virtualizer` 双保险虚拟 `memfd` |
-| **Binder 代理层** | 23 个核心 SystemService Proxy（含 `GET_META_DATA` 语义保真、原包签名与包过滤）+ `ServiceManagerFallbackHook` |
-| **质量门禁** | `./gradlew spotlessCheck verifyAll :app:assembleDebug`（937 tasks 全绿）+ `scripts/verify_16kb_and_smoke.ps1` 零 `[4KB WARN]`、零 `libbytehook.so` |
+| **Binder 代理层** | 23 个核心 SystemService Proxy（含通知 `PendingIntent` `Intent[]` / 图标位图化、跨槽 Provider `call()`、广播权限剥离与 `getSentFromPackage` 保真、`GET_META_DATA` 语义保真）+ `ServiceManagerFallbackHook` |
+| **质量门禁** | `./gradlew spotlessApply verifyAll` + `:app:assembleReleaseVerify`（R8 混淆与资源压缩）+ `scripts/verify_16kb_and_smoke.ps1` 零 `[4KB WARN]`、零 `libbytehook.so` |
 
 ---
 
@@ -86,3 +86,22 @@
   - 独立系统后台卡片（`dumpsys activity recents` 确认宿主 / `ModLab Guest Demo` / `哔哩哔哩` 独立任务与带角标 `TaskDescription` 图标），划卡零误杀其他运行中应用；
   - 应用页、模块页与作用域弹窗实时搜索（`ModLabSearchBar`）及模块页真实图标（宿主 + 本地 APK）全部验证通过；
   - 桌面快捷方式（`ShortcutManagerCompat` + `SandboxShortcutLaunchActivity`）冷启直达目标应用且后台卡片零残留。
+
+---
+
+## 6. Phase 4 / 5 / 6A：`libxposed-service` 生态、跨槽通信与日常体验真机验收
+
+### 6.1 Phase 4 & Phase 5（`v0.5.0-phase5`）
+- **Bilibili 评论区与现代权限修复**：补齐 `DETECT_SCREEN_CAPTURE` / `DETECT_SCREEN_RECORDING` 并在 `ActivityTaskManagerProxy` / `WindowManagerProxy` 增加 `SecurityException` 降级，彻底消除 `CommentV3FragmentImpl` 进入评论区闪退；修复 Android 17 `ContentProvider.validateIncomingAuthority` 报错，跨进程共享偏好与评论区多页滑动稳定零崩溃。
+- **现代 `libxposed 102` 模块与 `IXposedService` 自动激活**：
+  - 模块 `PathClassLoader` 补齐三参 `librarySearchPath`（含原生 `.so` 路径与 APK 内 `arm64-v8a`）；`XposedServiceHandshakeInjector` 自动向沙盒内模块的 `XposedProvider` 注入 `IXposedService` API 102 Binder，实测模块管理页即时识别 `ModLab Sandbox · API 102 · Remote Preferences 可用`；
+  - 对齐 AOSP Step 6 生命周期（`attach` → `bindApplicationState` → `installGuestProviders` → `StaticReceiverRegistrar` → `onPackageReady` → `callApplicationOnCreate`），`ActivityThread.currentApplication()` 与静态 `<receiver>` 跨槽 1ms 直达全通；
+  - 完成广播自定义权限剥离、`getSentFromPackage()` 保真、`WindowManagerProxy` `sWindowSession` 清理、多进程 `WebView.setDataDirectorySuffix`、`ModuleRemotePreferences` inode + 纳秒级 mtime 重载、`PackageManagerProxy` `getPackageUid` 与 `firstInstallTime`/`lastUpdateTime` 补全；
+  - 升级三层全宽模块卡片（`ModuleListItem`）与应用列表默认隐藏已入盒模块（顶栏菜单可切换）。
+
+### 6.2 Phase 6A（`v0.6.0-phase6a`）
+- **构建产物与门禁**：`./gradlew spotlessApply verifyAll`（938 tasks 全绿）+ `:app:assembleReleaseVerify`（**5.37 MB / 5,633,616 B**，R8 混淆与资源压缩全通，**8/8 `.so` 16KB `0x4000` 对齐**，**0 `libbytehook.so`**）。
+- **应用存储空间管理（实机通过）**：新增 `SandboxAppStorageManager` 与应用页「存储与清理」M3 Expressive 弹窗。在 Pixel 10 Pro XL 实测 B 站主实例统计占用 `1041.87 MB`（私有与外部数据 `893.88 MB` / 可清理缓存 `147.99 MB` / 外部隔离目录 `55.60 MB`），一键「清理缓存」后缓存归零（释放 **147.99 MB**）、私有数据 `893.88 MB` 完好保留，且重启动 B 站至 `:p3` 零崩溃；同时支持二次确认「清除数据」（先强停再清空并重建基础目录）。
+- **通知点击直达与跨容器系统选择器加固**：`ActivityManagerProxy` 补齐 `getIntentSender*` `Intent[]` 改写至 `StubActivity$PN`；`NotificationManagerProxy` + `NotificationSanitizer` + `GuestNotificationIconConverter` 将客体通知图标位图化并做策略异常安全降级；`GuestSlotProcessRouter` 显式放行 `ACTION_GET_CONTENT` / `ACTION_OPEN_DOCUMENT` / `ACTION_PICK` / `PICK_IMAGES` / 外部 `http`/`https` 链接（全部补齐 JVM 单元测试）。
+- **黄金示范模块闭环（实机通过）**：升级 `samples:xposed-demo-module` v1.1.0（新增 `DemoXposedProvider` 与 `DemoSettingsActivity`），在「模块」页手动本地导入 `xposed-demo-module-v1.1.apk` 后自动部署入盒并展示「沙盒内」+「管理页」；点击「管理页」在 `:p0` 沙盒内即时收到 `IXposedService`（`ModLab Sandbox (API 102) · 已激活`），开启「启用自定义 Banner 文案」写入 `RemotePreferences` 后启动 `guest-demo`，页面与 logcat 同步确认 `Hook Status Banner = HOOKED_WITH_REMOTE_PREFS_102`、`FilesDir IO Probe = OK`、`Remote Provider Probe = REMOTE_CP_OK`。
+- **UI 细节打磨（实机通过）**：统一 `ModLabSearchBar` 占位符单行省略截断，并将诊断页「模块日志」搜索栏替换为 `ModLabSearchBar`（`搜索日志 / Tag / 包名`），实机确认单行齐平、无换行撑高。
