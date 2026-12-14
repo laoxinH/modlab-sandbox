@@ -12,7 +12,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Button
 import androidx.compose.material3.CardDefaults
@@ -25,7 +25,6 @@ import androidx.compose.material3.HorizontalFloatingToolbar
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -36,6 +35,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -45,6 +45,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
+import com.modlab.sandbox.core.designsystem.components.ModLabSearchBar
 import com.modlab.sandbox.core.designsystem.components.ModLabTopAppBar
 import com.modlab.sandbox.core.designsystem.icon.ModLabIcons
 import com.modlab.sandbox.core.designsystem.theme.ModLabSpacing
@@ -301,6 +302,8 @@ private fun CrashLogSectionCard(section: CrashLogSection) {
     }
 }
 
+private data class IndexedLogLine(val lineNumber: Int, val text: String)
+
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun CrashLogFullTextList(
@@ -309,35 +312,56 @@ private fun CrashLogFullTextList(
     onSearchChange: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val filteredLines = remember(lines, searchQuery) {
-        val q = searchQuery.trim()
-        if (q.isEmpty()) lines else lines.filter { it.contains(q, ignoreCase = true) }
+    val trimmedQuery = searchQuery.trim()
+    val filteredLines = remember(lines, trimmedQuery) {
+        lines.mapIndexedNotNull { idx, text ->
+            if (trimmedQuery.isEmpty() || text.contains(trimmedQuery, ignoreCase = true)) {
+                IndexedLogLine(lineNumber = idx + 1, text = text)
+            } else {
+                null
+            }
+        }
+    }
+    val listState = rememberLazyListState()
+    LaunchedEffect(trimmedQuery) {
+        if (filteredLines.isNotEmpty()) {
+            listState.scrollToItem(0)
+        }
     }
     val bottomPadding = FloatingToolbarDefaults.ContainerSize +
         FloatingToolbarDefaults.ScreenOffset +
         ModLabSpacing.Large
 
     Column(modifier = modifier.fillMaxSize()) {
-        OutlinedTextField(
-            value = searchQuery,
-            onValueChange = onSearchChange,
-            placeholder = { Text(text = "搜索关键词（如 FATAL / Exception / SIGSEGV）") },
-            leadingIcon = { Icon(imageVector = ModLabIcons.Search, contentDescription = null) },
-            trailingIcon = {
-                if (searchQuery.isNotEmpty()) {
-                    IconButton(onClick = { onSearchChange("") }) {
-                        Icon(imageVector = ModLabIcons.Close, contentDescription = "清除搜索")
-                    }
-                }
-            },
-            singleLine = true,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = ModLabSpacing.Medium, vertical = ModLabSpacing.ExtraSmall),
+        ModLabSearchBar(
+            query = searchQuery,
+            onQueryChange = onSearchChange,
+            placeholder = "搜索日志关键词",
+            modifier = Modifier.padding(horizontal = ModLabSpacing.Medium, vertical = ModLabSpacing.ExtraSmall),
         )
-        SelectionContainer(modifier = Modifier.weight(1f).fillMaxWidth()) {
+        if (trimmedQuery.isNotEmpty()) {
+            Text(
+                text = "匹配 ${filteredLines.size} / ${lines.size} 行",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = ModLabSpacing.Medium, vertical = ModLabSpacing.ExtraSmall),
+            )
+        }
+        if (filteredLines.isEmpty()) {
+            Box(
+                modifier = Modifier.weight(1f).fillMaxWidth().padding(ModLabSpacing.Large),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = if (trimmedQuery.isNotEmpty()) "未找到包含「$trimmedQuery」的日志行" else "暂无日志内容",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        } else {
             LazyColumn(
-                modifier = Modifier.fillMaxSize(),
+                state = listState,
+                modifier = Modifier.weight(1f).fillMaxWidth(),
                 contentPadding = PaddingValues(
                     start = ModLabSpacing.Medium,
                     top = ModLabSpacing.Small,
@@ -346,25 +370,30 @@ private fun CrashLogFullTextList(
                 ),
                 verticalArrangement = Arrangement.spacedBy(ModLabSpacing.ExtraSmall / 2),
             ) {
-                itemsIndexed(items = filteredLines) { _, line ->
-                    val isErrorLine = line.contains("FATAL") ||
-                        line.contains("Exception") ||
-                        line.contains("Error") ||
-                        line.contains("SIGSEGV") ||
-                        line.contains("SIGBUS") ||
-                        line.contains("SIGSYS")
-                    Text(
-                        text = line,
-                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                        color = if (isErrorLine) {
-                            MaterialTheme.colorScheme.error
-                        } else {
-                            MaterialTheme.colorScheme.onSurface
-                        },
-                    )
+                items(items = filteredLines, key = { it.lineNumber }) { entry ->
+                    CrashLogLineItem(entry = entry, showLineNumber = trimmedQuery.isNotEmpty())
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun CrashLogLineItem(entry: IndexedLogLine, showLineNumber: Boolean) {
+    val line = entry.text
+    val isErrorLine = line.contains("FATAL") ||
+        line.contains("Exception") ||
+        line.contains("Error") ||
+        line.contains("SIGSEGV") ||
+        line.contains("SIGBUS") ||
+        line.contains("SIGSYS")
+    val displayText = if (showLineNumber) "L${entry.lineNumber}: $line" else line
+    SelectionContainer {
+        Text(
+            text = displayText,
+            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+            color = if (isErrorLine) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+        )
     }
 }
 
