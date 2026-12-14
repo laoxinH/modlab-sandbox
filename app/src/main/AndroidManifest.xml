@@ -65,6 +65,11 @@
             android:taskAffinity=""
             android:theme="@style/Theme.ModLab" />
 
+        <activity
+            android:name=".diagnostics.CrashLogViewerActivity"
+            android:exported="false"
+            android:theme="@style/Theme.ModLab" />
+
         <service
             android:name="com.modlab.sandbox.engine.sandbox.runtime.SandboxTaskWatcherService"
             android:exported="false"

@@ -21,6 +21,7 @@ import com.modlab.sandbox.core.designsystem.components.ModLabAdaptiveNavigationS
 import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.core.model.IconBadgePolicy
 import com.modlab.sandbox.core.model.VirtualApp
+import com.modlab.sandbox.diagnostics.CrashLogViewerActivity
 import com.modlab.sandbox.feature.apps.AppsRoute
 import com.modlab.sandbox.feature.diagnostics.DiagnosticsRoute
 import com.modlab.sandbox.feature.modules.ModulesRoute
@@ -58,6 +59,16 @@ fun ModLabApp(modifier: Modifier = Modifier, navController: NavHostController = 
             ),
         )
     }
+    val requestViewCrashLog: (VirtualApp) -> Unit = { app ->
+        context.startActivity(
+            CrashLogViewerActivity.createIntent(
+                context = context,
+                packageName = app.packageName,
+                userId = app.userId,
+                appLabel = app.displayTitle,
+            ),
+        )
+    }
     val requestPinShortcut: (VirtualApp, IconBadgePolicy) -> Unit = { app, badgePolicy ->
         val label = SandboxShortcutPinHelper.formatShortcutLabel(
             label = app.label,
@@ -86,6 +97,7 @@ fun ModLabApp(modifier: Modifier = Modifier, navController: NavHostController = 
             onOpenModuleLogs = navigateToModuleLogs,
             onRequestLaunchApp = requestLaunchApp,
             onRequestPinShortcut = requestPinShortcut,
+            onRequestViewCrashLog = requestViewCrashLog,
             modifier = Modifier.fillMaxSize(),
         )
     }
@@ -98,6 +110,7 @@ private fun ModLabNavHost(
     onOpenModuleLogs: (String) -> Unit,
     onRequestLaunchApp: (VirtualApp) -> Unit,
     onRequestPinShortcut: (VirtualApp, IconBadgePolicy) -> Unit,
+    onRequestViewCrashLog: (VirtualApp) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     NavHost(
@@ -110,6 +123,7 @@ private fun ModLabNavHost(
                 onNavigateToDiagnostics = onNavigateToDiagnostics,
                 onRequestLaunchApp = onRequestLaunchApp,
                 onRequestPinShortcut = onRequestPinShortcut,
+                onRequestViewCrashLog = onRequestViewCrashLog,
             )
         }
         composable<ModulesDestination> {

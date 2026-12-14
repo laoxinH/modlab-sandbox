@@ -330,7 +330,7 @@ private fun AppOverflowMenu(
             },
         )
         DropdownMenuItem(
-            text = { Text(text = "导出启动/闪退日志...") },
+            text = { Text(text = "查看崩溃日志") },
             leadingIcon = { Icon(imageVector = ModLabIcons.BugReport, contentDescription = null) },
             onClick = {
                 onDismiss()
