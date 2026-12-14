@@ -76,14 +76,23 @@ class LaunchCrashLogExportTest {
     @Test
     fun `exportLaunchCrashReport combines stored crashes, crash buffer, native exit reasons, and redacts secrets`() =
         runTest {
+            val logsDir = tempDir.resolve("export_logs").toFile().apply { mkdirs() }
             val recorder = GuestCrashAndLaunchLogRecorder(
-                logsDir = tempDir.resolve("export_logs").toFile(),
+                logsDir = logsDir,
                 clock = { 1_700_000_005_000L },
                 pidProvider = { 8888 },
             )
             val metadata = GuestCrashMetadata("com.demo.social", "9.1.0", 910L, 0, 0, "com.demo.social")
             recorder.recordBreadcrumb("com.demo.social.HomeActivity", "RESUMED")
             recorder.recordUncaughtCrash(metadata, "main", RuntimeException("NullPointer in feed card"))
+            logsDir.resolve("native_crash_com.demo.social_1700000006000.log").writeText(
+                """
+                === ModLab Guest Native Signal Crash ===
+                Signal: SIGSEGV (11) | si_code: 1 (SEGV_MAPERR) | fault_addr: 0x0000000000000018
+                #00 pc 0x0000000000012340 /data/user/0/libsocial.so
+                """.trimIndent(),
+            )
+            logsDir.resolve("native_crash_com.other.app_1700000007000.log").writeText("OTHER_NATIVE_CRASH")
 
             val provider = buildSampleDiagnosticsProvider(recorder)
             val result = provider.exportLaunchCrashReport("com.demo.social", userId = 0)
@@ -94,6 +103,10 @@ class LaunchCrashLogExportTest {
             assertTrue(report.contains("Target App: Social Demo | pkg=com.demo.social"))
             assertTrue(report.contains("NullPointer in feed card"))
             assertTrue(report.contains("com.demo.social.HomeActivity"))
+            assertTrue(report.contains("Captured Guest C++ Native Signal Crashes (1)"))
+            assertTrue(report.contains("SEGV_MAPERR"))
+            assertTrue(report.contains("libsocial.so"))
+            assertFalse(report.contains("OTHER_NATIVE_CRASH"))
             assertTrue(report.contains("Android Crash Logcat Buffer"))
             assertTrue(report.contains("FATAL EXCEPTION: main"))
             assertTrue(report.contains("Native crash SIGSEGV in libdemo.so"))
@@ -103,6 +116,25 @@ class LaunchCrashLogExportTest {
             assertFalse(report.contains("secret-cookie-value"))
             assertTrue(report.contains("<REDACTED>"))
         }
+
+    @Test
+    fun `readRecentNativeCrashes prunes retained native crash dumps to configured cap`() {
+        val logsDir = tempDir.resolve("prune_native_logs").toFile().apply { mkdirs() }
+        val total = GuestCrashAndLaunchLogRecorder.MAX_RETAINED_CRASH_FILES + 5
+        for (i in 0 until total) {
+            val file = logsDir.resolve("native_crash_com.demo.app_${1_700_000_000_000L + i}.log")
+            file.writeText("dump #$i")
+            file.setLastModified(1_700_000_000_000L + i * 1_000L)
+        }
+        val recorder = GuestCrashAndLaunchLogRecorder(logsDir = logsDir)
+
+        val recent = recorder.readRecentNativeCrashes("com.demo.app", maxFiles = 3)
+        assertEquals(3, recent.size)
+        assertTrue(recent.first().content.contains("dump #${total - 1}"))
+
+        val remaining = logsDir.listFiles { f -> f.name.startsWith("native_crash_") }.orEmpty()
+        assertEquals(GuestCrashAndLaunchLogRecorder.MAX_RETAINED_CRASH_FILES, remaining.size)
+    }
 
     private suspend fun buildSampleDiagnosticsProvider(
         recorder: GuestCrashAndLaunchLogRecorder,

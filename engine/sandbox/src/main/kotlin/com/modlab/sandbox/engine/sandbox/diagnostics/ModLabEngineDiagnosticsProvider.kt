@@ -259,6 +259,7 @@ class ModLabEngineDiagnosticsProvider(
             val reportDto = buildDiagnosticReportDto()
             val runtimeSnapshot = runtimeLogCollector?.collect() ?: emptyRuntimeLogSnapshot()
             val storedCrashes = crashAndLaunchRecorder?.readRecentCrashes(normalizedPkg).orEmpty()
+            val storedNativeCrashes = crashAndLaunchRecorder?.readRecentNativeCrashes(normalizedPkg).orEmpty()
             val launchEvents = crashAndLaunchRecorder?.readRecentLaunchEvents(normalizedPkg).orEmpty()
             LaunchCrashReportBuilder.build(
                 LaunchCrashReportInput(
@@ -271,6 +272,7 @@ class ModLabEngineDiagnosticsProvider(
                     reportDto = reportDto,
                     runtimeSnapshot = runtimeSnapshot,
                     storedCrashes = storedCrashes,
+                    storedNativeCrashes = storedNativeCrashes,
                     launchEvents = launchEvents,
                     xposedLogs = xposedLogRingBuffer.snapshot(),
                 ),
