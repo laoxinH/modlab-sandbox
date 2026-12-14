@@ -29,6 +29,7 @@ fun VirtualPackageRecord.toDto(): VirtualPackageDto = VirtualPackageDto(
     icon = icon,
     labelRes = labelRes,
     metaData = metaData.map { it.toDto() },
+    requestedPermissions = requestedPermissions,
     components = components.map { it.toDto() },
 )
 
@@ -50,6 +51,7 @@ fun VirtualPackageDto.toDomain(): VirtualPackageRecord = VirtualPackageRecord(
     icon = icon,
     labelRes = labelRes,
     metaData = metaData.map { it.toDomain() },
+    requestedPermissions = requestedPermissions,
     components = components.map { it.toDomain() },
 )
 

@@ -126,6 +126,7 @@ data class VirtualPackageDto(
     val icon: Int = 0,
     val labelRes: Int = 0,
     val metaData: List<VirtualMetaEntryDto> = emptyList(),
+    val requestedPermissions: List<String> = emptyList(),
     val components: List<VirtualComponentDto> = emptyList(),
 )
 

@@ -110,6 +110,13 @@ class AndroidApkPackageParser(private val context: Context, private val pathLayo
             icon = appInfo.icon,
             labelRes = appInfo.labelRes,
             metaData = extractMetaEntries(appInfo.metaData),
+            requestedPermissions = pkgInfo.requestedPermissions
+                ?.asSequence()
+                ?.map { it.trim() }
+                ?.filter { it.isNotEmpty() }
+                ?.distinct()
+                ?.toList()
+                .orEmpty(),
             components = components,
         )
     }
@@ -266,6 +273,7 @@ class AndroidApkPackageParser(private val context: Context, private val pathLayo
                 PackageManager.GET_SERVICES.toLong() or
                 PackageManager.GET_RECEIVERS.toLong() or
                 PackageManager.GET_PROVIDERS.toLong() or
+                PackageManager.GET_PERMISSIONS.toLong() or
                 PackageManager.GET_META_DATA.toLong()
 
         private val TRANSLUCENT_WINDOW_ATTRS = intArrayOf(

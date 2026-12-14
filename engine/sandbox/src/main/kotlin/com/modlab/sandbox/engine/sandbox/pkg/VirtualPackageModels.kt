@@ -75,6 +75,7 @@ data class VirtualPackageRecord(
     val icon: Int = 0,
     val labelRes: Int = 0,
     val metaData: List<VirtualMetaEntry> = emptyList(),
+    val requestedPermissions: List<String> = emptyList(),
     val components: List<VirtualComponentRecord> = emptyList(),
     val iconPath: String? = null,
 ) {
