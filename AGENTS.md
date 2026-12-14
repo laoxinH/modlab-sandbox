@@ -115,6 +115,12 @@ clang-format --dry-run --Werror -style=file:config/clang-format/.clang-format en
 1. 在执行外部文件下载（`curl` / `Invoke-WebRequest` / Gradle 依赖同步）或 `git fetch` / `git pull` / `git push` 时，**优先读取并使用当前系统代理**（Windows 下可通过 `HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings` 的 `ProxyEnable` / `ProxyServer` 或环境变量 `HTTP_PROXY` / `HTTPS_PROXY` 获取）。
 2. 使用 `curl` 时显式传入 `-x <system_proxy>`；使用 `git` 时按需传入 `-c http.proxy=<system_proxy> -c https.proxy=<system_proxy>`（或写入本机 `git config`），避免裸连海外源导致超时或限速。
 
+### SOP-E：Git 分支、提交与合并规范
+1. **分支隔离**：严禁直接在 `main` 分支开发或提交未验证代码；所有任务必须从最新 `main` 切出独立分支（`feat/*`、`fix/*`、`refactor/*`、`perf/*`、`docs/*`、`test/*`、`chore/*`）。
+2. **原子化 Conventional Commits**：提交信息严格遵循 `<type>(<scope>): <subject>`（完整规范见 `CONTRIBUTING.md`），禁止无意义提交信息（如 `fix` / `update` / `wip`）。
+3. **合并前强制门禁**：合入 `main` 前必须顺序通过 `./gradlew spotlessApply verifyAll`、`:app:assembleReleaseVerify` 以及 16KB ELF 对齐检查；本地合入使用 `git merge --no-ff <branch>` 并清理已合并分支，PR 合入优先 Squash 或 `--no-ff`；严禁对 `main` 执行 `git push --force`。
+4. **推送审批边界**：仅在用户明确要求推送时执行 `git push`，日常任务默认只完成本地分支合并并保持工作区干净。
+
 ---
 
 ## 5. 延伸阅读
