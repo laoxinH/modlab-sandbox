@@ -1,23 +1,35 @@
 package com.modlab.sandbox.shortcut
 
-import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.os.Bundle
 import android.util.Log
+import androidx.activity.ComponentActivity
+import com.modlab.sandbox.engine.api.SandboxAppController
 import com.modlab.sandbox.launch.GuestLaunchSplashActivity
+import dagger.hilt.android.AndroidEntryPoint
+import javax.inject.Inject
 
 /**
  * Lightweight transparent trampoline Activity launched from pinned desktop shortcuts.
  *
- * Validates the target `(packageName, userId)` extras, forwards directly to
- * [GuestLaunchSplashActivity], and finishes immediately without entering Recents.
+ * When the target guest app's primary slot is already running with an active task, immediately
+ * brings that task to front without showing the launch splash; otherwise forwards to
+ * [GuestLaunchSplashActivity] and finishes without entering Recents.
  */
-class SandboxShortcutLaunchActivity : Activity() {
+@AndroidEntryPoint
+class SandboxShortcutLaunchActivity : ComponentActivity() {
+    @Inject
+    lateinit var sandboxAppController: SandboxAppController
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val request = GuestLaunchSplashActivity.parseLaunchRequest(intent)
         if (request == null) {
             Log.w(TAG, "Ignoring shortcut launch intent with missing or invalid sandbox target")
+            finish()
+            return
+        }
+        if (sandboxAppController.tryBringRunningTaskToFront(request.packageName, request.userId)) {
             finish()
             return
         }

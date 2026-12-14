@@ -30,7 +30,11 @@ import com.modlab.sandbox.launch.GuestLaunchSplashActivity
 import com.modlab.sandbox.shortcut.SandboxShortcutPinHelper
 
 @Composable
-fun ModLabApp(modifier: Modifier = Modifier, navController: NavHostController = rememberNavController()) {
+fun ModLabApp(
+    modifier: Modifier = Modifier,
+    navController: NavHostController = rememberNavController(),
+    onTryResumeRunningApp: (String, Int) -> Boolean = { _, _ -> false },
+) {
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = TopLevelDestination.fromNavDestination(backStackEntry?.destination)
     val navDestinations = TopLevelDestination.entries.map { destination ->
@@ -48,16 +52,18 @@ fun ModLabApp(modifier: Modifier = Modifier, navController: NavHostController = 
         navController.navigateToDiagnosticsLogs(modulePackage)
     }
     val requestLaunchApp: (VirtualApp) -> Unit = { app ->
-        context.startActivity(
-            GuestLaunchSplashActivity.createIntent(
-                context = context,
-                packageName = app.packageName,
-                userId = app.userId,
-                appLabel = app.label,
-                displayAlias = app.displayAlias,
-                iconPath = app.iconPath,
-            ),
-        )
+        if (!onTryResumeRunningApp(app.packageName, app.userId)) {
+            context.startActivity(
+                GuestLaunchSplashActivity.createIntent(
+                    context = context,
+                    packageName = app.packageName,
+                    userId = app.userId,
+                    appLabel = app.label,
+                    displayAlias = app.displayAlias,
+                    iconPath = app.iconPath,
+                ),
+            )
+        }
     }
     val requestViewCrashLog: (VirtualApp) -> Unit = { app ->
         context.startActivity(

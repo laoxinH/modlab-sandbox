@@ -47,6 +47,8 @@ interface GuestProcessLauncher {
         PrewarmOutcome(status = PrewarmOutcomeStatus.PREWARMED, elapsedMs = 0L)
 
     fun isSlotProcessAlive(slotIndex: Int, pid: Int?): Boolean = pid != null && pid > 0
+
+    fun moveSlotTaskToFront(slotIndex: Int): Boolean = false
 }
 
 class AndroidGuestProcessLauncher(private val context: Context) : GuestProcessLauncher {
@@ -155,6 +157,17 @@ class AndroidGuestProcessLauncher(private val context: Context) : GuestProcessLa
         }
     }
 
+    override fun moveSlotTaskToFront(slotIndex: Int): Boolean {
+        val am = context.getSystemService(ActivityManager::class.java) ?: return false
+        val matchingTask = am.appTasks.orEmpty().firstOrNull { appTask ->
+            matchesSlotAppTask(appTask, slotIndex, requireActivities = true)
+        } ?: return false
+        return runCatching {
+            matchingTask.moveToFront()
+            true
+        }.getOrDefault(false)
+    }
+
     private fun decodePrewarmResponse(slotIndex: Int, packageName: String, response: Bundle?): PrewarmOutcome {
         if (response == null) return deadSlotOutcome(slotIndex, packageName, null)
         val ok = response.getBoolean(GuestPrewarmContract.KEY_OK, false)
@@ -195,10 +208,26 @@ class AndroidGuestProcessLauncher(private val context: Context) : GuestProcessLa
 
     private fun finishSlotAppTasks(am: ActivityManager, slotIndex: Int) {
         am.appTasks?.forEach { appTask ->
-            val rootClassName = runCatching { appTask.taskInfo?.baseIntent?.component?.className }.getOrNull()
-            if (StubComponentNames.parseActivitySlotIndexFromClassName(rootClassName) == slotIndex) {
+            if (matchesSlotAppTask(appTask, slotIndex, requireActivities = false)) {
                 runCatching { appTask.finishAndRemoveTask() }
             }
+        }
+    }
+
+    private fun matchesSlotAppTask(
+        appTask: ActivityManager.AppTask,
+        slotIndex: Int,
+        requireActivities: Boolean,
+    ): Boolean {
+        val info = runCatching { appTask.taskInfo }.getOrNull() ?: return false
+        if (requireActivities && info.numActivities <= 0) return false
+        val candidates = listOf(
+            info.baseIntent.component?.className,
+            info.baseActivity?.className,
+            info.topActivity?.className,
+        )
+        return candidates.any { className ->
+            StubComponentNames.parseActivitySlotIndexFromClassName(className) == slotIndex
         }
     }
 
@@ -231,8 +260,15 @@ class SandboxCoreCoordinator(
 
     fun activeSlotCount(): Int = slotPool.activeSlotCount()
 
-    fun isPackageRunning(packageName: String, userId: Int = VirtualApp.DEFAULT_USER_ID): Boolean =
-        slotPool.findSlotsByPackage(packageName, userId).isNotEmpty()
+    fun isPackageRunning(packageName: String, userId: Int = VirtualApp.DEFAULT_USER_ID): Boolean {
+        val primaryProcess = launchOrchestrator.resolvePrimaryProcessName(packageName, userId, componentResolver)
+        return launchOrchestrator.isPrimarySlotAlive(packageName, userId, primaryProcess)
+    }
+
+    fun tryBringRunningTaskToFront(packageName: String, userId: Int = VirtualApp.DEFAULT_USER_ID): Boolean {
+        val primaryProcess = launchOrchestrator.resolvePrimaryProcessName(packageName, userId, componentResolver)
+        return launchOrchestrator.tryBringRunningTaskToFront(packageName, userId, primaryProcess)
+    }
 
     fun getSlotProcessName(slotIndex: Int): String? = slotPool.getSlot(slotIndex)?.effectiveProcessName
 

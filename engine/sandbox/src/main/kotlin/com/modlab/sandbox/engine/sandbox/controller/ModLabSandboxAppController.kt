@@ -70,13 +70,15 @@ class ModLabSandboxAppController @Inject constructor(
         coreCoordinator.observeSlots(),
         iconHydrator.revisionFlow,
     ) { persistedResult, slots, _ ->
-        val runningPackages = slots
+        val candidatePackages = slots
             .filter { it.isActive && it.userId == userId }
             .mapNotNull { it.packageName }
             .toSet()
         when (persistedResult) {
             is AppResult.Success -> persistedResult.data.map { app ->
-                iconHydrator.hydrateIcon(app.copy(isRunning = app.packageName in runningPackages))
+                val isPrimaryRunning = app.packageName in candidatePackages &&
+                    coreCoordinator.isPackageRunning(app.packageName, userId)
+                iconHydrator.hydrateIcon(app.copy(isRunning = isPrimaryRunning))
             }
 
             is AppResult.Failure -> {
@@ -96,13 +98,15 @@ class ModLabSandboxAppController @Inject constructor(
         coreCoordinator.observeSlots(),
         iconHydrator.revisionFlow,
     ) { persistedResult, slots, _ ->
-        val runningInstances = slots
+        val candidateInstances = slots
             .filter { it.isActive && it.packageName != null }
             .map { "${it.packageName}:${it.userId}" }
             .toSet()
         when (persistedResult) {
             is AppResult.Success -> persistedResult.data.map { app ->
-                iconHydrator.hydrateIcon(app.copy(isRunning = app.instanceKey in runningInstances))
+                val isPrimaryRunning = app.instanceKey in candidateInstances &&
+                    coreCoordinator.isPackageRunning(app.packageName, app.userId)
+                iconHydrator.hydrateIcon(app.copy(isRunning = isPrimaryRunning))
             }
 
             is AppResult.Failure -> {
@@ -308,6 +312,13 @@ class ModLabSandboxAppController @Inject constructor(
 
     override suspend fun launchApp(packageName: String, userId: Int): AppResult<Unit> =
         launchAppWithProgress(packageName = packageName, userId = userId)
+
+    override fun tryBringRunningTaskToFront(packageName: String, userId: Int): Boolean {
+        val validationError = SandboxPathLayout.validatePackageName(packageName)
+            ?: SandboxPathLayout.validateUserId(userId)
+        if (validationError != null) return false
+        return coreCoordinator.tryBringRunningTaskToFront(packageName, userId)
+    }
 
     override suspend fun launchAppWithProgress(
         packageName: String,

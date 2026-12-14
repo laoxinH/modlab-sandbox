@@ -7,6 +7,7 @@ import com.modlab.sandbox.core.error.EngineError
 import com.modlab.sandbox.engine.api.LaunchStage
 import com.modlab.sandbox.engine.sandbox.pkg.VirtualComponentKind
 import com.modlab.sandbox.engine.sandbox.pkg.VirtualComponentRecord
+import com.modlab.sandbox.engine.sandbox.pkg.VirtualComponentResolver
 import com.modlab.sandbox.engine.sandbox.pkg.VirtualPackageRecord
 
 /**
@@ -26,6 +27,43 @@ internal class GuestLaunchOrchestrator(
         data object RetryNextSlot : PrewarmStepResult
 
         data class Abort(val failure: AppResult.Failure) : PrewarmStepResult
+    }
+
+    fun resolvePrimaryProcessName(
+        packageName: String,
+        userId: Int,
+        componentResolver: VirtualComponentResolver,
+    ): String {
+        val launcherProcess = (componentResolver.resolveLauncherActivity(packageName, userId) as? AppResult.Success)
+            ?.data
+            ?.processName
+        return ProcessSlotPool.normalizeProcessName(packageName, launcherProcess)
+    }
+
+    fun isPrimarySlotAlive(packageName: String, userId: Int, primaryProcess: String): Boolean {
+        val slot = slotPool.findSlot(packageName, userId, processName = primaryProcess) ?: return false
+        return slot.state != ProcessSlotState.RUNNING || processLauncher.isSlotProcessAlive(slot.slotIndex, slot.pid)
+    }
+
+    fun tryBringRunningTaskToFront(packageName: String, userId: Int, primaryProcess: String): Boolean {
+        val slot = slotPool.findSlot(packageName, userId, processName = primaryProcess)
+        val isHot = slot != null &&
+            slot.state == ProcessSlotState.RUNNING &&
+            processLauncher.isSlotProcessAlive(slot.slotIndex, slot.pid)
+        if (!isHot) return false
+        val moved = processLauncher.moveSlotTaskToFront(slot.slotIndex)
+        if (moved) {
+            logger.i(
+                TAG,
+                "Brought hot running guest task to front without relaunch",
+                mapOf(
+                    "packageName" to packageName,
+                    "userId" to userId.toString(),
+                    "slot" to slot.slotIndex.toString(),
+                ),
+            )
+        }
+        return moved
     }
 
     suspend fun launch(
@@ -55,8 +93,7 @@ internal class GuestLaunchOrchestrator(
 
             when (val step = evaluatePrewarmStep(pkgRecord, allocation, enablePrewarm, attempts, onStageChanged)) {
                 PrewarmStepResult.Proceed -> {
-                    onStageChanged(LaunchStage.STARTING_ACTIVITY)
-                    finalResult = dispatchStubActivity(pkgRecord, targetComponent, allocation)
+                    finalResult = resumeOrDispatchStubActivity(pkgRecord, targetComponent, allocation, onStageChanged)
                 }
 
                 PrewarmStepResult.RetryNextSlot -> {
@@ -179,6 +216,36 @@ internal class GuestLaunchOrchestrator(
         val snapshot = slotPool.getSlot(allocation.slotIndex) ?: return false
         return snapshot.state == ProcessSlotState.RUNNING &&
             processLauncher.isSlotProcessAlive(allocation.slotIndex, snapshot.pid)
+    }
+
+    private suspend fun resumeOrDispatchStubActivity(
+        pkgRecord: VirtualPackageRecord,
+        targetComponent: VirtualComponentRecord,
+        allocation: SlotAllocation,
+        onStageChanged: (LaunchStage) -> Unit,
+    ): AppResult<StubLaunchPlan> {
+        if (isHotRunningSlot(allocation) && processLauncher.moveSlotTaskToFront(allocation.slotIndex)) {
+            logger.i(
+                TAG,
+                "Resumed existing guest task via moveToFront inside launch orchestrator",
+                mapOf(
+                    "packageName" to pkgRecord.packageName,
+                    "slot" to allocation.slotIndex.toString(),
+                ),
+            )
+            onStageChanged(LaunchStage.FIRST_FRAME_RENDERED)
+            val rawIntent = processLauncher.createTargetActivityIntent(pkgRecord.packageName, targetComponent.className)
+            return AppResult.Success(
+                StubLaunchPlan(
+                    packageRecord = pkgRecord,
+                    targetComponent = targetComponent,
+                    allocation = allocation,
+                    stubIntent = rawIntent,
+                ),
+            )
+        }
+        onStageChanged(LaunchStage.STARTING_ACTIVITY)
+        return dispatchStubActivity(pkgRecord, targetComponent, allocation)
     }
 
     private suspend fun dispatchStubActivity(

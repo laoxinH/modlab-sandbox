@@ -121,6 +121,64 @@ class GuestPrewarmLaunchOrchestratorTest {
         assertTrue(resetSlots.isEmpty())
     }
 
+    @Test
+    fun `tryBringRunningTaskToFront brings live primary task to front without relaunch`() = runTest {
+        val launcher = FakePrewarmLauncher(
+            aliveSlots = mutableSetOf(0),
+            resumableTaskSlots = mutableSetOf(0),
+        )
+        val slotPool = ProcessSlotPool()
+        val coordinator = createCoordinator(launcher, slotPool)
+
+        slotPool.acquireSlot(GUEST_PKG, 0, processName = GUEST_PKG)
+        slotPool.markRunning(0, pid = 4321)
+
+        assertTrue(coordinator.tryBringRunningTaskToFront(GUEST_PKG, 0))
+        assertEquals(listOf(0), launcher.movedToFrontSlots)
+        assertTrue(launcher.startedSlots.isEmpty())
+        assertTrue(launcher.prewarmedSlots.isEmpty())
+    }
+
+    @Test
+    fun `hot running slot with live task resumes via moveToFront inside launch orchestrator`() = runTest {
+        val launcher = FakePrewarmLauncher(
+            aliveSlots = mutableSetOf(0),
+            resumableTaskSlots = mutableSetOf(0),
+        )
+        val slotPool = ProcessSlotPool()
+        val coordinator = createCoordinator(launcher, slotPool)
+
+        slotPool.acquireSlot(GUEST_PKG, 0, processName = GUEST_PKG)
+        slotPool.markRunning(0, pid = 4321)
+
+        val stages = mutableListOf<LaunchStage>()
+        val result = coordinator.prepareAndLaunchActivity(GUEST_PKG, 0, onStageChanged = stages::add)
+
+        val plan = assertInstanceOf(AppResult.Success::class.java, result).data as StubLaunchPlan
+        assertTrue(plan.allocation.reused)
+        assertEquals(listOf(0), launcher.movedToFrontSlots)
+        assertTrue(launcher.prewarmedSlots.isEmpty())
+        assertTrue(launcher.startedSlots.isEmpty())
+        assertEquals(listOf(LaunchStage.PREPARING_ENVIRONMENT, LaunchStage.FIRST_FRAME_RENDERED), stages)
+    }
+
+    @Test
+    fun `sub-process only slot does not report primary package as running or resumable`() = runTest {
+        val launcher = FakePrewarmLauncher(
+            aliveSlots = mutableSetOf(0),
+            resumableTaskSlots = mutableSetOf(0),
+        )
+        val slotPool = ProcessSlotPool()
+        val coordinator = createCoordinator(launcher, slotPool)
+
+        slotPool.acquireSlot(GUEST_PKG, 0, processName = "$GUEST_PKG:push")
+        slotPool.markRunning(0, pid = 5678)
+
+        assertFalse(coordinator.isPackageRunning(GUEST_PKG, 0))
+        assertFalse(coordinator.tryBringRunningTaskToFront(GUEST_PKG, 0))
+        assertTrue(launcher.movedToFrontSlots.isEmpty())
+    }
+
     private suspend fun createCoordinator(
         launcher: FakePrewarmLauncher,
         slotPool: ProcessSlotPool = ProcessSlotPool(),
@@ -165,11 +223,13 @@ class GuestPrewarmLaunchOrchestratorTest {
     private class FakePrewarmLauncher(
         private val aliveSlots: MutableSet<Int> = mutableSetOf(),
         private val deadOnSlots: MutableSet<Int> = mutableSetOf(),
+        private val resumableTaskSlots: MutableSet<Int> = mutableSetOf(),
     ) : GuestProcessLauncher {
         val prewarmedSlots = mutableListOf<Int>()
         val startedSlots = mutableListOf<Int>()
         val startedClearTaskFlags = mutableListOf<Pair<Int, Boolean>>()
         val terminatedSlots = mutableListOf<Int>()
+        val movedToFrontSlots = mutableListOf<Int>()
 
         override fun createTargetActivityIntent(packageName: String, className: String): Intent = mockk(relaxed = true)
 
@@ -203,6 +263,12 @@ class GuestPrewarmLaunchOrchestratorTest {
         }
 
         override fun isSlotProcessAlive(slotIndex: Int, pid: Int?): Boolean = slotIndex in aliveSlots
+
+        override fun moveSlotTaskToFront(slotIndex: Int): Boolean {
+            if (slotIndex !in resumableTaskSlots) return false
+            movedToFrontSlots += slotIndex
+            return true
+        }
     }
 
     private object FakePrewarmIntentCarrier : IntentCarrierBridge {
