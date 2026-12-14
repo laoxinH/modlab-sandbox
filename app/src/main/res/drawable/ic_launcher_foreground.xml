@@ -1,0 +1,237 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="512"
+    android:viewportHeight="512">
+
+    <!-- Scaled 0.78 around center (256,256) so entire emblem sits strictly inside 66/108 adaptive safe circle -->
+    <group
+        android:pivotX="256"
+        android:pivotY="256"
+        android:scaleX="0.78"
+        android:scaleY="0.78">
+
+        <!-- Soft drop shadow under hexagonal sandbox container -->
+        <path
+            android:fillAlpha="0.45"
+            android:fillColor="#FF030712"
+            android:pathData="M234.1,100.7 Q256,88 277.9,100.7 L391.7,166.3 Q413.6,179 413.6,204.3 L413.6,335.7 Q413.6,361 391.7,373.7 L277.9,439.3 Q256,452 234.1,439.3 L120.3,373.7 Q98.4,361 98.4,335.7 L98.4,204.3 Q98.4,179 120.3,166.3 Z" />
+
+        <!-- 1. Outer Hexagonal Sandbox Containment Vault -->
+        <path
+            android:pathData="M234.1,86.7 Q256,74 277.9,86.7 L391.7,152.3 Q413.6,165 413.6,190.3 L413.6,321.7 Q413.6,347 391.7,359.7 L277.9,425.3 Q256,438 234.1,425.3 L120.3,359.7 Q98.4,347 98.4,321.7 L98.4,190.3 Q98.4,165 120.3,152.3 Z"
+            android:strokeLineJoin="round"
+            android:strokeWidth="10.5">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:endX="400"
+                    android:endY="428"
+                    android:startX="112"
+                    android:startY="84"
+                    android:type="linear">
+                    <item android:color="#F2152B63" android:offset="0.0" />
+                    <item android:color="#F70D193C" android:offset="0.54" />
+                    <item android:color="#FA17143E" android:offset="1.0" />
+                </gradient>
+            </aapt:attr>
+            <aapt:attr name="android:strokeColor">
+                <gradient
+                    android:endX="402"
+                    android:endY="426"
+                    android:startX="110"
+                    android:startY="86"
+                    android:type="linear">
+                    <item android:color="#FFA5F3FC" android:offset="0.0" />
+                    <item android:color="#FF38BDF8" android:offset="0.32" />
+                    <item android:color="#FF5B7CF7" android:offset="0.68" />
+                    <item android:color="#FFA78BFA" android:offset="1.0" />
+                </gradient>
+            </aapt:attr>
+        </path>
+
+        <!-- 2. Inner Sandbox Isolation Chamber Bevel -->
+        <path
+            android:fillColor="#00000000"
+            android:pathData="M238.5,117.1 Q256,107 273.5,117.1 L367.5,171.4 Q385,181.5 385,201.7 L385,310.3 Q385,330.5 367.5,340.6 L273.5,394.9 Q256,405 238.5,394.9 L144.5,340.6 Q127,330.5 127,310.3 L127,201.7 Q127,181.5 144.5,171.4 Z"
+            android:strokeLineJoin="round"
+            android:strokeWidth="3.5">
+            <aapt:attr name="android:strokeColor">
+                <gradient
+                    android:endX="385"
+                    android:endY="405"
+                    android:startX="127"
+                    android:startY="107"
+                    android:type="linear">
+                    <item android:color="#8567E8F9" android:offset="0.0" />
+                    <item android:color="#33818CF8" android:offset="0.50" />
+                    <item android:color="#7AC4B5FD" android:offset="1.0" />
+                </gradient>
+            </aapt:attr>
+        </path>
+
+        <!-- 3. Modular Xposed Side Hook Terminals -->
+        <path android:pathData="M126,242 Q133,242 133,249 L133,263 Q133,270 126,270 Q119,270 119,263 L119,249 Q119,242 126,242 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:endX="133"
+                    android:endY="270"
+                    android:startX="119"
+                    android:startY="242"
+                    android:type="linear">
+                    <item android:color="#FF97F0FF" android:offset="0.0" />
+                    <item android:color="#FF8B5CF6" android:offset="1.0" />
+                </gradient>
+            </aapt:attr>
+        </path>
+        <path android:pathData="M386,242 Q393,242 393,249 L393,263 Q393,270 386,270 Q379,270 379,263 L379,249 Q379,242 386,242 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:endX="393"
+                    android:endY="270"
+                    android:startX="379"
+                    android:startY="242"
+                    android:type="linear">
+                    <item android:color="#FF97F0FF" android:offset="0.0" />
+                    <item android:color="#FF8B5CF6" android:offset="1.0" />
+                </gradient>
+            </aapt:attr>
+        </path>
+
+        <!-- Internal radial cyan-violet glow aura behind Lab Core & 'M' -->
+        <path android:pathData="M140,232 a116,116 0 1,0 232,0 a116,116 0 1,0 -232,0">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:centerX="256"
+                    android:centerY="232"
+                    android:gradientRadius="116"
+                    android:type="radial">
+                    <item android:color="#9E22D3EE" android:offset="0.0" />
+                    <item android:color="#336366F1" android:offset="0.55" />
+                    <item android:color="#006366F1" android:offset="1.0" />
+                </gradient>
+            </aapt:attr>
+        </path>
+
+        <!-- 4. Lab Erlenmeyer Flask / Reagent Core -->
+        <!-- Flask rim -->
+        <path
+            android:fillColor="#FFCFFAFE"
+            android:pathData="M243.75,136 L268.25,136 Q272,136 272,139.75 Q272,143.5 268.25,143.5 L243.75,143.5 Q240,143.5 240,139.75 Q240,136 243.75,136 Z" />
+        <!-- Glass vessel body -->
+        <path
+            android:pathData="M247,143.5 L265,143.5 L265,164 L288,201 Q294,211 283,217.5 L259.5,230.5 Q256,232.5 252.5,230.5 L229,217.5 Q218,211 224,201 L247,164 Z"
+            android:strokeAlpha="0.75"
+            android:strokeColor="#FFA5F3FC"
+            android:strokeLineJoin="round"
+            android:strokeWidth="3">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:endX="286"
+                    android:endY="230"
+                    android:startX="226"
+                    android:startY="144"
+                    android:type="linear">
+                    <item android:color="#85E0F9FF" android:offset="0.0" />
+                    <item android:color="#3838BDF8" android:offset="1.0" />
+                </gradient>
+            </aapt:attr>
+        </path>
+        <!-- Glowing Cyan-Violet Reagent Liquid -->
+        <path android:pathData="M235.5,186 Q246,181 256,186 Q266,191 276.5,186 L286,202 Q290.5,209.5 281.5,215 L258.5,227.5 Q256,229 253.5,227.5 L230.5,215 Q221.5,209.5 226,202 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:endX="284"
+                    android:endY="228"
+                    android:startX="228"
+                    android:startY="184"
+                    android:type="linear">
+                    <item android:color="#FF67E8F9" android:offset="0.0" />
+                    <item android:color="#FF22D3EE" android:offset="0.52" />
+                    <item android:color="#FF8B5CF6" android:offset="1.0" />
+                </gradient>
+            </aapt:attr>
+        </path>
+        <!-- Ascending laboratory micro-bubbles -->
+        <path
+            android:fillAlpha="0.95"
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M243.8,174 a4.2,4.2 0 1,0 8.4,0 a4.2,4.2 0 1,0 -8.4,0" />
+        <path
+            android:fillAlpha="0.90"
+            android:fillColor="#FFCFFAFE"
+            android:pathData="M258.2,164 a2.8,2.8 0 1,0 5.6,0 a2.8,2.8 0 1,0 -5.6,0" />
+        <path
+            android:fillAlpha="0.82"
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M252,153 a2,2 0 1,0 4,0 a2,2 0 1,0 -4,0" />
+
+        <!-- 5. Sculptural Architectural 'M' Monogram -->
+        <!-- Extruded depth under-bevel -->
+        <path
+            android:fillAlpha="0.52"
+            android:pathData="M164,341 L164,209 Q164,195 177.5,201.5 L256,264 L334.5,201.5 Q348,195 348,209 L348,341 Q348,351 338,351 L321,351 Q311,351 311,341 L311,259 L265,296.5 Q256,303.5 247,296.5 L201,259 L201,341 Q201,351 191,351 L174,351 Q164,351 164,341 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:endX="348"
+                    android:endY="351"
+                    android:startX="164"
+                    android:startY="195"
+                    android:type="linear">
+                    <item android:color="#FF38BDF8" android:offset="0.0" />
+                    <item android:color="#FF7C5CFF" android:offset="1.0" />
+                </gradient>
+            </aapt:attr>
+        </path>
+
+        <!-- Primary luminous White-to-Cyan 'M' -->
+        <path android:pathData="M164,330 L164,198 Q164,184 177.5,190.5 L256,253 L334.5,190.5 Q348,184 348,198 L348,330 Q348,340 338,340 L321,340 Q311,340 311,330 L311,248 L265,285.5 Q256,292.5 247,285.5 L201,248 L201,330 Q201,340 191,340 L174,340 Q164,340 164,330 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:endX="344"
+                    android:endY="336"
+                    android:startX="168"
+                    android:startY="188"
+                    android:type="linear">
+                    <item android:color="#FFFFFFFF" android:offset="0.0" />
+                    <item android:color="#FFEAF9FF" android:offset="0.58" />
+                    <item android:color="#FFB0E8FF" android:offset="1.0" />
+                </gradient>
+            </aapt:attr>
+        </path>
+
+        <!-- Subtle right-wing sculptural facet fold -->
+        <path android:pathData="M256,253 L334.5,190.5 Q348,184 348,198 L348,330 Q348,340 338,340 L321,340 Q311,340 311,330 L311,248 L265,285.5 Q256,292.5 256,289 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:endX="348"
+                    android:endY="340"
+                    android:startX="256"
+                    android:startY="190"
+                    android:type="linear">
+                    <item android:color="#57BAE6FD" android:offset="0.0" />
+                    <item android:color="#386366F1" android:offset="1.0" />
+                </gradient>
+            </aapt:attr>
+        </path>
+
+        <!-- 6. Bottom Containment Energy Pill -->
+        <path
+            android:fillAlpha="0.92"
+            android:pathData="M223,357 L289,357 Q294,357 294,362 Q294,367 289,367 L223,367 Q218,367 218,362 Q218,357 223,357 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:endX="294"
+                    android:endY="367"
+                    android:startX="218"
+                    android:startY="357"
+                    android:type="linear">
+                    <item android:color="#FF67E8F9" android:offset="0.0" />
+                    <item android:color="#FF22D3EE" android:offset="0.52" />
+                    <item android:color="#FF8B5CF6" android:offset="1.0" />
+                </gradient>
+            </aapt:attr>
+        </path>
+    </group>
+</vector>

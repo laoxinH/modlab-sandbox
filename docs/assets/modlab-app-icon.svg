@@ -1,0 +1,282 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="ModLab Sandbox App Icon">
+  <defs>
+    <!-- Deep Space Indigo-Cyan background gradient -->
+    <linearGradient id="bgGrad" x1="8%" y1="0%" x2="92%" y2="100%">
+      <stop offset="0%" stop-color="#091126"/>
+      <stop offset="50%" stop-color="#11224D"/>
+      <stop offset="100%" stop-color="#1A1744"/>
+    </linearGradient>
+
+    <!-- Soft ambient cyan-violet core glow -->
+    <radialGradient id="ambientGlow" cx="50%" cy="46%" r="48%">
+      <stop offset="0%" stop-color="#38D9F5" stop-opacity="0.34"/>
+      <stop offset="52%" stop-color="#4F46E5" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#091126" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Subtle top highlight sheen on squircle -->
+    <linearGradient id="bgSheen" x1="15%" y1="0%" x2="85%" y2="75%">
+      <stop offset="0%" stop-color="#97F0FF" stop-opacity="0.22"/>
+      <stop offset="40%" stop-color="#FFFFFF" stop-opacity="0.05"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+
+    <!-- Outer Hexagonal Sandbox Container rim gradient -->
+    <linearGradient id="hexRimGrad" x1="12%" y1="4%" x2="88%" y2="96%">
+      <stop offset="0%" stop-color="#A5F3FC"/>
+      <stop offset="32%" stop-color="#38BDF8"/>
+      <stop offset="68%" stop-color="#5B7CF7"/>
+      <stop offset="100%" stop-color="#A78BFA"/>
+    </linearGradient>
+
+    <!-- Hexagonal glass chamber fill -->
+    <linearGradient id="hexGlassFill" x1="18%" y1="6%" x2="82%" y2="94%">
+      <stop offset="0%" stop-color="#152B63" stop-opacity="0.95"/>
+      <stop offset="54%" stop-color="#0D193C" stop-opacity="0.97"/>
+      <stop offset="100%" stop-color="#17143E" stop-opacity="0.98"/>
+    </linearGradient>
+
+    <!-- Inner isolation ring stroke -->
+    <linearGradient id="innerHexGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#67E8F9" stop-opacity="0.52"/>
+      <stop offset="50%" stop-color="#818CF8" stop-opacity="0.20"/>
+      <stop offset="100%" stop-color="#C4B5FD" stop-opacity="0.48"/>
+    </linearGradient>
+
+    <!-- Sculptural 'M' monogram luminous fill -->
+    <linearGradient id="mMonoGrad" x1="12%" y1="8%" x2="88%" y2="94%">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="58%" stop-color="#EAF9FF"/>
+      <stop offset="100%" stop-color="#B0E8FF"/>
+    </linearGradient>
+
+    <!-- Subtle right-wing facet shading for 3D sculptural feel -->
+    <linearGradient id="mRightFacet" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#BAE6FD" stop-opacity="0.34"/>
+      <stop offset="100%" stop-color="#6366F1" stop-opacity="0.22"/>
+    </linearGradient>
+
+    <!-- Subtle architectural under-bevel for 'M' -->
+    <linearGradient id="mDepthGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="100%" stop-color="#7C5CFF"/>
+    </linearGradient>
+
+    <!-- Lab Flask glass vessel upper body -->
+    <linearGradient id="flaskGlassGrad" x1="15%" y1="0%" x2="85%" y2="100%">
+      <stop offset="0%" stop-color="#E0F9FF" stop-opacity="0.52"/>
+      <stop offset="100%" stop-color="#38BDF8" stop-opacity="0.22"/>
+    </linearGradient>
+
+    <!-- Lab Flask glowing reagent liquid -->
+    <linearGradient id="labLiquidGrad" x1="15%" y1="0%" x2="85%" y2="100%">
+      <stop offset="0%" stop-color="#67E8F9"/>
+      <stop offset="52%" stop-color="#22D3EE"/>
+      <stop offset="100%" stop-color="#8B5CF6"/>
+    </linearGradient>
+
+    <!-- Lab Core glow aura -->
+    <radialGradient id="labCoreGlow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#22D3EE" stop-opacity="0.62"/>
+      <stop offset="55%" stop-color="#6366F1" stop-opacity="0.20"/>
+      <stop offset="100%" stop-color="#6366F1" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Drop shadow for hex container -->
+    <filter id="hexShadow" x="-18%" y="-18%" width="136%" height="136%">
+      <feDropShadow dx="0" dy="14" stdDeviation="18" flood-color="#030712" flood-opacity="0.64"/>
+    </filter>
+
+    <!-- Soft glow for lab core -->
+    <filter id="softGlow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="8" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+
+    <clipPath id="squircleClip">
+      <rect x="0" y="0" width="512" height="512" rx="116" ry="116"/>
+    </clipPath>
+  </defs>
+
+  <g clip-path="url(#squircleClip)">
+    <!-- 1. Deep Space Indigo-Cyan Rounded Canvas -->
+    <rect x="0" y="0" width="512" height="512" fill="url(#bgGrad)"/>
+    <rect x="0" y="0" width="512" height="512" fill="url(#ambientGlow)"/>
+
+    <!-- Precision Lab Calibration Orbit & Crosshairs (ultra-subtle) -->
+    <g stroke="#67E8F9" stroke-opacity="0.065" stroke-width="1.5" fill="none">
+      <circle cx="256" cy="256" r="218"/>
+      <circle cx="256" cy="256" r="178" stroke-dasharray="6 10"/>
+      <line x1="256" y1="22" x2="256" y2="68"/>
+      <line x1="256" y1="444" x2="256" y2="490"/>
+      <line x1="22" y1="256" x2="68" y2="256"/>
+      <line x1="444" y1="256" x2="490" y2="256"/>
+    </g>
+
+    <!-- Subtle inner squircle rim sheen -->
+    <rect x="2" y="2" width="508" height="508" rx="114" ry="114" fill="none" stroke="url(#bgSheen)" stroke-width="4"/>
+
+    <!-- 2. Outer Hexagonal Sandbox Containment Vault (R=182 around 256,256) -->
+    <g filter="url(#hexShadow)">
+      <path
+        d="M 234.1 86.7
+           Q 256 74 277.9 86.7
+           L 391.7 152.3
+           Q 413.6 165 413.6 190.3
+           L 413.6 321.7
+           Q 413.6 347 391.7 359.7
+           L 277.9 425.3
+           Q 256 438 234.1 425.3
+           L 120.3 359.7
+           Q 98.4 347 98.4 321.7
+           L 98.4 190.3
+           Q 98.4 165 120.3 152.3
+           Z"
+        fill="url(#hexGlassFill)"
+        stroke="url(#hexRimGrad)"
+        stroke-width="10.5"
+        stroke-linejoin="round"/>
+    </g>
+
+    <!-- 3. Inner Sandbox Isolation Chamber Bevel (R=149) -->
+    <path
+      d="M 238.5 117.1
+         Q 256 107 273.5 117.1
+         L 367.5 171.4
+         Q 385 181.5 385 201.7
+         L 385 310.3
+         Q 385 330.5 367.5 340.6
+         L 273.5 394.9
+         Q 256 405 238.5 394.9
+         L 144.5 340.6
+         Q 127 330.5 127 310.3
+         L 127 201.7
+         Q 127 181.5 144.5 171.4
+         Z"
+      fill="none"
+      stroke="url(#innerHexGrad)"
+      stroke-width="3.5"
+      stroke-linejoin="round"/>
+
+    <!-- Modular Xposed Side Hook Terminals on left & right chamber walls -->
+    <g fill="#67E8F9">
+      <rect x="119" y="242" width="14" height="28" rx="7" fill="url(#hexRimGrad)"/>
+      <rect x="379" y="242" width="14" height="28" rx="7" fill="url(#hexRimGrad)"/>
+    </g>
+
+    <!-- Subtle internal ambient glow behind the Lab Core & 'M' -->
+    <circle cx="256" cy="232" r="116" fill="url(#labCoreGlow)"/>
+
+    <!-- 4. Lab Flask / Reagent Core nestled in the 'M' cradle (symbolizing 'Lab') -->
+    <g filter="url(#softGlow)">
+      <!-- Flask lip rim -->
+      <rect x="240" y="136" width="32" height="7.5" rx="3.75" fill="#CFFAFE"/>
+      <!-- Glass vessel body (Erlenmeyer diamond-flask) -->
+      <path
+        d="M 247 143.5
+           L 265 143.5
+           L 265 164
+           L 288 201
+           Q 294 211 283 217.5
+           L 259.5 230.5
+           Q 256 232.5 252.5 230.5
+           L 229 217.5
+           Q 218 211 224 201
+           L 247 164
+           Z"
+        fill="url(#flaskGlassGrad)"
+        stroke="#A5F3FC"
+        stroke-opacity="0.72"
+        stroke-width="3"
+        stroke-linejoin="round"/>
+      <!-- Glowing cyan-violet reagent liquid in lower half of flask -->
+      <path
+        d="M 235.5 186
+           Q 246 181 256 186
+           Q 266 191 276.5 186
+           L 286 202
+           Q 290.5 209.5 281.5 215
+           L 258.5 227.5
+           Q 256 229 253.5 227.5
+           L 230.5 215
+           Q 221.5 209.5 226 202
+           Z"
+        fill="url(#labLiquidGrad)"/>
+      <!-- Luminous meniscus highlight & ascending bubbles -->
+      <circle cx="248" cy="174" r="4.2" fill="#FFFFFF" fill-opacity="0.95"/>
+      <circle cx="261" cy="164" r="2.8" fill="#CFFAFE" fill-opacity="0.90"/>
+      <circle cx="254" cy="153" r="2.0" fill="#FFFFFF" fill-opacity="0.82"/>
+    </g>
+
+    <!-- 5. Sculptural Architectural 'M' Monogram (symbolizing 'ModLab') -->
+    <!-- Extruded under-bevel shadow for 3D depth -->
+    <path
+      d="M 164 334
+         L 164 202
+         Q 164 188 177.5 194.5
+         L 256 257
+         L 334.5 194.5
+         Q 348 188 348 202
+         L 348 334
+         Q 348 344 338 344
+         L 321 344
+         Q 311 344 311 334
+         L 311 252
+         L 265 289.5
+         Q 256 296.5 247 289.5
+         L 201 252
+         L 201 334
+         Q 201 344 191 344
+         L 174 344
+         Q 164 344 164 334
+         Z"
+      fill="url(#mDepthGrad)"
+      transform="translate(0, 7)"
+      opacity="0.52"/>
+
+    <!-- Foreground crisp White-to-Ice-Cyan 'M' -->
+    <path
+      d="M 164 330
+         L 164 198
+         Q 164 184 177.5 190.5
+         L 256 253
+         L 334.5 190.5
+         Q 348 184 348 198
+         L 348 330
+         Q 348 340 338 340
+         L 321 340
+         Q 311 340 311 330
+         L 311 248
+         L 265 285.5
+         Q 256 292.5 247 285.5
+         L 201 248
+         L 201 330
+         Q 201 340 191 340
+         L 174 340
+         Q 164 340 164 330
+         Z"
+      fill="url(#mMonoGrad)"/>
+
+    <!-- Subtle right-half sculptural facet fold on the 'M' for tactile depth -->
+    <path
+      d="M 256 253
+         L 334.5 190.5
+         Q 348 184 348 198
+         L 348 330
+         Q 348 340 338 340
+         L 321 340
+         Q 311 340 311 330
+         L 311 248
+         L 265 285.5
+         Q 256 292.5 256 289
+         Z"
+      fill="url(#mRightFacet)"/>
+
+    <!-- 6. Bottom Containment Energy Pill (balancing visual weight inside hex) -->
+    <rect x="218" y="357" width="76" height="10" rx="5" fill="url(#labLiquidGrad)" opacity="0.92"/>
+  </g>
+</svg>
