@@ -8,8 +8,8 @@ android {
 
     defaultConfig {
         applicationId = "com.modlab.sample.guest"
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = (project.findProperty("guestDemoVersionCode") as? String)?.toIntOrNull() ?: 1
+        versionName = (project.findProperty("guestDemoVersionName") as? String) ?: "1.0.0"
     }
 }
 

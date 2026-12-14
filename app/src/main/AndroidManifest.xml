@@ -59,6 +59,13 @@
             android:taskAffinity=""
             android:theme="@style/Theme.ModLab" />
 
+        <activity
+            android:name=".installer.SandboxPackageInstallActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:taskAffinity=""
+            android:theme="@style/Theme.ModLab" />
+
         <service
             android:name="com.modlab.sandbox.engine.sandbox.runtime.SandboxTaskWatcherService"
             android:exported="false"

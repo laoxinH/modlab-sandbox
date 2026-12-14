@@ -38,6 +38,8 @@ import androidx.compose.ui.unit.dp
 private data class GuestProbeSnapshot(
     val packageName: String,
     val processName: String,
+    val versionAndInstallCap: String,
+    val persistedToken: String,
     val ioProbeResult: String,
     val statusBanner: String,
     val remoteProviderResult: String,
@@ -70,6 +72,7 @@ class MainActivity : ComponentActivity() {
         Log.i(
             TAG,
             "package=${initial.packageName} process=${initial.processName} " +
+                "version=${initial.versionAndInstallCap} token=${initial.persistedToken} " +
                 "banner=${initial.statusBanner} io=${initial.ioProbeResult} " +
                 "remote=${initial.remoteProviderResult} cross=${initial.crossContainerStatus}",
         )
@@ -81,6 +84,8 @@ class MainActivity : ComponentActivity() {
                     onSendNotification = ::postClickThroughNotification,
                     onOpenPicker = ::launchSystemPicker,
                     onOpenBrowser = ::launchExternalBrowser,
+                    onIntentSelfUpdate = { runAsyncSelfUpdate(usePackageInstaller = false) },
+                    onSessionSelfUpdate = { runAsyncSelfUpdate(usePackageInstaller = true) },
                 )
             }
         }
@@ -108,11 +113,35 @@ class MainActivity : ComponentActivity() {
     private fun captureSnapshot(): GuestProbeSnapshot = GuestProbeSnapshot(
         packageName = packageName,
         processName = Application.getProcessName(),
+        versionAndInstallCap = SelfUpdateProbe.versionSummary(this),
+        persistedToken = SelfUpdateProbe.ensurePersistedToken(this),
         ioProbeResult = GuestProbe.runFilesDirSelfTest(filesDir),
         statusBanner = GuestProbe.getStatusBanner(),
         remoteProviderResult = probeRemoteContentProvider(),
         crossContainerStatus = crossContainerStatus,
     )
+
+    private fun runAsyncSelfUpdate(usePackageInstaller: Boolean) {
+        crossContainerStatus = "DOWNLOADING_UPDATE..."
+        refreshSnapshot()
+        Thread {
+            val result = runCatching {
+                val apkFile = SelfUpdateProbe.downloadUpdateApk(this)
+                if (usePackageInstaller) {
+                    SelfUpdateProbe.launchPackageInstallerSessionUpdate(this, apkFile)
+                } else {
+                    SelfUpdateProbe.launchApkViewUpdate(this, apkFile)
+                }
+            }.getOrElse { err ->
+                "UPDATE_ERR ${err.javaClass.simpleName}:${err.message}"
+            }
+            Log.i(TAG, "SelfUpdate: $result")
+            runOnUiThread {
+                crossContainerStatus = result
+                refreshSnapshot()
+            }
+        }.start()
+    }
 
     private fun postClickThroughNotification() {
         crossContainerStatus = runCatching {
@@ -202,6 +231,8 @@ private fun GuestDemoScreen(
     onSendNotification: () -> Unit,
     onOpenPicker: () -> Unit,
     onOpenBrowser: () -> Unit,
+    onIntentSelfUpdate: () -> Unit,
+    onSessionSelfUpdate: () -> Unit,
 ) {
     Scaffold { innerPadding ->
         Column(
@@ -213,12 +244,25 @@ private fun GuestDemoScreen(
             verticalArrangement = Arrangement.spacedBy(ITEM_SPACING),
         ) {
             Text(text = "ModLab Guest Demo", style = MaterialTheme.typography.headlineSmall)
+            ProbeInfoCard(label = "Version & Install Cap", value = snapshot.versionAndInstallCap)
+            ProbeInfoCard(label = "Persisted User Token", value = snapshot.persistedToken)
             ProbeInfoCard(label = "Package Name", value = snapshot.packageName)
             ProbeInfoCard(label = "Process Name", value = snapshot.processName)
             ProbeInfoCard(label = "FilesDir IO Probe", value = snapshot.ioProbeResult)
             ProbeInfoCard(label = "Hook Status Banner", value = snapshot.statusBanner)
             ProbeInfoCard(label = "Remote Provider Probe", value = snapshot.remoteProviderResult)
             ProbeInfoCard(label = "Cross-Container Probe", value = snapshot.crossContainerStatus)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(ITEM_SPACING),
+            ) {
+                Button(onClick = onIntentSelfUpdate, modifier = Modifier.weight(1f)) {
+                    Text(text = "Update (Intent)")
+                }
+                Button(onClick = onSessionSelfUpdate, modifier = Modifier.weight(1f)) {
+                    Text(text = "Update (Session)")
+                }
+            }
             Button(onClick = onRefresh, modifier = Modifier.fillMaxWidth()) {
                 Text(text = "Re-run Probe")
             }
