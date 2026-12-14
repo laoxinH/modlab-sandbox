@@ -61,6 +61,7 @@ fun GuestLaunchSplashScreen(
     modifier: Modifier = Modifier,
     isExportingLog: Boolean = false,
     logExportFeedback: String? = null,
+    onViewCrashLog: () -> Unit = {},
     onExportLaunchLog: () -> Unit = {},
     onShareLaunchLog: () -> Unit = {},
 ) {
@@ -96,6 +97,7 @@ fun GuestLaunchSplashScreen(
                     splashState = splashState,
                     isExportingLog = isExportingLog,
                     logExportFeedback = logExportFeedback,
+                    onViewCrashLog = onViewCrashLog,
                     onExportLaunchLog = onExportLaunchLog,
                     onShareLaunchLog = onShareLaunchLog,
                     onClose = onClose,
@@ -182,6 +184,7 @@ private fun SplashStatusContent(
     splashState: GuestLaunchSplashState,
     isExportingLog: Boolean,
     logExportFeedback: String?,
+    onViewCrashLog: () -> Unit,
     onExportLaunchLog: () -> Unit,
     onShareLaunchLog: () -> Unit,
     onClose: () -> Unit,
@@ -224,6 +227,7 @@ private fun SplashStatusContent(
             splashState = splashState,
             isExportingLog = isExportingLog,
             logExportFeedback = logExportFeedback,
+            onViewCrashLog = onViewCrashLog,
             onExportLaunchLog = onExportLaunchLog,
             onShareLaunchLog = onShareLaunchLog,
             onClose = onClose,
@@ -236,6 +240,7 @@ private fun SplashFailureActions(
     splashState: GuestLaunchSplashState.Failed,
     isExportingLog: Boolean,
     logExportFeedback: String?,
+    onViewCrashLog: () -> Unit,
     onExportLaunchLog: () -> Unit,
     onShareLaunchLog: () -> Unit,
     onClose: () -> Unit,
@@ -251,24 +256,38 @@ private fun SplashFailureActions(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             FilledTonalButton(onClick = onClose) { Text(text = "关闭") }
-            Button(onClick = onExportLaunchLog, enabled = !isExportingLog) {
+            Button(onClick = onViewCrashLog) {
                 Icon(
                     imageVector = ModLabIcons.BugReport,
                     contentDescription = null,
                     modifier = Modifier.size(ModLabSpacing.Medium),
                 )
                 Spacer(modifier = Modifier.width(ModLabSpacing.ExtraSmall))
-                Text(text = if (isExportingLog) "导出中…" else "导出启动日志")
+                Text(text = "查看崩溃日志")
             }
         }
-        TextButton(onClick = onShareLaunchLog, enabled = !isExportingLog) {
-            Icon(
-                imageVector = ModLabIcons.Share,
-                contentDescription = null,
-                modifier = Modifier.size(ModLabSpacing.Medium),
-            )
-            Spacer(modifier = Modifier.width(ModLabSpacing.ExtraSmall))
-            Text(text = "直接分享日志文本")
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(ModLabSpacing.Small),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TextButton(onClick = onExportLaunchLog, enabled = !isExportingLog) {
+                Icon(
+                    imageVector = ModLabIcons.Download,
+                    contentDescription = null,
+                    modifier = Modifier.size(ModLabSpacing.Medium),
+                )
+                Spacer(modifier = Modifier.width(ModLabSpacing.ExtraSmall))
+                Text(text = if (isExportingLog) "导出中…" else "导出日志")
+            }
+            TextButton(onClick = onShareLaunchLog, enabled = !isExportingLog) {
+                Icon(
+                    imageVector = ModLabIcons.Share,
+                    contentDescription = null,
+                    modifier = Modifier.size(ModLabSpacing.Medium),
+                )
+                Spacer(modifier = Modifier.width(ModLabSpacing.ExtraSmall))
+                Text(text = "分享日志")
+            }
         }
         if (!logExportFeedback.isNullOrBlank()) {
             Text(

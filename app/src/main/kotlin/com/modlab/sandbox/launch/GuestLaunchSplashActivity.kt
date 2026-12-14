@@ -28,6 +28,7 @@ import com.modlab.sandbox.core.designsystem.theme.ModLabTheme
 import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.core.error.EngineError
 import com.modlab.sandbox.core.model.VirtualApp
+import com.modlab.sandbox.diagnostics.CrashLogViewerActivity
 import com.modlab.sandbox.engine.api.EngineDiagnosticsProvider
 import com.modlab.sandbox.engine.api.LaunchStage
 import com.modlab.sandbox.engine.api.SandboxAppController
@@ -141,6 +142,7 @@ class GuestLaunchSplashActivity : ComponentActivity() {
                     onClose = ::finishWithFade,
                     isExportingLog = isExportingLog,
                     logExportFeedback = logExportFeedback,
+                    onViewCrashLog = { openCrashLogViewer(request) },
                     onExportLaunchLog = { exportCrashLogForRequest(request, share = false) },
                     onShareLaunchLog = { exportCrashLogForRequest(request, share = true) },
                 )
@@ -247,6 +249,17 @@ class GuestLaunchSplashActivity : ComponentActivity() {
         if (!finishGuard.tryMarkFinishing(isAlreadyFinishing = isFinishing)) return
         finish()
         overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, android.R.anim.fade_in, android.R.anim.fade_out)
+    }
+
+    private fun openCrashLogViewer(request: GuestLaunchRequest) {
+        startActivity(
+            CrashLogViewerActivity.createIntent(
+                context = this,
+                packageName = request.packageName,
+                userId = request.userId,
+                appLabel = request.displayName,
+            ),
+        )
     }
 
     private fun exportCrashLogForRequest(request: GuestLaunchRequest, share: Boolean) {

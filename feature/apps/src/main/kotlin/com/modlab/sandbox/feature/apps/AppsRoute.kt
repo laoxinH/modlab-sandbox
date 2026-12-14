@@ -44,6 +44,7 @@ fun AppsRoute(
     modifier: Modifier = Modifier,
     onRequestLaunchApp: ((VirtualApp) -> Unit)? = null,
     onRequestPinShortcut: (VirtualApp, IconBadgePolicy) -> Unit = { _, _ -> },
+    onRequestViewCrashLog: ((VirtualApp) -> Unit)? = null,
     viewModel: AppsViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -51,7 +52,7 @@ fun AppsRoute(
     val coroutineScope = rememberCoroutineScope()
     var pendingExportApp by remember { mutableStateOf<VirtualApp?>(null) }
     var pendingRestoreApp by remember { mutableStateOf<VirtualApp?>(null) }
-    var pendingCrashLogApp by remember { mutableStateOf<VirtualApp?>(null) }
+    val fallbackCrashLogExporter = rememberCrashLogExporter(context, viewModel)
 
     val apkPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
@@ -103,7 +104,30 @@ fun AppsRoute(
         }
     }
 
-    val exportCrashLogLauncher = rememberLauncherForActivityResult(
+    AppsScreen(
+        uiState = uiState,
+        onEvent = viewModel::onEvent,
+        onRequestImportApk = { apkPickerLauncher.launch(APK_MIME_TYPES) },
+        onRequestExportBackup = { app ->
+            pendingExportApp = app
+            exportBackupLauncher.launch(SafBackupBridge.suggestedFileName(app))
+        },
+        onRequestExportLaunchLog = { app -> (onRequestViewCrashLog ?: fallbackCrashLogExporter)(app) },
+        onConfirmRestoreBackupPicker = { app ->
+            pendingRestoreApp = app
+            restoreBackupLauncher.launch(ZIP_OPEN_MIME_TYPES)
+        },
+        onNavigateToDiagnostics = onNavigateToDiagnostics,
+        modifier = modifier,
+        onRequestLaunchApp = onRequestLaunchApp,
+        onRequestPinShortcut = onRequestPinShortcut,
+    )
+}
+
+@Composable
+private fun rememberCrashLogExporter(context: Context, viewModel: AppsViewModel): (VirtualApp) -> Unit {
+    var pendingCrashLogApp by remember { mutableStateOf<VirtualApp?>(null) }
+    val launcher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument(TEXT_MIME_TYPE),
     ) { uri ->
         val targetApp = pendingCrashLogApp
@@ -117,28 +141,10 @@ fun AppsRoute(
             )
         }
     }
-
-    AppsScreen(
-        uiState = uiState,
-        onEvent = viewModel::onEvent,
-        onRequestImportApk = { apkPickerLauncher.launch(APK_MIME_TYPES) },
-        onRequestExportBackup = { app ->
-            pendingExportApp = app
-            exportBackupLauncher.launch(SafBackupBridge.suggestedFileName(app))
-        },
-        onRequestExportLaunchLog = { app ->
-            pendingCrashLogApp = app
-            exportCrashLogLauncher.launch(suggestedCrashLogFileName(app))
-        },
-        onConfirmRestoreBackupPicker = { app ->
-            pendingRestoreApp = app
-            restoreBackupLauncher.launch(ZIP_OPEN_MIME_TYPES)
-        },
-        onNavigateToDiagnostics = onNavigateToDiagnostics,
-        modifier = modifier,
-        onRequestLaunchApp = onRequestLaunchApp,
-        onRequestPinShortcut = onRequestPinShortcut,
-    )
+    return { app ->
+        pendingCrashLogApp = app
+        launcher.launch(suggestedCrashLogFileName(app))
+    }
 }
 
 private fun suggestedCrashLogFileName(app: VirtualApp): String {
