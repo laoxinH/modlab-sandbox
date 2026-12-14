@@ -8,6 +8,8 @@ set(MODLAB_PLT_BACKEND "LSPLT" CACHE STRING "PLT Hook backend implementation: BY
 set_property(CACHE MODLAB_PLT_BACKEND PROPERTY STRINGS BYTEHOOK LSPLT)
 
 set(MODLAB_IO_SOURCES
+    native_crash_dump.cpp
+    native_crash_recorder.cpp
     native_io_bridge.cpp
     path_redirector.cpp
     posix_io_callbacks.cpp

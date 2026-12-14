@@ -31,6 +31,7 @@ fun DiagnosticsRoute(
     modifier: Modifier = Modifier,
     initialModuleFilter: String? = null,
     onInitialModuleFilterConsumed: () -> Unit = {},
+    onRequestViewCrashLog: () -> Unit = {},
     viewModel: DiagnosticsViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -78,6 +79,7 @@ fun DiagnosticsRoute(
         uiState = uiState,
         snackbarHostState = snackbarHostState,
         onEvent = viewModel::onEvent,
+        onViewCrashLog = onRequestViewCrashLog,
         modifier = modifier,
     )
 }

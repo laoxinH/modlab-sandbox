@@ -31,6 +31,7 @@ internal fun DiagnosticsFloatingActionBar(
     isExporting: Boolean,
     onEvent: (DiagnosticsUiEvent) -> Unit,
     modifier: Modifier = Modifier,
+    onViewCrashLog: () -> Unit = {},
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
 
@@ -50,6 +51,7 @@ internal fun DiagnosticsFloatingActionBar(
                 expanded = menuExpanded,
                 onDismiss = { menuExpanded = false },
                 onEvent = onEvent,
+                onViewCrashLog = onViewCrashLog,
             )
         }
         Spacer(modifier = Modifier.width(ModLabSpacing.ExtraSmall))
@@ -114,14 +116,27 @@ private fun DiagnosticsExportSplitButton(
 }
 
 @Composable
-private fun ExportOptionsMenu(expanded: Boolean, onDismiss: () -> Unit, onEvent: (DiagnosticsUiEvent) -> Unit) {
+private fun ExportOptionsMenu(
+    expanded: Boolean,
+    onDismiss: () -> Unit,
+    onEvent: (DiagnosticsUiEvent) -> Unit,
+    onViewCrashLog: () -> Unit,
+) {
     DropdownMenu(
         expanded = expanded,
         onDismissRequest = onDismiss,
     ) {
         DropdownMenuItem(
-            text = { Text(text = "导出启动/闪退日志 (.txt)") },
+            text = { Text(text = "查看启动/闪退日志") },
             leadingIcon = { Icon(imageVector = ModLabIcons.BugReport, contentDescription = null) },
+            onClick = {
+                onDismiss()
+                onViewCrashLog()
+            },
+        )
+        DropdownMenuItem(
+            text = { Text(text = "导出启动/闪退日志 (.txt)") },
+            leadingIcon = { Icon(imageVector = ModLabIcons.Download, contentDescription = null) },
             onClick = {
                 onDismiss()
                 onEvent(DiagnosticsUiEvent.SaveLaunchCrashLog)

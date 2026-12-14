@@ -14,9 +14,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FloatingToolbarDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItemDefaults
@@ -35,6 +38,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.dp
 import com.modlab.sandbox.core.designsystem.components.ModLabErrorBanner
 import com.modlab.sandbox.core.designsystem.components.ModLabTopAppBar
 import com.modlab.sandbox.core.designsystem.icon.ModLabIcons
@@ -55,6 +59,7 @@ fun DiagnosticsScreen(
     snackbarHostState: SnackbarHostState,
     onEvent: (DiagnosticsUiEvent) -> Unit,
     modifier: Modifier = Modifier,
+    onViewCrashLog: () -> Unit = {},
 ) {
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
 
@@ -66,6 +71,7 @@ fun DiagnosticsScreen(
             ModLabTopAppBar(
                 title = "诊断中心",
                 subtitle = "引擎健康、进程槽与模块日志",
+                actions = { DiagnosticsCrashLogAction(onClick = onViewCrashLog) },
                 scrollBehavior = scrollBehavior,
             )
         },
@@ -86,6 +92,7 @@ fun DiagnosticsScreen(
                 DiagnosticsTab.HEALTH -> DiagnosticsHealthTab(
                     uiState = uiState,
                     onEvent = onEvent,
+                    onViewCrashLog = onViewCrashLog,
                     modifier = Modifier.weight(1f),
                 )
 
@@ -102,6 +109,23 @@ fun DiagnosticsScreen(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun DiagnosticsCrashLogAction(onClick: () -> Unit) {
+    FilledTonalButton(
+        onClick = onClick,
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+        modifier = Modifier.padding(end = ModLabSpacing.Small),
+    ) {
+        Icon(
+            imageVector = ModLabIcons.BugReport,
+            contentDescription = null,
+            modifier = Modifier.size(18.dp),
+        )
+        Spacer(modifier = Modifier.width(ModLabSpacing.ExtraSmall))
+        Text(text = "崩溃日志", maxLines = 1)
     }
 }
 
@@ -154,6 +178,7 @@ private fun DiagnosticsTabSwitcher(
 private fun DiagnosticsHealthTab(
     uiState: DiagnosticsUiState,
     onEvent: (DiagnosticsUiEvent) -> Unit,
+    onViewCrashLog: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Box(modifier = modifier.fillMaxSize()) {
@@ -164,6 +189,7 @@ private fun DiagnosticsHealthTab(
         DiagnosticsFloatingActionBar(
             isExporting = uiState.isExporting,
             onEvent = onEvent,
+            onViewCrashLog = onViewCrashLog,
             modifier = Modifier.align(Alignment.BottomCenter),
         )
     }

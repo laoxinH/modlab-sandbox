@@ -5,6 +5,8 @@ import com.modlab.sandbox.core.common.HiddenApiBridge
 import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.engine.nativeio.IoRedirectRule
 import com.modlab.sandbox.engine.nativeio.IoRuleSnapshot
+import com.modlab.sandbox.engine.nativeio.NativeCrashRecorderBridge
+import com.modlab.sandbox.engine.nativeio.NativeCrashRecorderConfig
 import com.modlab.sandbox.engine.nativeio.NativeIoBridge
 import com.modlab.sandbox.engine.nativeio.NativeIoStatus
 import com.modlab.sandbox.engine.nativeio.ProcStealthConfig
@@ -12,6 +14,7 @@ import com.modlab.sandbox.engine.nativeio.SandboxIoConfig
 import com.modlab.sandbox.engine.nativeio.SandboxIoRuleBuilder
 import com.modlab.sandbox.engine.sandbox.path.SandboxPathLayout
 import com.modlab.sandbox.engine.sandbox.path.guestDirectoriesToProvision
+import com.modlab.sandbox.engine.sandbox.path.logsDir
 import com.modlab.sandbox.engine.stealth.path.StealthVirtualCodePath
 import com.modlab.sandbox.engine.stealth.proc.StealthProcRuleBuilder
 import java.io.File
@@ -36,6 +39,8 @@ interface NativeIoEngineClient {
 
     fun installSeccompHook(guestCmdline: String, debug: Boolean = false): AppResult<Unit> = AppResult.Success(Unit)
 
+    fun installNativeCrashRecorder(config: NativeCrashRecorderConfig): AppResult<Unit> = AppResult.Success(Unit)
+
     fun status(): NativeIoStatus
 }
 
@@ -57,6 +62,9 @@ object DefaultNativeIoEngineClient : NativeIoEngineClient {
 
     override fun installSeccompHook(guestCmdline: String, debug: Boolean): AppResult<Unit> =
         NativeIoBridge.installSeccompHook(guestCmdline, debug)
+
+    override fun installNativeCrashRecorder(config: NativeCrashRecorderConfig): AppResult<Unit> =
+        NativeCrashRecorderBridge.install(config)
 
     override fun status(): NativeIoStatus = NativeIoBridge.status()
 }
@@ -182,6 +190,9 @@ class DefaultNativeIoBootstrapStep(private val nativeIoClient: NativeIoEngineCli
         request: GuestBootstrapRequest,
     ): AppResult.Failure? {
         val initResult = nativeIoClient.initialize(request.debugNativeIo)
+        if (initResult is AppResult.Success) {
+            installNativeCrashRecorderBestEffort(layout, request)
+        }
         val syncResult = if (initResult is AppResult.Success) {
             nativeIoClient.syncRules(snapshot)
         } else {
@@ -193,6 +204,23 @@ class DefaultNativeIoBootstrapStep(private val nativeIoClient: NativeIoEngineCli
             syncResult
         }
         return stealthResult as? AppResult.Failure
+    }
+
+    private fun installNativeCrashRecorderBestEffort(layout: SandboxPathLayout, request: GuestBootstrapRequest) {
+        runCatching {
+            val logsDir = File(layout.logsDir()).apply { mkdirs() }
+            nativeIoClient.installNativeCrashRecorder(
+                NativeCrashRecorderConfig(
+                    logsDir = logsDir.absolutePath,
+                    packageName = request.packageRecord.packageName,
+                    versionName = request.packageRecord.versionName,
+                    versionCode = request.packageRecord.versionCode,
+                    userId = request.packageRecord.userId,
+                    slotIndex = request.slotIndex,
+                    processName = request.resolvedProcessName,
+                ),
+            )
+        }
     }
 
     private fun applyProcStealth(layout: SandboxPathLayout, request: GuestBootstrapRequest): AppResult<Unit> {

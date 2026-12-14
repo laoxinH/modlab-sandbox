@@ -27,7 +27,7 @@ internal sealed interface CrashLogViewerUiState {
  */
 internal object CrashLogSectionParser {
     private val SECTION_HEADER_REGEX = Regex("""^---\s*(\d+)\.\s*(.+?)\s*---$""")
-    private val CRITICAL_SECTION_NUMBERS = setOf("2", "3", "4", "6")
+    private val CRITICAL_SECTION_NUMBERS = setOf("2", "3", "4", "5", "7")
 
     fun parse(rawReport: String): List<CrashLogSection> {
         if (rawReport.isBlank()) return emptyList()
@@ -71,12 +71,13 @@ internal object CrashLogSectionParser {
     private fun localizeSectionTitle(number: String, fallback: String): String = when (number) {
         "1" -> "引擎与沙盒状态摘要"
         "2" -> "已捕获的客体 Java/Kotlin 闪退堆栈"
-        "3" -> "系统 Crash 日志缓冲区（全流程 Java/Native）"
-        "4" -> "系统进程异常退出记录（Native 崩溃 / ANR / 信号）"
-        "5" -> "沙盒启动与页面生命周期时间线"
-        "6" -> "关键异常与错误摘录"
-        "7" -> "最近 Xposed 模块日志"
-        "8" -> "本 UID 运行日志尾部（Main Logcat）"
+        "3" -> "已捕获的客体 C++ Native 信号崩溃现场"
+        "4" -> "系统 Crash 日志缓冲区（全流程 Java/Native）"
+        "5" -> "系统进程异常退出记录（Native 崩溃 / ANR / 信号）"
+        "6" -> "沙盒启动与页面生命周期时间线"
+        "7" -> "关键异常与错误摘录"
+        "8" -> "最近 Xposed 模块日志"
+        "9" -> "本 UID 运行日志尾部（Main Logcat）"
         else -> fallback
     }
 }

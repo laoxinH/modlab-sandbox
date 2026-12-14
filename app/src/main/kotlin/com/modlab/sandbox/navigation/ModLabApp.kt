@@ -69,6 +69,9 @@ fun ModLabApp(modifier: Modifier = Modifier, navController: NavHostController = 
             ),
         )
     }
+    val requestViewGlobalCrashLog: () -> Unit = {
+        context.startActivity(CrashLogViewerActivity.createIntent(context = context))
+    }
     val requestPinShortcut: (VirtualApp, IconBadgePolicy) -> Unit = { app, badgePolicy ->
         val label = SandboxShortcutPinHelper.formatShortcutLabel(
             label = app.label,
@@ -98,6 +101,7 @@ fun ModLabApp(modifier: Modifier = Modifier, navController: NavHostController = 
             onRequestLaunchApp = requestLaunchApp,
             onRequestPinShortcut = requestPinShortcut,
             onRequestViewCrashLog = requestViewCrashLog,
+            onRequestViewGlobalCrashLog = requestViewGlobalCrashLog,
             modifier = Modifier.fillMaxSize(),
         )
     }
@@ -111,6 +115,7 @@ private fun ModLabNavHost(
     onRequestLaunchApp: (VirtualApp) -> Unit,
     onRequestPinShortcut: (VirtualApp, IconBadgePolicy) -> Unit,
     onRequestViewCrashLog: (VirtualApp) -> Unit,
+    onRequestViewGlobalCrashLog: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     NavHost(
@@ -141,6 +146,7 @@ private fun ModLabNavHost(
             DiagnosticsRoute(
                 initialModuleFilter = route.moduleFilter?.takeUnless { filterConsumed },
                 onInitialModuleFilterConsumed = { filterConsumed = true },
+                onRequestViewCrashLog = onRequestViewGlobalCrashLog,
             )
         }
         composable<SettingsDestination> {

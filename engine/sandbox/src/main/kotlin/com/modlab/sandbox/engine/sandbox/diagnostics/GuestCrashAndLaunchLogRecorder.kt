@@ -175,17 +175,29 @@ class GuestCrashAndLaunchLogRecorder(
         packageName: String? = null,
         maxFiles: Int = DEFAULT_MAX_CRASH_RECORDS,
     ): List<StoredCrashRecord> = synchronized(writeLock) {
+        readCrashFiles(CRASH_FILE_PREFIX, packageName, maxFiles)
+    }
+
+    fun readRecentNativeCrashes(
+        packageName: String? = null,
+        maxFiles: Int = DEFAULT_MAX_CRASH_RECORDS,
+    ): List<StoredCrashRecord> = synchronized(writeLock) {
+        pruneCrashFiles(NATIVE_CRASH_FILE_PREFIX)
+        readCrashFiles(NATIVE_CRASH_FILE_PREFIX, packageName, maxFiles)
+    }
+
+    private fun readCrashFiles(prefix: String, packageName: String?, maxFiles: Int): List<StoredCrashRecord> {
         val sanitizedFilter = packageName?.takeIf { it.isNotBlank() }?.replace(Regex("[^A-Za-z0-9._-]"), "_")
         val candidates = logsDir.listFiles { f ->
-            f.isFile && f.name.startsWith(CRASH_FILE_PREFIX) && f.name.endsWith(".log")
+            f.isFile && f.name.startsWith(prefix) && f.name.endsWith(".log")
         }.orEmpty()
             .sortedByDescending { it.lastModified() }
         val matching = if (sanitizedFilter != null) {
-            candidates.filter { it.name.contains("${CRASH_FILE_PREFIX}${sanitizedFilter}_") }
+            candidates.filter { it.name.contains("$prefix${sanitizedFilter}_") }
         } else {
             candidates
         }
-        matching.take(maxFiles).mapNotNull { file ->
+        return matching.take(maxFiles).mapNotNull { file ->
             runCatching {
                 StoredCrashRecord(
                     fileName = file.name,
@@ -204,8 +216,13 @@ class GuestCrashAndLaunchLogRecorder(
     }
 
     private fun pruneOldCrashFiles() {
+        pruneCrashFiles(CRASH_FILE_PREFIX)
+        pruneCrashFiles(NATIVE_CRASH_FILE_PREFIX)
+    }
+
+    private fun pruneCrashFiles(prefix: String) {
         val crashFiles = logsDir.listFiles { f ->
-            f.isFile && f.name.startsWith(CRASH_FILE_PREFIX) && f.name.endsWith(".log")
+            f.isFile && f.name.startsWith(prefix) && f.name.endsWith(".log")
         }.orEmpty().sortedByDescending { it.lastModified() }
         crashFiles.drop(MAX_RETAINED_CRASH_FILES).forEach { it.delete() }
     }
@@ -220,6 +237,7 @@ class GuestCrashAndLaunchLogRecorder(
         const val LAUNCH_JOURNAL_FILE = "launch_events.log"
         const val LAUNCH_JOURNAL_PREV_FILE = "launch_events.log.prev"
         const val CRASH_FILE_PREFIX = "crash_"
+        const val NATIVE_CRASH_FILE_PREFIX = "native_crash_"
         const val MAX_JOURNAL_BYTES = 256L * 1024L
         const val MAX_RETAINED_CRASH_FILES = 20
         const val MAX_BREADCRUMBS = 30

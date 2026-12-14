@@ -13,6 +13,7 @@ data class LaunchCrashReportInput(
     val reportDto: SandboxDiagnosticReportDto,
     val runtimeSnapshot: RuntimeLogSnapshot,
     val storedCrashes: List<StoredCrashRecord>,
+    val storedNativeCrashes: List<StoredCrashRecord> = emptyList(),
     val launchEvents: List<String>,
     val xposedLogs: List<XposedLogEntry>,
 )
@@ -39,7 +40,11 @@ object LaunchCrashReportBuilder {
         "SIGBUS",
         "SIGSYS",
         "SIGABRT",
+        "SIGILL",
+        "SIGFPE",
+        "SIGTRAP",
         "Fatal signal",
+        "ModLabNativeCrash",
         "GuestBootstrapper",
         "GuestLaunchSplash",
         "GuestEnvBuilder",
@@ -62,6 +67,7 @@ object LaunchCrashReportBuilder {
             appendHeaderSection(input)
             appendEngineSummarySection(input.reportDto)
             appendStoredCrashesSection(input.storedCrashes)
+            appendStoredNativeCrashesSection(input.storedNativeCrashes)
             appendCrashBufferSection(input.runtimeSnapshot.crashLogcatLines)
             appendProcessExitSection(input.runtimeSnapshot.processExits)
             appendLaunchTimelineSection(input.launchEvents)
@@ -158,9 +164,23 @@ object LaunchCrashReportBuilder {
         }
     }
 
+    private fun StringBuilder.appendStoredNativeCrashesSection(nativeCrashes: List<StoredCrashRecord>) {
+        appendLine("--- 3. Captured Guest C++ Native Signal Crashes (${nativeCrashes.size}) ---")
+        if (nativeCrashes.isEmpty()) {
+            appendLine("(No fatal C++ native signal dumps recorded in sandbox logs)")
+            appendLine()
+            return
+        }
+        nativeCrashes.forEachIndexed { idx, record ->
+            appendLine("[NativeCrash #${idx + 1}] file=${record.fileName}")
+            appendLine(record.content.trimEnd())
+            appendLine()
+        }
+    }
+
     private fun StringBuilder.appendCrashBufferSection(crashLogcatLines: List<String>) {
         appendLine(
-            "--- 3. Android Crash Logcat Buffer (Full Lifecycle Java & Native) " +
+            "--- 4. Android Crash Logcat Buffer (Full Lifecycle Java & Native) " +
                 "(${crashLogcatLines.size} lines) ---",
         )
         if (crashLogcatLines.isEmpty()) {
@@ -172,7 +192,7 @@ object LaunchCrashReportBuilder {
     }
 
     private fun StringBuilder.appendProcessExitSection(exits: List<ProcessExitSummary>) {
-        appendLine("--- 4. System Process Exit Reasons (Native Crash / ANR / Signal) (${exits.size}) ---")
+        appendLine("--- 5. System Process Exit Reasons (Native Crash / ANR / Signal) (${exits.size}) ---")
         if (exits.isEmpty()) {
             appendLine("(No historical process exit records returned by ActivityManager)")
             appendLine()
@@ -194,7 +214,7 @@ object LaunchCrashReportBuilder {
     }
 
     private fun StringBuilder.appendLaunchTimelineSection(events: List<String>) {
-        appendLine("--- 5. Sandbox Launch & Lifecycle Timeline (${events.size} entries) ---")
+        appendLine("--- 6. Sandbox Launch & Lifecycle Timeline (${events.size} entries) ---")
         if (events.isEmpty()) {
             appendLine("(No persisted launch timeline events yet)")
         } else {
@@ -209,7 +229,7 @@ object LaunchCrashReportBuilder {
             val matchesCritical = CRITICAL_LOG_TOKENS.any { token -> line.contains(token) }
             matchesTarget || matchesCritical
         }.takeLast(MAX_HIGHLIGHT_LINES)
-        appendLine("--- 6. Key Crash & Error Excerpts (${highlights.size} lines) ---")
+        appendLine("--- 7. Key Crash & Error Excerpts (${highlights.size} lines) ---")
         if (highlights.isEmpty()) {
             appendLine("(No critical error lines matched in current self-UID logcat buffer)")
         } else {
@@ -224,7 +244,7 @@ object LaunchCrashReportBuilder {
         } else {
             logs.filter { it.targetPackage == targetPkg || it.modulePackage == targetPkg }
         }.takeLast(MAX_XPOSED_TAIL_LINES)
-        appendLine("--- 7. Recent Xposed Module Logs (${relevant.size} entries) ---")
+        appendLine("--- 8. Recent Xposed Module Logs (${relevant.size} entries) ---")
         if (relevant.isEmpty()) {
             appendLine("(No Xposed module logs)")
         } else {
@@ -242,7 +262,7 @@ object LaunchCrashReportBuilder {
 
     private fun StringBuilder.appendRawLogcatTail(logcatLines: List<String>) {
         val tail = logcatLines.takeLast(MAX_LOGCAT_TAIL_LINES)
-        appendLine("--- 8. Self-UID Main Logcat Tail (${tail.size}/${logcatLines.size} lines) ---")
+        appendLine("--- 9. Self-UID Main Logcat Tail (${tail.size}/${logcatLines.size} lines) ---")
         if (tail.isEmpty()) {
             appendLine("(Self-UID logcat unavailable)")
         } else {
