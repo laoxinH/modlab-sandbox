@@ -21,7 +21,6 @@ import com.modlab.sandbox.engine.sandbox.pkg.NativeLibExtractor
 import com.modlab.sandbox.engine.sandbox.pkg.PageAlignmentReport
 import com.modlab.sandbox.engine.sandbox.pkg.VirtualPackageStore
 import com.modlab.sandbox.engine.sandbox.process.ProcessSlotPool
-import com.modlab.sandbox.engine.sandbox.process.ProcessSlotSnapshot
 import com.modlab.sandbox.engine.sandbox.process.ProcessSlotState
 import com.modlab.sandbox.engine.sandbox.process.SandboxCoreCoordinator
 import com.modlab.sandbox.engine.sandbox.process.StubComponentNames
@@ -99,6 +98,8 @@ class ModLabEngineDiagnosticsProvider(
     private val xposedLogRingBuffer: XposedLogRingBuffer = XposedLogRingBuffer(),
     private val coreCoordinator: SandboxCoreCoordinator? = null,
     private val packageStore: VirtualPackageStore? = null,
+    private val crashAndLaunchRecorder: GuestCrashAndLaunchLogRecorder? = null,
+    private val runtimeLogCollector: RuntimeLogCollector? = null,
     private val clock: () -> Long = System::currentTimeMillis,
 ) : EngineDiagnosticsProvider,
     BootstrapTelemetrySink {
@@ -111,6 +112,8 @@ class ModLabEngineDiagnosticsProvider(
         xposedLogRingBuffer: XposedLogRingBuffer,
         coreCoordinator: SandboxCoreCoordinator,
         packageStore: VirtualPackageStore,
+        crashAndLaunchRecorder: GuestCrashAndLaunchLogRecorder,
+        runtimeLogCollector: RuntimeLogCollector,
     ) : this(
         slotPool = slotPool,
         nativeIoClient = nativeIoClient,
@@ -119,6 +122,8 @@ class ModLabEngineDiagnosticsProvider(
         xposedLogRingBuffer = xposedLogRingBuffer,
         coreCoordinator = coreCoordinator,
         packageStore = packageStore,
+        crashAndLaunchRecorder = crashAndLaunchRecorder,
+        runtimeLogCollector = runtimeLogCollector,
         clock = System::currentTimeMillis,
     )
 
@@ -238,11 +243,60 @@ class ModLabEngineDiagnosticsProvider(
         DIAGNOSTIC_JSON.encodeToString(buildDiagnosticReportDto())
     }
 
+    override suspend fun exportLaunchCrashReport(packageName: String?, userId: Int?): AppResult<String> =
+        runCatchingResult(
+            errorMapper = { cause ->
+                AppError.Unexpected(
+                    cause = cause,
+                    code = CODE_EXPORT_CRASH_LOG_FAILED,
+                    message = "Failed to generate launch/crash log report: ${cause.message}",
+                )
+            },
+        ) {
+            val normalizedPkg = packageName?.trim()?.takeIf { it.isNotEmpty() }
+            val resolvedUid = userId ?: VirtualApp.DEFAULT_USER_ID
+            val pkgRecord = normalizedPkg?.let { packageStore?.get(it, resolvedUid) }
+            val reportDto = buildDiagnosticReportDto()
+            val runtimeSnapshot = runtimeLogCollector?.collect() ?: emptyRuntimeLogSnapshot()
+            val storedCrashes = crashAndLaunchRecorder?.readRecentCrashes(normalizedPkg).orEmpty()
+            val launchEvents = crashAndLaunchRecorder?.readRecentLaunchEvents(normalizedPkg).orEmpty()
+            LaunchCrashReportBuilder.build(
+                LaunchCrashReportInput(
+                    generatedAtMs = clock(),
+                    targetPackageName = normalizedPkg,
+                    targetUserId = userId,
+                    targetAppLabel = pkgRecord?.label,
+                    targetVersionName = pkgRecord?.versionName,
+                    targetVersionCode = pkgRecord?.versionCode,
+                    reportDto = reportDto,
+                    runtimeSnapshot = runtimeSnapshot,
+                    storedCrashes = storedCrashes,
+                    launchEvents = launchEvents,
+                    xposedLogs = xposedLogRingBuffer.snapshot(),
+                ),
+            )
+        }
+
+    private fun emptyRuntimeLogSnapshot(): RuntimeLogSnapshot = RuntimeLogSnapshot(
+        device = DeviceEnvironmentInfo(
+            manufacturer = "unknown",
+            brand = "unknown",
+            model = "unknown",
+            device = "unknown",
+            fingerprint = "unknown",
+            androidRelease = "unknown",
+            sdkInt = 0,
+            supportedAbis = "",
+        ),
+        processExits = emptyList(),
+        logcatLines = emptyList(),
+    )
+
     private fun buildDiagnosticReportDto(): SandboxDiagnosticReportDto {
         val pageInfo = pageAlignmentProbe.inspect()
         val ioStatus = resolveNativeIoStatus()
         val binder = lastBinderHealth
-        val activeSlots = slotPool.observeSlots().value.filter { it.isActive }.map { it.toDto() }
+        val activeSlots = slotPool.observeSlots().value.filter { it.isActive }.map { it.toDiagnosticDto() }
         val localLoaded = xposedRuntimeEngine?.loadedModulePackages().orEmpty()
         val remoteLoaded = lastXposedReport?.loadedModulePackages.orEmpty()
         val loadedModules = (localLoaded + remoteLoaded).distinct().sorted()
@@ -261,8 +315,8 @@ class ModLabEngineDiagnosticsProvider(
             isHiddenApiExempted = hiddenApiExempted,
             nativeIoBackend = resolvedBackend,
             xposedLazySkipped = xposedLazySkipped,
-            pageAlignment = pageInfo.toDto(),
-            nativeIo = ioStatus.copy(backendName = resolvedBackend).toDto(),
+            pageAlignment = pageInfo.toDiagnosticDto(),
+            nativeIo = ioStatus.copy(backendName = resolvedBackend).toDiagnosticDto(),
             xposed = XposedDiagnosticDto(
                 isReady = lastXposedReady || (xposedRuntimeEngine?.isInitialized() == true),
                 loadedModules = loadedModules,
@@ -270,7 +324,7 @@ class ModLabEngineDiagnosticsProvider(
                 failures = failureSummaries,
                 lazySkipped = xposedLazySkipped,
             ),
-            binder = binder.toDto(),
+            binder = binder.toDiagnosticDto(),
             slotCapacity = StubComponentNames.SLOT_COUNT,
             activeSlotCount = activeSlots.size,
             activeSlots = activeSlots,
@@ -278,35 +332,6 @@ class ModLabEngineDiagnosticsProvider(
             recentXposedLogs = recentLogs,
         )
     }
-
-    private fun PageAlignmentProbeResult.toDto(): PageAlignmentDiagnosticDto = PageAlignmentDiagnosticDto(
-        systemPageSizeBytes = systemPageSizeBytes,
-        is16KbAligned = is16KbAligned,
-        checkedLibraryCount = checkedLibraryCount,
-        unalignedLibraries = unalignedLibraries,
-    )
-
-    private fun NativeIoStatus.toDto(): NativeIoDiagnosticDto = NativeIoDiagnosticDto(
-        libraryLoaded = libraryLoaded,
-        initialized = initialized,
-        interceptionEnabled = interceptionEnabled,
-        backendName = backendName,
-        activeHookCount = activeHookCount,
-        ruleCount = ruleCount,
-        seccompInstalled = seccompInstalled,
-        seccompTrapCount = seccompTrapCount,
-        seccompRedirectCount = seccompRedirectCount,
-        seccompProcVirtualizedCount = seccompProcVirtualizedCount,
-    )
-
-    private fun BinderHealthSnapshot?.toDto(): BinderDiagnosticDto = BinderDiagnosticDto(
-        totalCount = this?.totalCount ?: 0,
-        installedCount = this?.installedCount ?: 0,
-        degradedCount = this?.degradedCount ?: 0,
-        failedCount = this?.failedCount ?: 0,
-        totalInvocations = this?.totalInvocations ?: 0L,
-        totalErrors = this?.totalErrors ?: 0L,
-    )
 
     private fun computeSnapshot(): EngineHealthSnapshot {
         val ioStatus = resolveNativeIoStatus()
@@ -334,20 +359,11 @@ class ModLabEngineDiagnosticsProvider(
 
     private fun resolveNativeIoStatus(): NativeIoStatus = lastNativeIoStatus ?: nativeIoClient.status()
 
-    private fun ProcessSlotSnapshot.toDto(): SlotDiagnosticDto = SlotDiagnosticDto(
-        slotIndex = slotIndex,
-        processSuffix = processSuffix,
-        state = state.name,
-        packageName = packageName,
-        processName = processName,
-        userId = userId,
-        pid = pid,
-    )
-
     companion object {
         const val SCHEMA_VERSION = 1
         const val DEFAULT_NATIVE_IO_BACKEND = "LSPLT"
         const val CODE_EXPORT_JSON_FAILED = "APP_UNEXP_DIAG_EXPORT"
+        const val CODE_EXPORT_CRASH_LOG_FAILED = "APP_UNEXP_CRASH_LOG_EXPORT"
         const val EXPORT_XPOSED_LOG_TAIL_LIMIT = 50
         private val DIAGNOSTIC_JSON = Json {
             prettyPrint = true

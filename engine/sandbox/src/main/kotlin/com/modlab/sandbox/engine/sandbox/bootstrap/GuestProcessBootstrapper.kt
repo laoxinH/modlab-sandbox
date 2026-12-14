@@ -6,6 +6,9 @@ import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.engine.api.LaunchStage
 import com.modlab.sandbox.engine.binder.BinderInstallReport
 import com.modlab.sandbox.engine.nativeio.NativeIoStatus
+import com.modlab.sandbox.engine.sandbox.diagnostics.GuestCrashAndLaunchLogRecorder
+import com.modlab.sandbox.engine.sandbox.diagnostics.GuestCrashMetadata
+import com.modlab.sandbox.engine.sandbox.diagnostics.GuestLifecycleCrashMonitor
 import com.modlab.sandbox.engine.sandbox.runtime.VirtualJobDispatcher
 import com.modlab.sandbox.engine.sandbox.stub.StubRuntimeHooks
 import com.modlab.sandbox.engine.xposed.ModuleLoadReport
@@ -46,17 +49,41 @@ class GuestProcessBootstrapper(
     private val contextClassLoaderSetter: (ClassLoader) -> Unit = { loader ->
         Thread.currentThread().contextClassLoader = loader
     },
+    private val crashAndLaunchRecorder: GuestCrashAndLaunchLogRecorder? = null,
     private val logger: ModLabLogger = NoOpModLabLogger,
 ) {
     fun bootstrap(
         request: GuestBootstrapRequest,
         onStageChanged: (LaunchStage) -> Unit = {},
     ): AppResult<GuestBootstrapReport> {
+        prepareCrashAndLaunchRecorder(request)
         val completed = mutableListOf<GuestBootstrapStep>()
         return when (val step1 = runStep1HiddenApi(request, completed)) {
             is AppResult.Failure -> step1
             is AppResult.Success -> runFromStep2(request, completed, onStageChanged)
         }
+    }
+
+    private fun prepareCrashAndLaunchRecorder(request: GuestBootstrapRequest) {
+        val recorder = crashAndLaunchRecorder ?: return
+        val pkg = request.packageRecord
+        recorder.installUncaughtExceptionHandler(
+            GuestCrashMetadata(
+                packageName = pkg.packageName,
+                versionName = pkg.versionName,
+                versionCode = pkg.versionCode,
+                userId = pkg.userId,
+                slotIndex = request.slotIndex,
+                processName = request.resolvedProcessName,
+            ),
+        )
+        recorder.recordLaunchEvent(
+            packageName = pkg.packageName,
+            userId = pkg.userId,
+            slotIndex = request.slotIndex,
+            event = "BOOTSTRAP_START",
+            detail = "v${pkg.versionName}(${pkg.versionCode}) proc=${request.resolvedProcessName}",
+        )
     }
 
     private fun runStep1HiddenApi(
@@ -179,34 +206,88 @@ class GuestProcessBootstrapper(
 
             is AppResult.Success -> {
                 completed.add(GuestBootstrapStep.GUEST_APPLICATION_STARTUP)
-                logger.i(
-                    TAG,
-                    "Guest process bootstrap completed",
-                    mapOf(
-                        "packageName" to request.packageRecord.packageName,
-                        "slot" to request.slotIndex.toString(),
-                        "loadedModules" to xposedReport.loadedModulePackages.size.toString(),
+                AppResult.Success(
+                    finalizeBootstrapReport(
+                        request = request,
+                        completed = completed,
+                        ioStatus = ioStatus,
+                        binderReport = binderReport,
+                        environment = environment,
+                        xposedReport = xposedReport,
+                        applicationSession = appResult.data,
                     ),
                 )
-                val report = GuestBootstrapReport(
-                    packageName = request.packageRecord.packageName,
-                    userId = request.packageRecord.userId,
-                    slotIndex = request.slotIndex,
-                    sandboxRoot = request.sandboxRoot,
-                    completedSteps = completed.toList(),
-                    nativeIoStatus = ioStatus,
-                    binderReport = binderReport,
-                    xposedReport = xposedReport,
-                    environment = environment,
-                    applicationSession = appResult.data,
-                )
-                StubRuntimeHooks.jobDispatcher = VirtualJobDispatcher(report = report, logger = logger)
-                AppResult.Success(report)
             }
         }
     }
 
+    private fun finalizeBootstrapReport(
+        request: GuestBootstrapRequest,
+        completed: List<GuestBootstrapStep>,
+        ioStatus: NativeIoStatus,
+        binderReport: BinderInstallReport,
+        environment: GuestEnvironment,
+        xposedReport: ModuleLoadReport,
+        applicationSession: GuestApplicationSession,
+    ): GuestBootstrapReport {
+        val pkg = request.packageRecord
+        logger.i(
+            TAG,
+            "Guest process bootstrap completed",
+            mapOf(
+                "packageName" to pkg.packageName,
+                "slot" to request.slotIndex.toString(),
+                "loadedModules" to xposedReport.loadedModulePackages.size.toString(),
+            ),
+        )
+        crashAndLaunchRecorder?.let { recorder ->
+            val metadata = GuestCrashMetadata(
+                packageName = pkg.packageName,
+                versionName = pkg.versionName,
+                versionCode = pkg.versionCode,
+                userId = pkg.userId,
+                slotIndex = request.slotIndex,
+                processName = request.resolvedProcessName,
+            )
+            applicationSession.application?.let { app ->
+                GuestLifecycleCrashMonitor.attach(app, metadata, recorder)
+            } ?: recorder.ensureOutermostUncaughtExceptionHandler(metadata)
+            recorder.recordLaunchEvent(
+                packageName = pkg.packageName,
+                userId = pkg.userId,
+                slotIndex = request.slotIndex,
+                event = "BOOTSTRAP_DONE",
+                detail = "io=${ioStatus.backendName} seccomp=${ioStatus.seccompInstalled} " +
+                    "binder=${binderReport.healthSnapshot.installedCount}/" +
+                    "${binderReport.healthSnapshot.totalCount} " +
+                    "modules=${xposedReport.loadedModulePackages.size}",
+            )
+        }
+        val report = GuestBootstrapReport(
+            packageName = pkg.packageName,
+            userId = pkg.userId,
+            slotIndex = request.slotIndex,
+            sandboxRoot = request.sandboxRoot,
+            completedSteps = completed.toList(),
+            nativeIoStatus = ioStatus,
+            binderReport = binderReport,
+            xposedReport = xposedReport,
+            environment = environment,
+            applicationSession = applicationSession,
+        )
+        StubRuntimeHooks.jobDispatcher = VirtualJobDispatcher(report = report, logger = logger)
+        return report
+    }
+
     private fun logFailure(step: GuestBootstrapStep, request: GuestBootstrapRequest, failure: AppResult.Failure) {
+        crashAndLaunchRecorder?.recordLaunchEvent(
+            packageName = request.packageRecord.packageName,
+            userId = request.packageRecord.userId,
+            slotIndex = request.slotIndex,
+            event = "STEP_FAIL:${step.name}",
+            detail = "code=${failure.error.code} msg=${failure.error.message}",
+            throwable = failure.error.cause,
+        )
         logger.e(
             TAG,
             "Guest bootstrap short-circuited",

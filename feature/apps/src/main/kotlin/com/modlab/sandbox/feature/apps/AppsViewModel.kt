@@ -10,6 +10,7 @@ import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.core.error.EngineError
 import com.modlab.sandbox.core.error.ModLabError
 import com.modlab.sandbox.core.model.VirtualApp
+import com.modlab.sandbox.engine.api.EngineDiagnosticsProvider
 import com.modlab.sandbox.engine.api.SandboxAppController
 import com.modlab.sandbox.engine.api.XposedModuleController
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -33,6 +34,7 @@ class AppsViewModel internal constructor(
     private val appStealthPolicyRepository: AppStealthPolicyRepository?,
     private val dispatchers: DispatcherProvider,
     private val modulePackagesFlow: Flow<Set<String>>,
+    private val diagnosticsProvider: EngineDiagnosticsProvider? = null,
 ) : ViewModel() {
     @Inject
     constructor(
@@ -40,6 +42,7 @@ class AppsViewModel internal constructor(
         userPreferencesRepository: UserPreferencesRepository,
         appStealthPolicyRepository: AppStealthPolicyRepository,
         moduleController: XposedModuleController,
+        diagnosticsProvider: EngineDiagnosticsProvider,
         dispatchers: DispatcherProvider,
     ) : this(
         sandboxAppController = sandboxAppController,
@@ -49,6 +52,7 @@ class AppsViewModel internal constructor(
         modulePackagesFlow = moduleController.observeModules().map { list ->
             list.mapTo(linkedSetOf()) { it.packageName }
         },
+        diagnosticsProvider = diagnosticsProvider,
     )
 
     internal constructor(
@@ -71,6 +75,7 @@ class AppsViewModel internal constructor(
 
     private val backupCoordinator = AppsBackupCoordinator(
         sandboxAppController = sandboxAppController,
+        diagnosticsProvider = diagnosticsProvider,
         dispatchers = dispatchers,
         scope = viewModelScope,
         uiState = mutableUiState,
@@ -121,7 +126,8 @@ class AppsViewModel internal constructor(
             stealthCoordinator.handleEvent(event)
             return
         }
-        if (importCoordinator.handleEvent(event) || handleCloneAndBackupEvent(event) ||
+        if (importCoordinator.handleEvent(event) ||
+            handleCloneAndBackupEvent(event) ||
             handleFilterAndFeedbackEvent(event)
         ) {
             return
@@ -161,6 +167,7 @@ class AppsViewModel internal constructor(
     }
 
     private fun handleCloneAndBackupEvent(event: AppsUiEvent): Boolean {
+        if (backupCoordinator.handleEvent(event)) return true
         when (event) {
             is AppsUiEvent.RequestCreateClone -> mutableUiState.update { it.copy(pendingCloneSourceApp = event.app) }
 
@@ -179,10 +186,6 @@ class AppsViewModel internal constructor(
             }
 
             AppsUiEvent.CancelRestoreBackup -> mutableUiState.update { it.copy(pendingRestoreConfirmApp = null) }
-
-            is AppsUiEvent.ExportAppData -> backupCoordinator.exportAppData(event)
-
-            is AppsUiEvent.RestoreAppData -> backupCoordinator.restoreAppData(event)
 
             else -> return false
         }

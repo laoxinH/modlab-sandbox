@@ -26,6 +26,20 @@ internal object DiagnosticsExportFormatter {
         return "modlab-diagnostics-$formatted.json"
     }
 
+    fun suggestedLaunchCrashLogFileName(
+        packageName: String? = null,
+        timestampMs: Long = System.currentTimeMillis(),
+    ): String {
+        val formatted = FILE_TIMESTAMP_FORMATTER.format(Instant.ofEpochMilli(timestampMs))
+        val suffix = packageName?.trim()?.takeIf { it.isNotEmpty() }
+            ?.replace(Regex("[^A-Za-z0-9._-]"), "_")
+        return if (suffix != null) {
+            "modlab-crash-$suffix-$formatted.txt"
+        } else {
+            "modlab-launch-crash-log-$formatted.txt"
+        }
+    }
+
     fun enrichExportPayload(rawJson: String, state: DiagnosticsUiState): String {
         if (!state.hasActiveLogFilters) return rawJson
         val root = runCatching { PRETTY_JSON.parseToJsonElement(rawJson) as? JsonObject }.getOrNull()

@@ -3,11 +3,13 @@ package com.modlab.sandbox.launch
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -17,6 +19,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
 import com.modlab.sandbox.core.common.logging.ModLabLogger
 import com.modlab.sandbox.core.data.preferences.ThemeMode
 import com.modlab.sandbox.core.data.preferences.UserPreferences
@@ -25,6 +28,7 @@ import com.modlab.sandbox.core.designsystem.theme.ModLabTheme
 import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.core.error.EngineError
 import com.modlab.sandbox.core.model.VirtualApp
+import com.modlab.sandbox.engine.api.EngineDiagnosticsProvider
 import com.modlab.sandbox.engine.api.LaunchStage
 import com.modlab.sandbox.engine.api.SandboxAppController
 import com.modlab.sandbox.shortcut.SandboxShortcutPinHelper
@@ -38,6 +42,9 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.time.Instant
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 
@@ -67,6 +74,9 @@ class GuestLaunchSplashActivity : ComponentActivity() {
     lateinit var sandboxAppController: SandboxAppController
 
     @Inject
+    lateinit var diagnosticsProvider: EngineDiagnosticsProvider
+
+    @Inject
     lateinit var userPreferencesRepository: UserPreferencesRepository
 
     @Inject
@@ -76,9 +86,22 @@ class GuestLaunchSplashActivity : ComponentActivity() {
     private var splashState by mutableStateOf<GuestLaunchSplashState>(
         GuestLaunchSplashState.Launching(PHASE_PREPARING, LaunchStage.PREPARING_ENVIRONMENT.progress),
     )
+    private var isExportingLog by mutableStateOf(false)
+    private var logExportFeedback by mutableStateOf<String?>(null)
+    private var pendingReportText: String? = null
     private val handoffPhase = MutableStateFlow(SplashHandoffPhase.PREWARMING)
     private val finishGuard = IdempotentFinishGuard()
     private var highestProgress: Float = 0f
+
+    private val saveLogLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument(MIME_TEXT_PLAIN),
+    ) { uri: Uri? ->
+        val report = pendingReportText
+        pendingReportText = null
+        if (uri != null && report != null) {
+            writeReportToUriAsync(uri, report)
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -116,6 +139,10 @@ class GuestLaunchSplashActivity : ComponentActivity() {
                     badgePolicy = preferences.iconBadgePolicy,
                     splashState = splashState,
                     onClose = ::finishWithFade,
+                    isExportingLog = isExportingLog,
+                    logExportFeedback = logExportFeedback,
+                    onExportLaunchLog = { exportCrashLogForRequest(request, share = false) },
+                    onShareLaunchLog = { exportCrashLogForRequest(request, share = true) },
                 )
             }
         }
@@ -222,8 +249,63 @@ class GuestLaunchSplashActivity : ComponentActivity() {
         overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, android.R.anim.fade_in, android.R.anim.fade_out)
     }
 
+    private fun exportCrashLogForRequest(request: GuestLaunchRequest, share: Boolean) {
+        if (isExportingLog) return
+        isExportingLog = true
+        logExportFeedback = null
+        lifecycleScope.launch(Dispatchers.Main) {
+            val result = withContext(Dispatchers.IO) {
+                diagnosticsProvider.exportLaunchCrashReport(request.packageName, request.userId)
+            }
+            isExportingLog = false
+            when (result) {
+                is AppResult.Success -> if (share) {
+                    shareLogText(request.packageName, result.data)
+                } else {
+                    pendingReportText = result.data
+                    val ts = LOG_FILE_TS_FORMATTER.format(Instant.now())
+                    val safePkg = request.packageName.replace(Regex("[^A-Za-z0-9._-]"), "_")
+                    runCatching { saveLogLauncher.launch("modlab-crash-$safePkg-$ts.txt") }
+                        .onFailure {
+                            pendingReportText = null
+                            logExportFeedback = "无法打开系统文件保存器"
+                        }
+                }
+
+                is AppResult.Failure -> logExportFeedback = "导出日志失败：${result.error.message}"
+            }
+        }
+    }
+
+    private fun writeReportToUriAsync(uri: Uri, report: String) {
+        lifecycleScope.launch(Dispatchers.Main) {
+            val ok = withContext(Dispatchers.IO) {
+                runCatching {
+                    contentResolver.openOutputStream(uri)?.use { out ->
+                        out.write(report.toByteArray(Charsets.UTF_8))
+                        out.flush()
+                    } ?: error("OutputStream unavailable")
+                }.isSuccess
+            }
+            logExportFeedback = if (ok) "启动/闪退日志已保存，可发送给开发者排查" else "写入日志文件失败"
+        }
+    }
+
+    private fun shareLogText(packageName: String, report: String) {
+        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+            type = MIME_TEXT_PLAIN
+            putExtra(Intent.EXTRA_SUBJECT, "ModLab Crash Log ($packageName)")
+            putExtra(Intent.EXTRA_TEXT, report)
+        }
+        runCatching { startActivity(Intent.createChooser(sendIntent, "分享启动/闪退日志")) }
+            .onFailure { logExportFeedback = "未找到可用的分享应用" }
+    }
+
     companion object {
         private const val TAG = "GuestLaunchSplash"
+        private const val MIME_TEXT_PLAIN = "text/plain"
+        private val LOG_FILE_TS_FORMATTER: DateTimeFormatter =
+            DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss").withZone(ZoneOffset.UTC)
         const val PHASE_PREPARING = "正在分配沙盒槽位..."
         const val PHASE_PREWARMING = "正在预热应用进程槽..."
         const val PHASE_MOUNTING_IO = "正在挂载隔离文件与系统代理..."

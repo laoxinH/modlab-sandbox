@@ -163,4 +163,7 @@ interface EngineDiagnosticsProvider {
     suspend fun stopAllActiveSlots(): AppResult<Int>
 
     suspend fun exportDiagnosticJson(): AppResult<String>
+
+    suspend fun exportLaunchCrashReport(packageName: String? = null, userId: Int? = null): AppResult<String> =
+        exportDiagnosticJson()
 }

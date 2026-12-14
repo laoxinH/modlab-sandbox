@@ -11,11 +11,14 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.Button
 import androidx.compose.material3.ContainedLoadingIndicator
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
@@ -24,6 +27,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -55,6 +59,10 @@ fun GuestLaunchSplashScreen(
     splashState: GuestLaunchSplashState,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    isExportingLog: Boolean = false,
+    logExportFeedback: String? = null,
+    onExportLaunchLog: () -> Unit = {},
+    onShareLaunchLog: () -> Unit = {},
 ) {
     Surface(modifier = modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
         Box(modifier = Modifier.fillMaxSize().safeDrawingPadding().padding(ModLabSpacing.Large)) {
@@ -84,7 +92,14 @@ fun GuestLaunchSplashScreen(
                         )
                     }
                 }
-                SplashStatusContent(splashState = splashState, onClose = onClose)
+                SplashStatusContent(
+                    splashState = splashState,
+                    isExportingLog = isExportingLog,
+                    logExportFeedback = logExportFeedback,
+                    onExportLaunchLog = onExportLaunchLog,
+                    onShareLaunchLog = onShareLaunchLog,
+                    onClose = onClose,
+                )
             }
             Row(
                 modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = ModLabSpacing.Small),
@@ -163,7 +178,14 @@ private fun SplashAppIcon(request: GuestLaunchRequest, badgePolicy: IconBadgePol
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun SplashStatusContent(splashState: GuestLaunchSplashState, onClose: () -> Unit) {
+private fun SplashStatusContent(
+    splashState: GuestLaunchSplashState,
+    isExportingLog: Boolean,
+    logExportFeedback: String?,
+    onExportLaunchLog: () -> Unit,
+    onShareLaunchLog: () -> Unit,
+    onClose: () -> Unit,
+) {
     val effectsSpec = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
     val targetProgress = (splashState as? GuestLaunchSplashState.Launching)?.progress ?: 0f
     val animatedProgress by animateFloatAsState(
@@ -198,13 +220,63 @@ private fun SplashStatusContent(splashState: GuestLaunchSplashState, onClose: ()
             }
         }
 
-        is GuestLaunchSplashState.Failed -> Column(
-            modifier = Modifier.fillMaxWidth().padding(top = ModLabSpacing.Small),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(ModLabSpacing.Medium),
+        is GuestLaunchSplashState.Failed -> SplashFailureActions(
+            splashState = splashState,
+            isExportingLog = isExportingLog,
+            logExportFeedback = logExportFeedback,
+            onExportLaunchLog = onExportLaunchLog,
+            onShareLaunchLog = onShareLaunchLog,
+            onClose = onClose,
+        )
+    }
+}
+
+@Composable
+private fun SplashFailureActions(
+    splashState: GuestLaunchSplashState.Failed,
+    isExportingLog: Boolean,
+    logExportFeedback: String?,
+    onExportLaunchLog: () -> Unit,
+    onShareLaunchLog: () -> Unit,
+    onClose: () -> Unit,
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(top = ModLabSpacing.Small),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(ModLabSpacing.Small),
+    ) {
+        ModLabErrorBanner(error = splashState.error)
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(ModLabSpacing.Small),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            ModLabErrorBanner(error = splashState.error)
             FilledTonalButton(onClick = onClose) { Text(text = "关闭") }
+            Button(onClick = onExportLaunchLog, enabled = !isExportingLog) {
+                Icon(
+                    imageVector = ModLabIcons.BugReport,
+                    contentDescription = null,
+                    modifier = Modifier.size(ModLabSpacing.Medium),
+                )
+                Spacer(modifier = Modifier.width(ModLabSpacing.ExtraSmall))
+                Text(text = if (isExportingLog) "导出中…" else "导出启动日志")
+            }
+        }
+        TextButton(onClick = onShareLaunchLog, enabled = !isExportingLog) {
+            Icon(
+                imageVector = ModLabIcons.Share,
+                contentDescription = null,
+                modifier = Modifier.size(ModLabSpacing.Medium),
+            )
+            Spacer(modifier = Modifier.width(ModLabSpacing.ExtraSmall))
+            Text(text = "直接分享日志文本")
+        }
+        if (!logExportFeedback.isNullOrBlank()) {
+            Text(
+                text = logExportFeedback,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
         }
     }
 }

@@ -55,11 +55,8 @@ class DiagnosticsViewModel @Inject constructor(
     }
 
     fun onEvent(event: DiagnosticsUiEvent) {
+        if (handleExportEvent(event)) return
         when (event) {
-            DiagnosticsUiEvent.ExportDiagnosticJson -> exportJson(afterExport = PostExportAction.PREVIEW_ONLY)
-            DiagnosticsUiEvent.SaveDiagnosticJson -> handleSaveRequest()
-            DiagnosticsUiEvent.CopyDiagnosticJson -> handleCopyRequest()
-            DiagnosticsUiEvent.ShareDiagnosticJson -> handleShareRequest()
             is DiagnosticsUiEvent.ReportSaveSuccess -> handleSaveSuccess(event.displayName)
             DiagnosticsUiEvent.ToggleJsonPreview -> togglePreview()
             is DiagnosticsUiEvent.ReportActionError -> reportActionError(event.error)
@@ -67,7 +64,21 @@ class DiagnosticsViewModel @Inject constructor(
             DiagnosticsUiEvent.ConsumeSnackbar -> mutableUiState.update { it.copy(snackbarMessage = null) }
             is DiagnosticsUiEvent.SlotEvent -> handleSlotEvent(event)
             is DiagnosticsUiEvent.LogEvent -> handleLogEvent(event)
+            else -> Unit
         }
+    }
+
+    private fun handleExportEvent(event: DiagnosticsUiEvent): Boolean {
+        when (event) {
+            DiagnosticsUiEvent.ExportDiagnosticJson -> exportJson(afterExport = PostExportAction.PREVIEW_ONLY)
+            DiagnosticsUiEvent.SaveDiagnosticJson -> handleSaveRequest()
+            DiagnosticsUiEvent.CopyDiagnosticJson -> handleCopyRequest()
+            DiagnosticsUiEvent.ShareDiagnosticJson -> handleShareRequest()
+            DiagnosticsUiEvent.SaveLaunchCrashLog -> exportLaunchCrashLog(shareAfter = false)
+            DiagnosticsUiEvent.ShareLaunchCrashLog -> exportLaunchCrashLog(shareAfter = true)
+            else -> return false
+        }
+        return true
     }
 
     private fun handleSlotEvent(event: DiagnosticsUiEvent.SlotEvent) {
@@ -191,6 +202,44 @@ class DiagnosticsViewModel @Inject constructor(
         }
     }
 
+    private fun exportLaunchCrashLog(shareAfter: Boolean) {
+        if (mutableUiState.value.isExporting) return
+        viewModelScope.launch(dispatchers.main) {
+            mutableUiState.update { it.copy(isExporting = true, bannerError = null) }
+            val result = withContext(dispatchers.io) {
+                diagnosticsProvider.exportLaunchCrashReport()
+            }
+            when (result) {
+                is AppResult.Success -> {
+                    if (shareAfter) {
+                        mutableEffects.tryEmit(
+                            DiagnosticsUiEffect.SharePlainText(
+                                subject = SHARE_CRASH_LOG_SUBJECT,
+                                text = result.data,
+                            ),
+                        )
+                    } else {
+                        mutableEffects.tryEmit(
+                            DiagnosticsUiEffect.SaveTextDocument(
+                                suggestedFileName = DiagnosticsExportFormatter.suggestedLaunchCrashLogFileName(),
+                                text = result.data,
+                            ),
+                        )
+                    }
+                    mutableUiState.update {
+                        it.copy(
+                            isExporting = false,
+                            bannerError = null,
+                            snackbarMessage = if (shareAfter) MSG_CRASH_LOG_READY else null,
+                        )
+                    }
+                }
+
+                is AppResult.Failure -> handleExportFailure(result.error)
+            }
+        }
+    }
+
     private fun handleExportSuccess(rawJson: String, afterExport: PostExportAction) {
         val json = DiagnosticsExportFormatter.enrichExportPayload(rawJson, mutableUiState.value)
         val snackbar = when (afterExport) {
@@ -309,6 +358,8 @@ class DiagnosticsViewModel @Inject constructor(
         private const val EFFECT_BUFFER_CAPACITY = 4
         const val MSG_EXPORTED = "诊断 JSON 已生成"
         const val MSG_SAVED = "诊断报告 JSON 已保存"
+        const val MSG_CRASH_LOG_READY = "启动与闪退日志已生成"
+        const val SHARE_CRASH_LOG_SUBJECT = "ModLab Sandbox Launch & Crash Log"
         const val MSG_COPIED = "诊断 JSON 已复制到剪贴板"
         const val MSG_EXPORTED_AND_COPIED = "诊断 JSON 已生成并复制到剪贴板"
         const val MSG_LOGS_COPIED = "过滤后的模块日志已复制到剪贴板"

@@ -164,6 +164,8 @@ class SandboxPathLayout(rawSandboxRoot: String) {
 
 fun SandboxPathLayout.stagingDir(): String = "$sandboxRoot/staging"
 
+fun SandboxPathLayout.logsDir(): String = "$sandboxRoot/logs"
+
 fun SandboxPathLayout.appIconFile(userId: Int = VirtualApp.DEFAULT_USER_ID, packageName: String): File =
     File(appDir(userId, packageName), SandboxPathLayout.APP_ICON_FILE_NAME)
 

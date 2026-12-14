@@ -54,6 +54,7 @@ fun AppListItem(
     hasCustomStealth: Boolean = false,
     onManageStorage: () -> Unit = {},
     onConfigureStealth: () -> Unit = {},
+    onExportLaunchLog: () -> Unit = {},
 ) {
     ModLabSegmentedListItem(
         index = index,
@@ -101,6 +102,7 @@ fun AppListItem(
                 onRestoreBackup = onRestoreBackup,
                 onManageStorage = onManageStorage,
                 onConfigureStealth = onConfigureStealth,
+                onExportLaunchLog = onExportLaunchLog,
                 onUninstall = onUninstall,
             )
         },
@@ -182,6 +184,7 @@ private fun AppActionSplitButton(
     onRestoreBackup: () -> Unit,
     onManageStorage: () -> Unit,
     onConfigureStealth: () -> Unit,
+    onExportLaunchLog: () -> Unit,
     onUninstall: () -> Unit,
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
@@ -237,6 +240,7 @@ private fun AppActionSplitButton(
             onRestoreBackup = onRestoreBackup,
             onManageStorage = onManageStorage,
             onConfigureStealth = onConfigureStealth,
+            onExportLaunchLog = onExportLaunchLog,
             onUninstall = onUninstall,
         )
     }
@@ -256,6 +260,7 @@ private fun AppOverflowMenu(
     onRestoreBackup: () -> Unit,
     onManageStorage: () -> Unit,
     onConfigureStealth: () -> Unit,
+    onExportLaunchLog: () -> Unit,
     onUninstall: () -> Unit,
 ) {
     DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
@@ -322,6 +327,14 @@ private fun AppOverflowMenu(
             onClick = {
                 onDismiss()
                 onConfigureStealth()
+            },
+        )
+        DropdownMenuItem(
+            text = { Text(text = "导出启动/闪退日志...") },
+            leadingIcon = { Icon(imageVector = ModLabIcons.BugReport, contentDescription = null) },
+            onClick = {
+                onDismiss()
+                onExportLaunchLog()
             },
         )
         DropdownMenuItem(
