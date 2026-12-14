@@ -125,7 +125,10 @@ class ActivityTaskManagerProxy(
             when (val arg = args[index]) {
                 is Intent -> {
                     val rewritten = delegate.rewriteStartIntent(methodName, arg, hasResultTo)
-                    if (rewritten != null) args[index] = rewritten
+                    if (rewritten != null) {
+                        args[index] = rewritten
+                        clearStaleResolvedType(args, index, rewritten)
+                    }
                 }
 
                 is Array<*> -> rewriteIntentArray(arg, methodName, delegate, hasResultTo)
@@ -175,6 +178,15 @@ class ActivityTaskManagerProxy(
                 message = "ServiceManager hooked, but IActivityTaskManagerSingleton.mInstance update failed",
                 cause = failure.error.cause,
             )
+        }
+    }
+
+    private fun clearStaleResolvedType(args: Array<Any?>, intentIndex: Int, rewritten: Intent) {
+        if (rewritten.component == null || rewritten.data != null || rewritten.type != null) return
+        val nextIndex = intentIndex + 1
+        val nextArg = args.getOrNull(nextIndex) as? String ?: return
+        if (nextArg.contains('/')) {
+            args[nextIndex] = null
         }
     }
 

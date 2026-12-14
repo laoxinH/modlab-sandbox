@@ -23,6 +23,7 @@ import com.modlab.sandbox.engine.binder.proxies.LocaleManagerProxy
 import com.modlab.sandbox.engine.binder.proxies.NewIntentUnwrapper
 import com.modlab.sandbox.engine.binder.proxies.NotificationIconConverter
 import com.modlab.sandbox.engine.binder.proxies.NotificationManagerProxy
+import com.modlab.sandbox.engine.binder.proxies.PackageInstallerProxy
 import com.modlab.sandbox.engine.binder.proxies.PackageManagerProxy
 import com.modlab.sandbox.engine.binder.proxies.PermissionManagerProxy
 import com.modlab.sandbox.engine.binder.proxies.ShortcutManagerProxy
@@ -32,6 +33,7 @@ import com.modlab.sandbox.engine.binder.proxies.TaskDescriptionProtector
 import com.modlab.sandbox.engine.binder.proxies.UriGrantsManagerProxy
 import com.modlab.sandbox.engine.binder.proxies.UserManagerProxy
 import com.modlab.sandbox.engine.binder.proxies.VirtualPackageDelegate
+import com.modlab.sandbox.engine.binder.proxies.VirtualPackageInstallerDelegate
 import com.modlab.sandbox.engine.binder.proxies.WifiManagerProxy
 import com.modlab.sandbox.engine.binder.proxies.WindowManagerProxy
 import java.util.concurrent.ConcurrentHashMap
@@ -53,6 +55,7 @@ data class BinderProxyDelegates(
     val contentProviderUriTransformer: ContentProviderUriTransformer? = null,
     val taskDescriptionProtector: TaskDescriptionProtector? = null,
     val notificationIconConverter: NotificationIconConverter? = null,
+    val packageInstallerDelegate: VirtualPackageInstallerDelegate? = null,
 )
 
 /**
@@ -216,6 +219,9 @@ class BinderProxyRegistry(private val binderContext: BinderContext) {
                 binderContext = binderContext,
                 serviceManagerHook = serviceManagerHook,
                 virtualPackageDelegate = delegates.virtualPackageDelegate,
+                packageInstallerProxy = delegates.packageInstallerDelegate?.let { installerDelegate ->
+                    PackageInstallerProxy(binderContext = binderContext, delegate = installerDelegate)
+                },
             ),
             delegates.sharedActivityThreadHandlerProxy?.also { existing ->
                 existing.launchCallback = delegates.activityLaunchCallback

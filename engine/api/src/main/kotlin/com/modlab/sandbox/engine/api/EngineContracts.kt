@@ -4,6 +4,7 @@ import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.core.model.HostInstalledApp
 import com.modlab.sandbox.core.model.ManagedProcessSlot
 import com.modlab.sandbox.core.model.ModuleScope
+import com.modlab.sandbox.core.model.SandboxApkPreview
 import com.modlab.sandbox.core.model.SandboxAppStorageStats
 import com.modlab.sandbox.core.model.SandboxBackupSummary
 import com.modlab.sandbox.core.model.SandboxRestoreSummary
@@ -46,6 +47,24 @@ interface SandboxAppController {
     fun observeAllInstalledApps(): Flow<List<VirtualApp>>
 
     suspend fun installFromApkPath(apkPath: String, userId: Int = VirtualApp.DEFAULT_USER_ID): AppResult<VirtualApp>
+
+    suspend fun inspectApkForInstall(
+        apkPath: String,
+        userId: Int = VirtualApp.DEFAULT_USER_ID,
+        explicitSplitPaths: List<String> = emptyList(),
+    ): AppResult<SandboxApkPreview> = AppResult.Failure(
+        com.modlab.sandbox.core.error.EngineError.Package(
+            packageName = "",
+            code = "ENG_PKG_PREVIEW_UNSUPPORTED",
+            message = "APK inspection is not supported by this controller implementation",
+        ),
+    )
+
+    suspend fun installOrUpdateFromApkPaths(
+        apkPath: String,
+        userId: Int = VirtualApp.DEFAULT_USER_ID,
+        explicitSplitPaths: List<String> = emptyList(),
+    ): AppResult<VirtualApp> = installFromApkPath(apkPath, userId)
 
     suspend fun listHostInstalledApps(
         includeSystemApps: Boolean = false,

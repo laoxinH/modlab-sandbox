@@ -48,6 +48,9 @@ class AppOpsManagerProxy(
     }
 
     private fun interceptOperationCheck(invocation: InvocationContext): Any? {
+        if (isRequestInstallPackagesOp(invocation.args)) {
+            return fallbackForOperationCheck(invocation)
+        }
         invocation.rewriteArgs(RewriteOptions.PACKAGE_AND_ATTRIBUTION_ONLY)
         return try {
             invocation.proceed()
@@ -86,8 +89,15 @@ class AppOpsManagerProxy(
         }
     }
 
+    private fun isRequestInstallPackagesOp(args: Array<Any?>): Boolean = args.any { arg ->
+        (arg is Int && arg == OP_REQUEST_INSTALL_PACKAGES) ||
+            (arg is String && arg == OPSTR_REQUEST_INSTALL_PACKAGES)
+    }
+
     companion object {
         const val SERVICE_NAME = "appops"
         private const val STUB_CLASS = "com.android.internal.app.IAppOpsService\$Stub"
+        private const val OP_REQUEST_INSTALL_PACKAGES = 66
+        private const val OPSTR_REQUEST_INSTALL_PACKAGES = "android:request_install_packages"
     }
 }

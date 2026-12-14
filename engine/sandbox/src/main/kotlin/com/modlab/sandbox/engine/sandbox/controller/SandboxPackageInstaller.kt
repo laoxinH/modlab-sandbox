@@ -8,6 +8,7 @@ import com.modlab.sandbox.engine.sandbox.path.SandboxPathLayout
 import com.modlab.sandbox.engine.sandbox.path.appIconFile
 import com.modlab.sandbox.engine.sandbox.path.externalObbDir
 import com.modlab.sandbox.engine.sandbox.path.guestDirectoriesToProvision
+import com.modlab.sandbox.engine.sandbox.path.stagingDir
 import com.modlab.sandbox.engine.sandbox.pkg.AndroidApkPackageParser
 import com.modlab.sandbox.engine.sandbox.pkg.ApkPackageParser
 import com.modlab.sandbox.engine.sandbox.pkg.AppIconExtractor
@@ -27,6 +28,26 @@ class SandboxPackageInstaller(
     private val linkOrCopyFile: (source: File, dest: File) -> Unit = ::defaultHardLinkOrCopy,
     private val iconExtractor: AppIconExtractor = AppIconExtractor { _, _, _ -> null },
 ) {
+    private val stagingHelper = SandboxUpgradeStagingHelper(pathLayout)
+
+    fun inspectArchive(
+        sourceApkPath: String,
+        userId: Int = VirtualApp.DEFAULT_USER_ID,
+        explicitSplitPaths: List<String> = emptyList(),
+    ): AppResult<VirtualPackageRecord> {
+        val userValidation = SandboxPathLayout.validateUserId(userId)
+        if (userValidation != null) return AppResult.Failure(userValidation)
+        val splitSources = resolveSplitSources(sourceApkPath, explicitSplitPaths)
+        return apkPackageParser.parseArchive(sourceApkPath, splitSources, userId)
+    }
+
+    fun extractPreviewIcon(sourceApkPath: String, packageName: String): String? {
+        val stagingRoot = File(pathLayout.stagingDir()).apply { mkdirs() }
+        val safePkg = packageName.replace(Regex("[^A-Za-z0-9._-]"), "_")
+        val previewFile = File(stagingRoot, "preview_icon_$safePkg.png")
+        return iconExtractor.extractAndCacheIcon(sourceApkPath, previewFile, packageName)
+    }
+
     fun stageAndInstall(
         sourceApkPath: String,
         userId: Int = VirtualApp.DEFAULT_USER_ID,
@@ -35,16 +56,19 @@ class SandboxPackageInstaller(
         val userValidation = SandboxPathLayout.validateUserId(userId)
         if (userValidation != null) return AppResult.Failure(userValidation)
 
-        val splitSources = if (explicitSplitPaths.isNotEmpty()) {
-            explicitSplitPaths.distinct().filter { it.isNotBlank() && it != sourceApkPath }
-        } else {
-            AndroidApkPackageParser.discoverSplitApks(sourceApkPath)
-        }
+        val splitSources = resolveSplitSources(sourceApkPath, explicitSplitPaths)
         return when (val parsed = apkPackageParser.parseArchive(sourceApkPath, splitSources, userId)) {
             is AppResult.Failure -> parsed
             is AppResult.Success -> materializePackageFiles(parsed.data, sourceApkPath, splitSources, userId)
         }
     }
+
+    private fun resolveSplitSources(sourceApkPath: String, explicitSplitPaths: List<String>): List<String> =
+        if (explicitSplitPaths.isNotEmpty()) {
+            explicitSplitPaths.distinct().filter { it.isNotBlank() && it != sourceApkPath }
+        } else {
+            AndroidApkPackageParser.discoverSplitApks(sourceApkPath)
+        }
 
     fun hydrateInstalledPackage(
         packageName: String,
@@ -216,47 +240,75 @@ class SandboxPackageInstaller(
         userId: Int,
     ): AppResult<VirtualPackageRecord> {
         val pkgName = parsed.packageName
-        val copyResult = copyApksAndProvisionDirs(pkgName, userId, sourceApkPath, splitSources)
-        return when (copyResult) {
-            is AppResult.Failure -> copyResult
+        val isUpgrade = File(pathLayout.baseApkPath(userId, pkgName)).isFile
+        val txDir = stagingHelper.createTransactionDir(pkgName, userId)
+        return try {
+            val stagedApksResult = stageApksInTransaction(txDir, pkgName, sourceApkPath, splitSources)
+            when (stagedApksResult) {
+                is AppResult.Failure -> stagedApksResult
+
+                is AppResult.Success -> extractAndCommitTransaction(
+                    parsed = parsed,
+                    userId = userId,
+                    isUpgrade = isUpgrade,
+                    txDir = txDir,
+                    stagedBase = stagedApksResult.data.first,
+                    stagedSplits = stagedApksResult.data.second,
+                )
+            }
+        } finally {
+            stagingHelper.cleanupTransactionDir(txDir)
+        }
+    }
+
+    private fun extractAndCommitTransaction(
+        parsed: VirtualPackageRecord,
+        userId: Int,
+        isUpgrade: Boolean,
+        txDir: File,
+        stagedBase: File,
+        stagedSplits: List<File>,
+    ): AppResult<VirtualPackageRecord> {
+        val pkgName = parsed.packageName
+        val stagedLibDir = File(txDir, "lib").apply { mkdirs() }
+        val extractResult = nativeLibExtractor.extractArm64Libraries(
+            apkFiles = listOf(stagedBase) + stagedSplits,
+            outputDir = stagedLibDir,
+            packageName = pkgName,
+        )
+        if (extractResult is AppResult.Failure) {
+            return extractResult
+        }
+        val commitResult = commitStagedTransaction(pkgName, userId, stagedBase, stagedSplits, stagedLibDir, isUpgrade)
+        return when (commitResult) {
+            is AppResult.Failure -> {
+                if (!isUpgrade) cleanupPackageFiles(pkgName, userId)
+                commitResult
+            }
 
             is AppResult.Success -> {
-                val (stagedBase, stagedSplits) = copyResult.data
+                val (finalBase, finalSplits) = commitResult.data
                 val libDir = File(pathLayout.nativeLibDir(userId, pkgName))
-                val extractResult = nativeLibExtractor.extractArm64Libraries(
-                    apkFiles = listOf(stagedBase) + stagedSplits,
-                    outputDir = libDir,
+                val iconPath = iconExtractor.extractAndCacheIcon(
+                    baseApkPath = finalBase.absolutePath,
+                    targetIconFile = pathLayout.appIconFile(userId, pkgName),
                     packageName = pkgName,
                 )
-                when (extractResult) {
-                    is AppResult.Failure -> {
-                        cleanupPackageFiles(pkgName, userId)
-                        extractResult
-                    }
-
-                    is AppResult.Success -> {
-                        val iconPath = iconExtractor.extractAndCacheIcon(
-                            baseApkPath = stagedBase.absolutePath,
-                            targetIconFile = pathLayout.appIconFile(userId, pkgName),
-                            packageName = pkgName,
-                        )
-                        AppResult.Success(
-                            parsed.copy(
-                                baseApkPath = stagedBase.absolutePath,
-                                splitApkPaths = stagedSplits.map { it.absolutePath },
-                                nativeLibDir = libDir.absolutePath,
-                                iconPath = iconPath,
-                            ),
-                        )
-                    }
-                }
+                AppResult.Success(
+                    parsed.copy(
+                        baseApkPath = finalBase.absolutePath,
+                        splitApkPaths = finalSplits.map { it.absolutePath },
+                        nativeLibDir = libDir.absolutePath,
+                        iconPath = iconPath,
+                    ),
+                )
             }
         }
     }
 
-    private fun copyApksAndProvisionDirs(
+    private fun stageApksInTransaction(
+        txDir: File,
         packageName: String,
-        userId: Int,
         sourceApkPath: String,
         splitSources: List<String>,
     ): AppResult<Pair<File, List<File>>> = runCatchingResult(
@@ -269,24 +321,35 @@ class SandboxPackageInstaller(
             )
         },
     ) {
-        provisionGuestDirectories(packageName, userId)
-        val baseDest = File(pathLayout.baseApkPath(userId, packageName))
-        copyAsReadOnly(File(sourceApkPath), baseDest)
-        val stagedSplits = splitSources.map { splitPath ->
-            val source = File(splitPath)
-            val splitName = source.name.removePrefix("split_").removeSuffix(".apk")
-            val dest = File(pathLayout.splitApkPath(userId, packageName, splitName))
-            copyAsReadOnly(source, dest)
-            dest
-        }
-        baseDest to stagedSplits
+        stagingHelper.copyIntoStaging(File(txDir, "app"), sourceApkPath, splitSources)
     }
 
-    private fun copyAsReadOnly(source: File, dest: File) {
-        if (dest.exists()) dest.setWritable(true)
-        source.copyTo(dest, overwrite = true)
-        // Android 14+ (API 34+) rejects PathClassLoader on writable APK/DEX files.
-        dest.setReadOnly()
+    private fun commitStagedTransaction(
+        packageName: String,
+        userId: Int,
+        stagedBase: File,
+        stagedSplits: List<File>,
+        stagedLibDir: File,
+        isUpgrade: Boolean,
+    ): AppResult<Pair<File, List<File>>> = runCatchingResult(
+        errorMapper = { cause ->
+            EngineError.Package(
+                packageName = packageName,
+                code = CODE_STAGE_IO_FAILED,
+                message = "Failed to commit staged APK files into sandbox directory: ${cause.message}",
+                cause = cause,
+            )
+        },
+    ) {
+        provisionGuestDirectories(packageName, userId)
+        stagingHelper.commitStagedBinaries(
+            packageName = packageName,
+            userId = userId,
+            stagedBase = stagedBase,
+            stagedSplits = stagedSplits,
+            stagedLibDir = stagedLibDir,
+            isUpgrade = isUpgrade,
+        )
     }
 
     internal fun provisionGuestDirectories(packageName: String, userId: Int) {

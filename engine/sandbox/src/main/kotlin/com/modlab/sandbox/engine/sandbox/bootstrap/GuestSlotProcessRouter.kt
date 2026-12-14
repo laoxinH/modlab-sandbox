@@ -40,6 +40,7 @@ internal class GuestSlotProcessRouter(
     private val componentResolver: VirtualComponentResolver,
     private val intentRewriter: StubIntentRewriter,
     private val controlChannel: GuestControlChannel? = null,
+    private val packageInstallInterceptor: GuestPackageInstallInterceptor? = null,
     private val logger: ModLabLogger = NoOpModLabLogger,
 ) {
     private val resolvedSlotCache = ConcurrentHashMap<SlotRouteKey, ComponentSlotResolutionPayload>()
@@ -238,6 +239,7 @@ internal class GuestSlotProcessRouter(
         authorityToStubMap[guestAuthority] ?: resolveStubProvider(guestAuthority)?.stubAuthority
 
     private fun rewriteIfVirtualActivity(intent: Intent, hasResultTo: Boolean = false): Intent? {
+        packageInstallInterceptor?.interceptIfPackageInstall(intent)?.let { return it }
         val resolved = resolveVirtualTarget(intent, VirtualComponentKind.ACTIVITY) ?: return null
         val targetSlot = resolveTargetSlot(
             targetPackageName = resolved.packageName,

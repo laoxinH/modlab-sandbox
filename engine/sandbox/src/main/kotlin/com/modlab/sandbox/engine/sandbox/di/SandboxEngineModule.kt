@@ -190,8 +190,18 @@ object SandboxEngineModule {
                 ) as? com.modlab.sandbox.core.error.AppResult.Success
                 )?.data
         },
+        guestContextProvider = {
+            resolveCurrentGuestApplication() ?: context
+        },
         logger = logger,
     )
+
+    private fun resolveCurrentGuestApplication(): Context? = runCatching {
+        val atClass = Class.forName("android.app.ActivityThread")
+        val method = atClass.getDeclaredMethod("currentApplication")
+        method.isAccessible = true
+        method.invoke(null) as? Context
+    }.getOrNull()
 
     @Provides
     @Singleton

@@ -8,6 +8,7 @@ import com.modlab.sandbox.core.error.AppError
 import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.core.error.EngineError
 import com.modlab.sandbox.core.model.HostInstalledApp
+import com.modlab.sandbox.core.model.SandboxApkPreview
 import com.modlab.sandbox.core.model.SandboxAppStorageStats
 import com.modlab.sandbox.core.model.SandboxBackupSummary
 import com.modlab.sandbox.core.model.SandboxRestoreSummary
@@ -57,6 +58,13 @@ class ModLabSandboxAppController @Inject constructor(
     private val launchProgressBus: GuestLaunchProgressBus = GuestLaunchProgressBus(),
 ) : SandboxAppController {
     private val storageManager = SandboxAppStorageManager(packageInstaller.pathLayout)
+    private val previewInspector = SandboxApkPreviewInspector(
+        packageInstaller = packageInstaller,
+        packageStore = packageStore,
+        persistence = persistence,
+        coreCoordinator = coreCoordinator,
+        iconHydrator = iconHydrator,
+    )
     override fun observeInstalledApps(userId: Int): Flow<List<VirtualApp>> = combine(
         persistence.observeApps(userId),
         coreCoordinator.observeSlots(),
@@ -110,9 +118,23 @@ class ModLabSandboxAppController @Inject constructor(
     }.distinctUntilChanged()
 
     override suspend fun installFromApkPath(apkPath: String, userId: Int): AppResult<VirtualApp> =
-        withContext(dispatchers.io) {
-            installStagedPackage(apkPath = apkPath, userId = userId, explicitSplitPaths = emptyList())
-        }
+        installOrUpdateFromApkPaths(apkPath = apkPath, userId = userId, explicitSplitPaths = emptyList())
+
+    override suspend fun inspectApkForInstall(
+        apkPath: String,
+        userId: Int,
+        explicitSplitPaths: List<String>,
+    ): AppResult<SandboxApkPreview> = withContext(dispatchers.io) {
+        previewInspector.inspect(apkPath = apkPath, userId = userId, explicitSplitPaths = explicitSplitPaths)
+    }
+
+    override suspend fun installOrUpdateFromApkPaths(
+        apkPath: String,
+        userId: Int,
+        explicitSplitPaths: List<String>,
+    ): AppResult<VirtualApp> = withContext(dispatchers.io) {
+        installStagedPackage(apkPath = apkPath, userId = userId, explicitSplitPaths = explicitSplitPaths)
+    }
 
     override suspend fun listHostInstalledApps(
         includeSystemApps: Boolean,
@@ -278,36 +300,11 @@ class ModLabSandboxAppController @Inject constructor(
         apkPath: String,
         userId: Int,
         explicitSplitPaths: List<String>,
-    ): AppResult<VirtualApp> =
-        when (val stageResult = packageInstaller.stageAndInstall(apkPath, userId, explicitSplitPaths)) {
-            is AppResult.Failure -> stageResult
-
-            is AppResult.Success -> {
-                val record = stageResult.data
-                coreCoordinator.stopPackage(record.packageName, userId)
-                val storeResult = packageStore.put(record)
-                if (storeResult is AppResult.Failure) {
-                    packageInstaller.cleanupPackageFiles(record.packageName, userId)
-                    storeResult
-                } else {
-                    val virtualApp = record.toVirtualApp(
-                        isRunning = coreCoordinator.isPackageRunning(record.packageName, userId),
-                    )
-                    when (val persistResult = persistence.upsertApp(virtualApp)) {
-                        is AppResult.Failure -> {
-                            packageStore.remove(record.packageName, userId)
-                            packageInstaller.cleanupPackageFiles(record.packageName, userId)
-                            persistResult
-                        }
-
-                        is AppResult.Success -> {
-                            iconHydrator.resetAttempt(record.packageName, userId)
-                            AppResult.Success(virtualApp)
-                        }
-                    }
-                }
-            }
-        }
+    ): AppResult<VirtualApp> = previewInspector.installOrUpdate(
+        apkPath = apkPath,
+        userId = userId,
+        explicitSplitPaths = explicitSplitPaths,
+    )
 
     override suspend fun launchApp(packageName: String, userId: Int): AppResult<Unit> =
         launchAppWithProgress(packageName = packageName, userId = userId)

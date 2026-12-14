@@ -47,6 +47,7 @@ class PackageManagerProxy(
     binderContext: BinderContext,
     serviceManagerHook: ServiceManagerHook = ServiceManagerHook.Default,
     private val virtualPackageDelegate: VirtualPackageDelegate? = null,
+    private val packageInstallerProxy: PackageInstallerProxy? = null,
 ) : AbstractBinderProxy(
     serviceName = SERVICE_NAME,
     binderContext = binderContext,
@@ -105,6 +106,25 @@ class PackageManagerProxy(
             "checkUidPermission",
             interceptor = RewriteArgsInterceptor(),
         )
+        registerInterceptor("canRequestPackageInstalls") { interceptCanRequestPackageInstalls(it) }
+        registerInterceptor("getPackageInstaller") { interceptGetPackageInstaller(it) }
+    }
+
+    private fun interceptCanRequestPackageInstalls(invocation: InvocationContext): Any? {
+        val queriedPackage = invocation.firstArgOfType(String::class.java)
+        val isVirtualGuest = queriedPackage == binderContext.guestPackageName ||
+            (queriedPackage != null && virtualPackageDelegate?.resolvePackageUid(queriedPackage) != null)
+        return if (isVirtualGuest) {
+            true
+        } else {
+            invocation.rewriteArgs()
+            invocation.proceed()
+        }
+    }
+
+    private fun interceptGetPackageInstaller(invocation: InvocationContext): Any? {
+        val rawInstaller = invocation.proceed() ?: return null
+        return packageInstallerProxy?.wrap(rawInstaller) ?: rawInstaller
     }
 
     private fun interceptComponentEnabledSetting(invocation: InvocationContext): Any? {

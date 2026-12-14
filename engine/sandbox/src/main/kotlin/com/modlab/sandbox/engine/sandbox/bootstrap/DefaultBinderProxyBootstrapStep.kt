@@ -1,5 +1,6 @@
 package com.modlab.sandbox.engine.sandbox.bootstrap
 
+import android.content.Context
 import com.modlab.sandbox.core.common.logging.ModLabLogger
 import com.modlab.sandbox.core.common.logging.NoOpModLabLogger
 import com.modlab.sandbox.core.error.AppResult
@@ -45,6 +46,7 @@ class DefaultBinderProxyBootstrapStep(
     private val serviceManagerHook: ServiceManagerHook = ServiceManagerHook.Default,
     private val controlChannel: GuestControlChannel? = null,
     private val apkSignatureExtractor: ((VirtualPackageRecord) -> PackageSignatureSnapshot?)? = null,
+    private val guestContextProvider: () -> Context? = { null },
     private val logger: ModLabLogger = NoOpModLabLogger,
 ) : BinderProxyBootstrapStep {
     private val guestAppReady = AtomicBoolean(false)
@@ -68,34 +70,8 @@ class DefaultBinderProxyBootstrapStep(
 
     override fun installProxies(request: GuestBootstrapRequest): AppResult<BinderInstallReport> {
         registerLocalProviderAuthorities(request)
-        val virtualDelegate = createVirtualPackageDelegate(request)
-        val router = GuestSlotProcessRouter(
-            request = request,
-            packageStore = packageStore,
-            componentResolver = componentResolver,
-            intentRewriter = intentRewriter,
-            controlChannel = controlChannel,
-            logger = logger,
-        )
         val binderContext = createBinderContext(request)
-        val delegates = BinderProxyDelegates(
-            activityLaunchCallback = createLaunchCallback(virtualDelegate),
-            newIntentUnwrapper = NewIntentUnwrapper(::unwrapNewIntentWithGuestLoader),
-            sharedActivityThreadHandlerProxy = handlerHolder.current(),
-            activityStartIntentDelegate = createGuardedStartActivityDelegate(router),
-            activityServiceIntentDelegate = router.createServiceIntentDelegate(),
-            virtualPackageDelegate = virtualDelegate,
-            jobInfoDelegate = GuestJobInfoRewriter(
-                hostPackageName = request.hostPackageName,
-                guestPackageName = request.packageRecord.packageName,
-                userId = request.packageRecord.userId,
-                slotIndex = request.slotIndex,
-            ),
-            contentProviderResolutionDelegate = router.createContentProviderResolutionDelegate(),
-            contentProviderUriTransformer = router.createContentProviderUriTransformer(),
-            taskDescriptionProtector = GuestTaskDescriptionPatcher.createProtector(),
-            notificationIconConverter = GuestNotificationIconConverter.create(),
-        )
+        val delegates = buildBinderDelegates(request)
         val registry = BinderProxyRegistry.createDefault(
             binderContext = binderContext,
             serviceManagerHook = serviceManagerHook,
@@ -112,6 +88,55 @@ class DefaultBinderProxyBootstrapStep(
         activeRegistry = registry
         installSecondaryServiceFallback(binderContext, registry)
         return evaluateInstallReport(request.packageRecord.packageName, report)
+    }
+
+    private fun buildBinderDelegates(request: GuestBootstrapRequest): BinderProxyDelegates {
+        val virtualDelegate = createVirtualPackageDelegate(request)
+        val pathLayout = SandboxPathLayout(request.sandboxRoot)
+        val installInterceptor = GuestPackageInstallInterceptor(
+            hostPackageName = request.hostPackageName,
+            guestPackageName = request.packageRecord.packageName,
+            userId = request.packageRecord.userId,
+            pathLayout = pathLayout,
+            contextProvider = guestContextProvider,
+            logger = logger,
+        )
+        val packageInstallerDelegate = GuestPackageInstallerDelegate(
+            hostPackageName = request.hostPackageName,
+            guestPackageName = request.packageRecord.packageName,
+            userId = request.packageRecord.userId,
+            pathLayout = pathLayout,
+            contextProvider = guestContextProvider,
+            logger = logger,
+        )
+        val router = GuestSlotProcessRouter(
+            request = request,
+            packageStore = packageStore,
+            componentResolver = componentResolver,
+            intentRewriter = intentRewriter,
+            controlChannel = controlChannel,
+            packageInstallInterceptor = installInterceptor,
+            logger = logger,
+        )
+        return BinderProxyDelegates(
+            activityLaunchCallback = createLaunchCallback(virtualDelegate),
+            newIntentUnwrapper = NewIntentUnwrapper(::unwrapNewIntentWithGuestLoader),
+            sharedActivityThreadHandlerProxy = handlerHolder.current(),
+            activityStartIntentDelegate = createGuardedStartActivityDelegate(router),
+            activityServiceIntentDelegate = router.createServiceIntentDelegate(),
+            virtualPackageDelegate = virtualDelegate,
+            jobInfoDelegate = GuestJobInfoRewriter(
+                hostPackageName = request.hostPackageName,
+                guestPackageName = request.packageRecord.packageName,
+                userId = request.packageRecord.userId,
+                slotIndex = request.slotIndex,
+            ),
+            contentProviderResolutionDelegate = router.createContentProviderResolutionDelegate(),
+            contentProviderUriTransformer = router.createContentProviderUriTransformer(),
+            taskDescriptionProtector = GuestTaskDescriptionPatcher.createProtector(),
+            notificationIconConverter = GuestNotificationIconConverter.create(),
+            packageInstallerDelegate = packageInstallerDelegate,
+        )
     }
 
     private fun createVirtualPackageDelegate(request: GuestBootstrapRequest): SandboxVirtualPackageDelegate =
