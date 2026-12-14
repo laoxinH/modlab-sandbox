@@ -59,6 +59,7 @@ class SandboxVirtualPackageDelegate(
     signingInfoBuilder: SigningInfoBuilder = SigningInfoBuilder(reflector),
     installSourceInfoFactory: ((String) -> Any?)? = null,
     private val bundleFactory: () -> Bundle = ::Bundle,
+    private val permissionGrantedChecker: (String) -> Boolean = { false },
     private val logger: ModLabLogger = NoOpModLabLogger,
 ) : VirtualPackageDelegate {
     private val extractedSignatureCache = ConcurrentHashMap<String, PackageSignatureSnapshot>()
@@ -118,8 +119,10 @@ class SandboxVirtualPackageDelegate(
 
     override fun resolvePackageQuery(methodName: String, packageName: String, args: Array<Any?>): Any? {
         val record = resolveVirtualPackageRecord(packageName) ?: return null
-        val includeMetaData = hasMetaDataFlag(args)
-        val includeSigning = hasSigningFlag(args)
+        val queryFlags = extractQueryFlags(args)
+        val includeMetaData = (queryFlags and PackageManager.GET_META_DATA.toLong()) != 0L
+        val includeSigning = hasSigningFlag(queryFlags)
+        val includePermissions = (queryFlags and PackageManager.GET_PERMISSIONS.toLong()) != 0L
         return when (methodName) {
             "getApplicationInfo" -> toApplicationInfo(record, includeMetaData = includeMetaData)
 
@@ -127,6 +130,7 @@ class SandboxVirtualPackageDelegate(
                 record = record,
                 includeMetaData = includeMetaData,
                 includeSigningInfo = includeSigning,
+                includePermissions = includePermissions,
             )
 
             "getInstallerPackageName" -> stealthHelper.resolveInstallerPackage()
@@ -226,6 +230,7 @@ class SandboxVirtualPackageDelegate(
         record: VirtualPackageRecord,
         includeMetaData: Boolean = false,
         includeSigningInfo: Boolean = false,
+        includePermissions: Boolean = false,
     ): PackageInfo = PackageInfo().apply {
         val appInfo = toApplicationInfo(record, includeMetaData = includeMetaData)
         val apkTimestampMs = resolvePackageInstallTimestampMs(record.baseApkPath)
@@ -252,6 +257,13 @@ class SandboxVirtualPackageDelegate(
             .filter { it.kind == VirtualComponentKind.PROVIDER }
             .map { toProviderInfo(it, appInfo, includeMetaData = includeMetaData) }
             .toTypedArray()
+        if (includePermissions) {
+            val perms = record.requestedPermissions.toTypedArray()
+            requestedPermissions = perms
+            requestedPermissionsFlags = IntArray(perms.size) { idx ->
+                if (permissionGrantedChecker(perms[idx])) PackageInfo.REQUESTED_PERMISSION_GRANTED else 0
+            }
+        }
         stealthHelper.applySignatureSpoofing(
             packageInfo = this,
             record = record,
@@ -262,14 +274,7 @@ class SandboxVirtualPackageDelegate(
             logger.i(
                 TAG,
                 "Resolved virtual PackageInfo signing metadata",
-                mapOf(
-                    "packageName" to record.packageName,
-                    "versionCode" to record.versionCode.toString(),
-                    "lastUpdateTime" to apkTimestampMs.toString(),
-                    "hasSigningInfo" to (signingInfo != null).toString(),
-                    "apkSigners" to (signingInfo?.apkContentsSigners?.size ?: 0).toString(),
-                    "historySigners" to (signingInfo?.signingCertificateHistory?.size ?: 0).toString(),
-                ),
+                mapOf("packageName" to record.packageName, "hasSigningInfo" to (signingInfo != null).toString()),
             )
         }
     }
@@ -347,8 +352,7 @@ class SandboxVirtualPackageDelegate(
         (extractQueryFlags(args) and PackageManager.GET_META_DATA.toLong()) != 0L
 
     @Suppress("DEPRECATION")
-    private fun hasSigningFlag(args: Array<Any?>): Boolean {
-        val flags = extractQueryFlags(args)
+    private fun hasSigningFlag(flags: Long): Boolean {
         val mask = PackageManager.GET_SIGNING_CERTIFICATES.toLong() or PackageManager.GET_SIGNATURES.toLong()
         return (flags and mask) != 0L
     }

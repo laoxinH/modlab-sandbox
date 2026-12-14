@@ -17,6 +17,8 @@ import com.modlab.sandbox.engine.sandbox.bootstrap.DefaultGuestEnvironmentBuilde
 import com.modlab.sandbox.engine.sandbox.bootstrap.GuestBootstrapRequest
 import com.modlab.sandbox.engine.sandbox.bootstrap.GuestEnvironment
 import com.modlab.sandbox.engine.sandbox.bootstrap.GuestFrameworkBridge
+import com.modlab.sandbox.engine.sandbox.ipc.toDomain
+import com.modlab.sandbox.engine.sandbox.ipc.toDto
 import com.modlab.sandbox.engine.sandbox.path.SandboxPathLayout
 import io.mockk.Runs
 import io.mockk.every
@@ -95,6 +97,53 @@ class SandboxVirtualPackageMetaDataFlagTest {
             val actMeta = requireNotNull(withFlag.activities?.firstOrNull()?.metaData)
             assertEquals("normal", bundles.valuesFor(appMeta)["flavor"])
             assertEquals("demo_native", bundles.valuesFor(actMeta)["android.app.lib_name"])
+        } finally {
+            unmockkConstructor(PackageInfo::class)
+        }
+    }
+
+    @Test
+    fun `getPackageInfo populates requestedPermissions and flags with GET_PERMISSIONS and survives IPC`() = runTest {
+        val bundles = IdentityBundleRecorder()
+        val permissions = listOf(
+            "android.permission.INTERNET",
+            "android.permission.READ_EXTERNAL_STORAGE",
+        )
+        val roundTripped = nativeMetaRecord().copy(requestedPermissions = permissions).toDto().toDomain()
+        assertEquals(permissions, roundTripped.requestedPermissions)
+
+        val store = VirtualPackageStore().apply { put(roundTripped) }
+        val delegate = SandboxVirtualPackageDelegate(
+            packageStore = store,
+            resolver = VirtualComponentResolver(store),
+            pathLayout = SandboxPathLayout("/data/user/0/com.modlab.sandbox/files/modlab_sandbox"),
+            hostUid = 10421,
+            bundleFactory = bundles::createBundle,
+            permissionGrantedChecker = { perm -> perm == "android.permission.INTERNET" },
+        )
+
+        mockkConstructor(PackageInfo::class)
+        try {
+            every { anyConstructed<PackageInfo>().longVersionCode = any() } just Runs
+
+            val withoutFlag = delegate.resolvePackageQuery(
+                "getPackageInfo",
+                roundTripped.packageName,
+                arrayOf(roundTripped.packageName, 0L, 0),
+            ) as PackageInfo
+            assertNull(withoutFlag.requestedPermissions)
+            assertNull(withoutFlag.requestedPermissionsFlags)
+
+            val withFlag = delegate.resolvePackageQuery(
+                "getPackageInfo",
+                roundTripped.packageName,
+                arrayOf(roundTripped.packageName, PackageManager.GET_PERMISSIONS.toLong(), 0),
+            ) as PackageInfo
+            assertEquals(permissions, requireNotNull(withFlag.requestedPermissions).toList())
+            assertEquals(
+                listOf(PackageInfo.REQUESTED_PERMISSION_GRANTED, 0),
+                requireNotNull(withFlag.requestedPermissionsFlags).toList(),
+            )
         } finally {
             unmockkConstructor(PackageInfo::class)
         }

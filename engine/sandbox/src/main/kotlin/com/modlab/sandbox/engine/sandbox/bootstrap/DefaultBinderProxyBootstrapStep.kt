@@ -1,6 +1,7 @@
 package com.modlab.sandbox.engine.sandbox.bootstrap
 
 import android.content.Context
+import android.content.pm.PackageManager
 import com.modlab.sandbox.core.common.logging.ModLabLogger
 import com.modlab.sandbox.core.common.logging.NoOpModLabLogger
 import com.modlab.sandbox.core.error.AppResult
@@ -155,6 +156,11 @@ class DefaultBinderProxyBootstrapStep(
             apkSignatureExtractor = apkSignatureExtractor ?: ::extractFallbackJarSignature,
             hostPackageName = request.hostPackageName,
             activeGuestPackageName = request.packageRecord.packageName,
+            permissionGrantedChecker = { permission ->
+                runCatching {
+                    guestContextProvider()?.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
+                }.getOrDefault(false)
+            },
             logger = logger,
         )
 
