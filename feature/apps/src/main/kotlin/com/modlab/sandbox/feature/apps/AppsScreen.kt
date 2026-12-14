@@ -57,6 +57,7 @@ fun AppsScreen(
     onConfirmRestoreBackupPicker: (VirtualApp) -> Unit = {},
     onNavigateToDiagnostics: () -> Unit,
     modifier: Modifier = Modifier,
+    onRequestExportLaunchLog: (VirtualApp) -> Unit = {},
     onRequestLaunchApp: ((VirtualApp) -> Unit)? = null,
     onRequestPinShortcut: (VirtualApp, IconBadgePolicy) -> Unit = { _, _ -> },
 ) {
@@ -103,6 +104,7 @@ fun AppsScreen(
                     onEvent = onEvent,
                     onRequestImportApk = { onEvent(AppsUiEvent.OpenImportSourceChooser) },
                     onRequestExportBackup = onRequestExportBackup,
+                    onRequestExportLaunchLog = onRequestExportLaunchLog,
                     onNavigateToDiagnostics = onNavigateToDiagnostics,
                     onRequestLaunchApp = onRequestLaunchApp,
                     onRequestPinShortcut = onRequestPinShortcut,

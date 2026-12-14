@@ -36,30 +36,18 @@ fun DiagnosticsRoute(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val context = LocalContext.current
-    val coroutineScope = rememberCoroutineScope()
-    var pendingSaveJson by remember { mutableStateOf<String?>(null) }
-    var pendingSaveFileName by remember { mutableStateOf<String?>(null) }
-
-    val saveDocumentLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument(MIME_JSON),
-    ) { targetUri: Uri? ->
-        val jsonToWrite = pendingSaveJson
-        val fileName = pendingSaveFileName
-        pendingSaveJson = null
-        pendingSaveFileName = null
-        if (targetUri != null && jsonToWrite != null) {
-            coroutineScope.launch {
-                val writeError = withContext(Dispatchers.IO) {
-                    writeJsonToUri(context, targetUri, jsonToWrite)
-                }
-                if (writeError != null) {
-                    viewModel.onEvent(DiagnosticsUiEvent.ReportActionError(writeError))
-                } else {
-                    viewModel.onEvent(DiagnosticsUiEvent.ReportSaveSuccess(fileName))
-                }
-            }
-        }
-    }
+    val saveJsonFile = rememberSafTextWriter(
+        mimeType = MIME_JSON,
+        context = context,
+        onError = { viewModel.onEvent(DiagnosticsUiEvent.ReportActionError(it)) },
+        onSuccess = { viewModel.onEvent(DiagnosticsUiEvent.ReportSaveSuccess(it)) },
+    )
+    val saveTextFile = rememberSafTextWriter(
+        mimeType = MIME_TEXT,
+        context = context,
+        onError = { viewModel.onEvent(DiagnosticsUiEvent.ReportActionError(it)) },
+        onSuccess = { viewModel.onEvent(DiagnosticsUiEvent.ReportSaveSuccess(it)) },
+    )
 
     LaunchedEffect(initialModuleFilter) {
         if (!initialModuleFilter.isNullOrBlank()) {
@@ -76,48 +64,13 @@ fun DiagnosticsRoute(
 
     LaunchedEffect(viewModel, context) {
         viewModel.effects.collect { effect ->
-            when (effect) {
-                is DiagnosticsUiEffect.CopyToClipboard -> copyPlainText(
-                    context = context,
-                    label = CLIPBOARD_LABEL,
-                    text = effect.json,
-                    onError = { viewModel.onEvent(DiagnosticsUiEvent.ReportActionError(it)) },
-                )
-
-                is DiagnosticsUiEffect.CopyLogsToClipboard -> copyPlainText(
-                    context = context,
-                    label = CLIPBOARD_LOGS_LABEL,
-                    text = effect.text,
-                    onError = { viewModel.onEvent(DiagnosticsUiEvent.ReportActionError(it)) },
-                )
-
-                is DiagnosticsUiEffect.ShareDiagnosticJson -> shareDiagnosticJson(
-                    context = context,
-                    json = effect.json,
-                    onError = { viewModel.onEvent(DiagnosticsUiEvent.ReportActionError(it)) },
-                )
-
-                is DiagnosticsUiEffect.SaveToDocument -> {
-                    pendingSaveJson = effect.json
-                    pendingSaveFileName = effect.suggestedFileName
-                    runCatching {
-                        saveDocumentLauncher.launch(effect.suggestedFileName)
-                    }.onFailure { cause ->
-                        pendingSaveJson = null
-                        pendingSaveFileName = null
-                        viewModel.onEvent(
-                            DiagnosticsUiEvent.ReportActionError(
-                                AppError.Storage(
-                                    location = "saf:create_document",
-                                    code = "APP_STORE_SAF_001",
-                                    message = "无法打开系统文件保存选择器",
-                                    cause = cause,
-                                ),
-                            ),
-                        )
-                    }
-                }
-            }
+            dispatchDiagnosticsEffect(
+                context = context,
+                effect = effect,
+                onSaveJson = saveJsonFile,
+                onSaveText = saveTextFile,
+                onError = { viewModel.onEvent(DiagnosticsUiEvent.ReportActionError(it)) },
+            )
         }
     }
 
@@ -127,6 +80,69 @@ fun DiagnosticsRoute(
         onEvent = viewModel::onEvent,
         modifier = modifier,
     )
+}
+
+@Composable
+private fun rememberSafTextWriter(
+    mimeType: String,
+    context: Context,
+    onError: (AppError) -> Unit,
+    onSuccess: (String?) -> Unit,
+): (String, String) -> Unit {
+    val coroutineScope = rememberCoroutineScope()
+    var pendingContent by remember { mutableStateOf<String?>(null) }
+    var pendingFileName by remember { mutableStateOf<String?>(null) }
+    val launcher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument(mimeType),
+    ) { targetUri: Uri? ->
+        val contentToWrite = pendingContent
+        val fileName = pendingFileName
+        pendingContent = null
+        pendingFileName = null
+        if (targetUri != null && contentToWrite != null) {
+            coroutineScope.launch {
+                val writeError = withContext(Dispatchers.IO) { writeTextToUri(context, targetUri, contentToWrite) }
+                if (writeError != null) onError(writeError) else onSuccess(fileName)
+            }
+        }
+    }
+    return { suggestedFileName, content ->
+        pendingContent = content
+        pendingFileName = suggestedFileName
+        launchSafCreate(
+            suggestedFileName = suggestedFileName,
+            launch = launcher::launch,
+            onFailed = { err ->
+                pendingContent = null
+                pendingFileName = null
+                onError(err)
+            },
+        )
+    }
+}
+
+private fun dispatchDiagnosticsEffect(
+    context: Context,
+    effect: DiagnosticsUiEffect,
+    onSaveJson: (String, String) -> Unit,
+    onSaveText: (String, String) -> Unit,
+    onError: (AppError) -> Unit,
+) {
+    when (effect) {
+        is DiagnosticsUiEffect.CopyToClipboard -> copyPlainText(context, CLIPBOARD_LABEL, effect.json, onError)
+
+        is DiagnosticsUiEffect.CopyLogsToClipboard -> copyPlainText(context, CLIPBOARD_LOGS_LABEL, effect.text, onError)
+
+        is DiagnosticsUiEffect.ShareDiagnosticJson ->
+            shareTextContent(context, MIME_JSON, SHARE_SUBJECT, effect.json, onError)
+
+        is DiagnosticsUiEffect.SharePlainText ->
+            shareTextContent(context, MIME_TEXT, effect.subject, effect.text, onError)
+
+        is DiagnosticsUiEffect.SaveToDocument -> onSaveJson(effect.suggestedFileName, effect.json)
+
+        is DiagnosticsUiEffect.SaveTextDocument -> onSaveText(effect.suggestedFileName, effect.text)
+    }
 }
 
 private fun copyPlainText(context: Context, label: String, text: String, onError: (AppError) -> Unit) {
@@ -156,11 +172,30 @@ private fun copyPlainText(context: Context, label: String, text: String, onError
     }
 }
 
-private fun shareDiagnosticJson(context: Context, json: String, onError: (AppError) -> Unit) {
+private fun launchSafCreate(suggestedFileName: String, launch: (String) -> Unit, onFailed: (AppError) -> Unit) {
+    runCatching { launch(suggestedFileName) }.onFailure { cause ->
+        onFailed(
+            AppError.Storage(
+                location = "saf:create_document",
+                code = "APP_STORE_SAF_001",
+                message = "无法打开系统文件保存选择器",
+                cause = cause,
+            ),
+        )
+    }
+}
+
+private fun shareTextContent(
+    context: Context,
+    mimeType: String,
+    subject: String,
+    text: String,
+    onError: (AppError) -> Unit,
+) {
     val sendIntent = Intent(Intent.ACTION_SEND).apply {
-        type = MIME_JSON
-        putExtra(Intent.EXTRA_SUBJECT, SHARE_SUBJECT)
-        putExtra(Intent.EXTRA_TEXT, json)
+        type = mimeType
+        putExtra(Intent.EXTRA_SUBJECT, subject)
+        putExtra(Intent.EXTRA_TEXT, text)
     }
     val chooser = Intent.createChooser(sendIntent, SHARE_CHOOSER_TITLE).apply {
         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -179,7 +214,7 @@ private fun shareDiagnosticJson(context: Context, json: String, onError: (AppErr
     }
 }
 
-private fun writeJsonToUri(context: Context, uri: Uri, json: String): AppError? = try {
+private fun writeTextToUri(context: Context, uri: Uri, content: String): AppError? = try {
     val stream = context.contentResolver.openOutputStream(uri)
         ?: return AppError.Storage(
             location = uri.toString(),
@@ -187,7 +222,7 @@ private fun writeJsonToUri(context: Context, uri: Uri, json: String): AppError? 
             message = "无法打开目标文件输出流",
         )
     stream.use { output ->
-        output.write(json.toByteArray(Charsets.UTF_8))
+        output.write(content.toByteArray(Charsets.UTF_8))
         output.flush()
     }
     null
@@ -195,7 +230,7 @@ private fun writeJsonToUri(context: Context, uri: Uri, json: String): AppError? 
     AppError.Storage(
         location = uri.toString(),
         code = "APP_STORE_SAF_003",
-        message = "写入诊断 JSON 文件失败：${ex.message}",
+        message = "写入诊断日志文件失败：${ex.message}",
         cause = ex,
     )
 } catch (ex: SecurityException) {
@@ -210,5 +245,6 @@ private fun writeJsonToUri(context: Context, uri: Uri, json: String): AppError? 
 private const val CLIPBOARD_LABEL = "ModLab Sandbox Diagnostics"
 private const val CLIPBOARD_LOGS_LABEL = "ModLab Xposed Logs"
 private const val MIME_JSON = "application/json"
+private const val MIME_TEXT = "text/plain"
 private const val SHARE_SUBJECT = "ModLab Sandbox Diagnostic Report"
-private const val SHARE_CHOOSER_TITLE = "分享 ModLab 诊断报告"
+private const val SHARE_CHOOSER_TITLE = "分享 ModLab 诊断日志"

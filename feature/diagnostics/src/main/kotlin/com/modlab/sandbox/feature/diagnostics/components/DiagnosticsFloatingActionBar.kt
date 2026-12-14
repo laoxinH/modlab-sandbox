@@ -120,6 +120,22 @@ private fun ExportOptionsMenu(expanded: Boolean, onDismiss: () -> Unit, onEvent:
         onDismissRequest = onDismiss,
     ) {
         DropdownMenuItem(
+            text = { Text(text = "导出启动/闪退日志 (.txt)") },
+            leadingIcon = { Icon(imageVector = ModLabIcons.BugReport, contentDescription = null) },
+            onClick = {
+                onDismiss()
+                onEvent(DiagnosticsUiEvent.SaveLaunchCrashLog)
+            },
+        )
+        DropdownMenuItem(
+            text = { Text(text = "分享启动/闪退日志") },
+            leadingIcon = { Icon(imageVector = ModLabIcons.Share, contentDescription = null) },
+            onClick = {
+                onDismiss()
+                onEvent(DiagnosticsUiEvent.ShareLaunchCrashLog)
+            },
+        )
+        DropdownMenuItem(
             text = { Text(text = "保存 JSON 文件 (SAF)") },
             leadingIcon = { Icon(imageVector = ModLabIcons.Download, contentDescription = null) },
             onClick = {

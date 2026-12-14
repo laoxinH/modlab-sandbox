@@ -202,6 +202,9 @@ sealed interface AppsUiEvent {
     data class RestoreAppData(val app: VirtualApp, val inputZipPath: String, val deleteAfterRestore: Boolean = false) :
         AppsUiEvent
 
+    data class ExportLaunchCrashLog(val app: VirtualApp, val onReportReady: suspend (String) -> AppResult<Unit>) :
+        AppsUiEvent
+
     sealed interface StorageEvent : AppsUiEvent
 
     data class OpenStorageDialog(val app: VirtualApp) : StorageEvent

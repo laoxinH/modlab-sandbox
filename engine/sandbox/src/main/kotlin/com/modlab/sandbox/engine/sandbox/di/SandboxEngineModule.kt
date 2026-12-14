@@ -19,6 +19,7 @@ import com.modlab.sandbox.engine.sandbox.bootstrap.SharedActivityThreadHandlerHo
 import com.modlab.sandbox.engine.sandbox.bootstrap.XposedServiceHandshakeInjector
 import com.modlab.sandbox.engine.sandbox.controller.SandboxPackageInstaller
 import com.modlab.sandbox.engine.sandbox.diagnostics.AndroidPageAlignmentProbe
+import com.modlab.sandbox.engine.sandbox.diagnostics.GuestCrashAndLaunchLogRecorder
 import com.modlab.sandbox.engine.sandbox.diagnostics.ModLabEngineDiagnosticsProvider
 import com.modlab.sandbox.engine.sandbox.diagnostics.PageAlignmentProbe
 import com.modlab.sandbox.engine.sandbox.ipc.GuestControlChannel
@@ -235,6 +236,7 @@ object SandboxEngineModule {
         controlChannel: GuestControlChannel,
         reflector: HiddenApiReflector,
         stateBinder: ActivityThreadStateBinder,
+        crashAndLaunchRecorder: GuestCrashAndLaunchLogRecorder,
         logger: ModLabLogger,
     ): GuestProcessBootstrapper {
         val xposedStep = DefaultXposedBootstrapStep(
@@ -262,6 +264,7 @@ object SandboxEngineModule {
                 onApplicationReady = { binderStep.markGuestApplicationReady(true) },
             ),
             telemetrySink = diagnosticsProvider,
+            crashAndLaunchRecorder = crashAndLaunchRecorder,
             logger = logger,
         )
     }

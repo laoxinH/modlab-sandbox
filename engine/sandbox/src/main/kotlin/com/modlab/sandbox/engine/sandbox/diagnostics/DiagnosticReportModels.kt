@@ -2,6 +2,9 @@ package com.modlab.sandbox.engine.sandbox.diagnostics
 
 import com.modlab.sandbox.core.model.ModLabVersion
 import com.modlab.sandbox.core.model.XposedLogEntry
+import com.modlab.sandbox.engine.binder.BinderHealthSnapshot
+import com.modlab.sandbox.engine.nativeio.NativeIoStatus
+import com.modlab.sandbox.engine.sandbox.process.ProcessSlotSnapshot
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -102,4 +105,43 @@ internal fun XposedLogEntry.toDiagnosticDto(): XposedLogDiagnosticDto = XposedLo
     tag = tag,
     message = message,
     stackTrace = stackTrace,
+)
+
+internal fun PageAlignmentProbeResult.toDiagnosticDto(): PageAlignmentDiagnosticDto = PageAlignmentDiagnosticDto(
+    systemPageSizeBytes = systemPageSizeBytes,
+    is16KbAligned = is16KbAligned,
+    checkedLibraryCount = checkedLibraryCount,
+    unalignedLibraries = unalignedLibraries,
+)
+
+internal fun NativeIoStatus.toDiagnosticDto(): NativeIoDiagnosticDto = NativeIoDiagnosticDto(
+    libraryLoaded = libraryLoaded,
+    initialized = initialized,
+    interceptionEnabled = interceptionEnabled,
+    backendName = backendName,
+    activeHookCount = activeHookCount,
+    ruleCount = ruleCount,
+    seccompInstalled = seccompInstalled,
+    seccompTrapCount = seccompTrapCount,
+    seccompRedirectCount = seccompRedirectCount,
+    seccompProcVirtualizedCount = seccompProcVirtualizedCount,
+)
+
+internal fun BinderHealthSnapshot?.toDiagnosticDto(): BinderDiagnosticDto = BinderDiagnosticDto(
+    totalCount = this?.totalCount ?: 0,
+    installedCount = this?.installedCount ?: 0,
+    degradedCount = this?.degradedCount ?: 0,
+    failedCount = this?.failedCount ?: 0,
+    totalInvocations = this?.totalInvocations ?: 0L,
+    totalErrors = this?.totalErrors ?: 0L,
+)
+
+internal fun ProcessSlotSnapshot.toDiagnosticDto(): SlotDiagnosticDto = SlotDiagnosticDto(
+    slotIndex = slotIndex,
+    processSuffix = processSuffix,
+    state = state.name,
+    packageName = packageName,
+    processName = processName,
+    userId = userId,
+    pid = pid,
 )

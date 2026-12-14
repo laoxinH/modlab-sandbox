@@ -1,8 +1,10 @@
 package com.modlab.sandbox.feature.apps
 
 import com.modlab.sandbox.core.common.DispatcherProvider
+import com.modlab.sandbox.core.error.AppError
 import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.core.error.ModLabError
+import com.modlab.sandbox.engine.api.EngineDiagnosticsProvider
 import com.modlab.sandbox.engine.api.SandboxAppController
 import com.modlab.sandbox.feature.apps.components.SafBackupBridge
 import kotlinx.coroutines.CoroutineScope
@@ -17,12 +19,23 @@ import java.io.File
  */
 internal class AppsBackupCoordinator(
     private val sandboxAppController: SandboxAppController,
+    private val diagnosticsProvider: EngineDiagnosticsProvider? = null,
     private val dispatchers: DispatcherProvider,
     private val scope: CoroutineScope,
     private val uiState: MutableStateFlow<AppsUiState>,
     private val onInfo: (String) -> Unit,
     private val onError: (ModLabError) -> Unit,
 ) {
+    fun handleEvent(event: AppsUiEvent): Boolean {
+        when (event) {
+            is AppsUiEvent.ExportAppData -> exportAppData(event)
+            is AppsUiEvent.RestoreAppData -> restoreAppData(event)
+            is AppsUiEvent.ExportLaunchCrashLog -> exportLaunchCrashLog(event)
+            else -> return false
+        }
+        return true
+    }
+
     fun exportAppData(event: AppsUiEvent.ExportAppData) {
         if (uiState.value.backupProgress != null) return
         scope.launch(dispatchers.main) {
@@ -82,6 +95,32 @@ internal class AppsBackupCoordinator(
             uiState.update { it.copy(backupProgress = null) }
             when (result) {
                 is AppResult.Success -> onInfo("已恢复 ${event.app.displayTitle}（${result.data.restoredFileCount} 个文件）")
+                is AppResult.Failure -> onError(result.error)
+            }
+        }
+    }
+
+    fun exportLaunchCrashLog(event: AppsUiEvent.ExportLaunchCrashLog) {
+        val provider = diagnosticsProvider
+        if (provider == null) {
+            onError(
+                AppError.Unexpected(
+                    cause = IllegalStateException("EngineDiagnosticsProvider unavailable"),
+                    code = "APP_UNEXP_CRASH_LOG_UNAVAILABLE",
+                    message = "诊断日志服务尚未就绪",
+                ),
+            )
+            return
+        }
+        scope.launch(dispatchers.main) {
+            val result = withContext(dispatchers.io) {
+                when (val report = provider.exportLaunchCrashReport(event.app.packageName, event.app.userId)) {
+                    is AppResult.Failure -> report
+                    is AppResult.Success -> event.onReportReady(report.data)
+                }
+            }
+            when (result) {
+                is AppResult.Success -> onInfo("已导出 ${event.app.displayTitle} 启动/闪退日志")
                 is AppResult.Failure -> onError(result.error)
             }
         }

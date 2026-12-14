@@ -32,6 +32,7 @@ import com.modlab.sandbox.feature.apps.AppsUiState
 private data class AppListCallbacks(
     val onEvent: (AppsUiEvent) -> Unit,
     val onRequestExportBackup: (VirtualApp) -> Unit,
+    val onRequestExportLaunchLog: (VirtualApp) -> Unit,
     val onRequestLaunchApp: ((VirtualApp) -> Unit)?,
     val onRequestPinShortcut: (VirtualApp, IconBadgePolicy) -> Unit,
 )
@@ -45,6 +46,7 @@ fun AppsListContent(
     onRequestExportBackup: (VirtualApp) -> Unit,
     onNavigateToDiagnostics: () -> Unit,
     modifier: Modifier = Modifier,
+    onRequestExportLaunchLog: (VirtualApp) -> Unit = {},
     onRequestLaunchApp: ((VirtualApp) -> Unit)? = null,
     onRequestPinShortcut: (VirtualApp, IconBadgePolicy) -> Unit = { _, _ -> },
 ) {
@@ -54,6 +56,7 @@ fun AppsListContent(
     val callbacks = AppListCallbacks(
         onEvent = onEvent,
         onRequestExportBackup = onRequestExportBackup,
+        onRequestExportLaunchLog = onRequestExportLaunchLog,
         onRequestLaunchApp = onRequestLaunchApp,
         onRequestPinShortcut = onRequestPinShortcut,
     )
@@ -230,6 +233,7 @@ private fun LazyListScope.appSection(
             onRestoreBackup = { callbacks.onEvent(AppsUiEvent.RequestRestoreBackup(app)) },
             onManageStorage = { callbacks.onEvent(AppsUiEvent.OpenStorageDialog(app)) },
             onConfigureStealth = { callbacks.onEvent(AppsUiEvent.OpenStealthPolicySheet(app)) },
+            onExportLaunchLog = { callbacks.onRequestExportLaunchLog(app) },
             onUninstall = { callbacks.onEvent(AppsUiEvent.RequestUninstall(app)) },
         )
     }

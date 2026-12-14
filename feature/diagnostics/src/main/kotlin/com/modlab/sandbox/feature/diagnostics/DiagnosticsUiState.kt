@@ -96,6 +96,10 @@ sealed interface DiagnosticsUiEvent {
 
     data object ShareDiagnosticJson : DiagnosticsUiEvent
 
+    data object SaveLaunchCrashLog : DiagnosticsUiEvent
+
+    data object ShareLaunchCrashLog : DiagnosticsUiEvent
+
     data class ReportSaveSuccess(val displayName: String? = null) : DiagnosticsUiEvent
 
     data object ToggleJsonPreview : DiagnosticsUiEvent
@@ -137,4 +141,8 @@ sealed interface DiagnosticsUiEffect {
     data class ShareDiagnosticJson(val json: String) : DiagnosticsUiEffect
 
     data class SaveToDocument(val suggestedFileName: String, val json: String) : DiagnosticsUiEffect
+
+    data class SaveTextDocument(val suggestedFileName: String, val text: String) : DiagnosticsUiEffect
+
+    data class SharePlainText(val subject: String, val text: String) : DiagnosticsUiEffect
 }
