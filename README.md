@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/assets/modlab-app-icon.svg" width="112" height="112" alt="ModLab Sandbox Logo" />
+</p>
+
 # ModLab Sandbox
 
 面向 **Android 15–17+ (`arm64-v8a`)** 的无 Root 应用虚拟容器与现代 Xposed（**LSPlant + ShadowHook + `libxposed API 102` + `libxposed-service`**）运行时引擎。
@@ -15,7 +19,7 @@
 | **ART Hook / Xposed** | **`lsplant-standalone:6.4-afa9007`** + **`ShadowHook`** + `.gnu_debugdata` MiniDebugInfo 符号索引 + **`libxposed API 102`**；支持无命中模块按需懒跳过（零 Hook 库内存痕迹） |
 | **模块生态桥接** | 原生 **`libxposed-service` (`IXposedService` API 102)** 自动握手、跨进程原子 `RemotePreferences`、实时模块日志回流、本地/宿主模块一键入盒、`com.modlab.sandbox:hook-dsl:1.1.0` Maven 发布与 `samples/module-template` 外部模板 |
 | **Binder 代理层** | 23 个核心 SystemService Proxy（按参数类型匹配，零硬编码下标）+ `ServiceManagerFallbackHook` 次级服务兜底 + `SharedMemory` 大载荷跨进程 IPC + `StubJobService` `JobScheduler`/`WorkManager` 虚拟化 + 通知 `PendingIntent`/图标位图化 + 跨槽 `ContentProvider`/静态广播路由 |
-| **沙盒日常能力** | 16 槽多进程池（两段式无黑屏预热启动 + 实时进程槽管理器）、按应用独立隐身策略、独立系统后台卡片与划卡终止、多开分身（`userId` 隔离）、公共存储按目录共享、SAF 数据备份恢复、应用存储统计与清理缓存/数据 |
+| **沙盒日常能力** | 16 槽多进程池（两段式无黑屏预热启动 + 热任务栈 `moveToFront` 零闪屏秒进 + 实时进程槽管理器）、沙盒内应用自更新（`ACTION_VIEW`/`ACTION_INSTALL_PACKAGE`/`PackageInstaller.Session` 保留数据原子升级）、全流程启动/闪退诊断（Java/Kotlin 堆栈 + C++20 异步信号安全 Native 崩溃落盘 + 专用搜索/导出/分享查看页）、按应用独立隐身策略、独立系统后台卡片与划卡终止、多开分身（`userId` 隔离）、公共存储按目录共享、SAF 数据备份恢复、应用存储统计与清理缓存/数据 |
 | **UI 架构** | 100% Jetpack Compose + **Material 3 Expressive (`1.5.0+`)**、Dynamic Color、离线真图标 + 可定制沙盒角标、R8 混淆瘦身（`releaseVerify` ~6.01 MB） |
 
 ---
@@ -91,7 +95,8 @@ MODLAB_SIGNING_KEY_PASSWORD=your_key_password
 - 错误处理边界规范：[docs/ERROR_HANDLING.md](docs/ERROR_HANDLING.md)
 - 测试策略与门禁规范：[docs/TESTING.md](docs/TESTING.md)
 - 变更日志：[CHANGELOG.md](CHANGELOG.md)
-- 贡献指南：[CONTRIBUTING.md](CONTRIBUTING.md)
+- 开发规范、提交与合并规范：[CONTRIBUTING.md](CONTRIBUTING.md)
+- PR 检查模板：[.github/PULL_REQUEST_TEMPLATE.md](.github/PULL_REQUEST_TEMPLATE.md)
 - 开源协议与三方致谢：[LICENSE](LICENSE) / [NOTICE](NOTICE)
 - Agent 协作约束总纲：[AGENTS.md](AGENTS.md)
 
