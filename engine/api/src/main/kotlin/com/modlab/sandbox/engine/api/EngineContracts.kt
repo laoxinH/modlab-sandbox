@@ -104,6 +104,13 @@ interface SandboxAppController {
 
     suspend fun launchApp(packageName: String, userId: Int = VirtualApp.DEFAULT_USER_ID): AppResult<Unit>
 
+    /**
+     * Fast-path resume: if the app's primary process slot is already running and has a live task
+     * in Android Recents, brings that existing task straight to front without showing the launch
+     * splash or recreating the launcher Activity. Returns `true` when resumed immediately.
+     */
+    fun tryBringRunningTaskToFront(packageName: String, userId: Int = VirtualApp.DEFAULT_USER_ID): Boolean = false
+
     suspend fun launchAppWithProgress(
         packageName: String,
         userId: Int = VirtualApp.DEFAULT_USER_ID,

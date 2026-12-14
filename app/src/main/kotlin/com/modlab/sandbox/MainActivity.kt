@@ -13,11 +13,16 @@ import androidx.compose.runtime.getValue
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.modlab.sandbox.core.designsystem.theme.ModLabTheme
+import com.modlab.sandbox.engine.api.SandboxAppController
 import com.modlab.sandbox.navigation.ModLabApp
 import dagger.hilt.android.AndroidEntryPoint
+import javax.inject.Inject
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
+    @Inject
+    lateinit var sandboxAppController: SandboxAppController
+
     private val viewModel: MainActivityViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -46,7 +51,7 @@ class MainActivity : ComponentActivity() {
                 darkTheme = darkTheme,
                 dynamicColor = uiState.useDynamicColor,
             ) {
-                ModLabApp()
+                ModLabApp(onTryResumeRunningApp = sandboxAppController::tryBringRunningTaskToFront)
             }
         }
     }
