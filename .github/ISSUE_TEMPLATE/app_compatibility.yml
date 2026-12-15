@@ -6,7 +6,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        请注意：ModLab Sandbox 为无 Root 用户态虚拟容器，依赖硬件 Keystore/TEE 强校验（Play Integrity Strong）或强商业加固壳多维反虚拟化校验的场景属于客观边界。
+        请注意：ModLab Sandbox 为无 Root 用户态虚拟容器，依赖硬件 Keystore/TEE 强校验（Play Integrity Strong）。
 
   - type: input
     id: target_app

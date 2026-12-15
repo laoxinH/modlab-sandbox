@@ -51,8 +51,7 @@ internal fun AboutModLabSection(modifier: Modifier = Modifier) {
         ),
         AboutInfoEntry(
             title = "无 Root 能力边界说明",
-            detail = "仅支持 64 位 Android 15+；硬件 Keystore / TEE 登录态与 Play Integrity Strong、" +
-                "以及强商业加固壳的多维非 syscall 反虚拟化校验属用户态容器客观边界。",
+            detail = "仅支持 64 位 Android 15+；硬件 Keystore / TEE 登录态与 Play Integrity Strong",
             badge = null,
             icon = { ModLabIcons.Shield },
         ),
