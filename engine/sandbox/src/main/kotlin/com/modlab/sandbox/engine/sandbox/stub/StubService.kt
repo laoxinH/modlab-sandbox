@@ -4,6 +4,7 @@ import android.app.Service
 import android.content.Intent
 import android.os.IBinder
 import android.os.Process
+import com.modlab.sandbox.engine.binder.proxies.ActivityManagerProxy
 import com.modlab.sandbox.engine.sandbox.process.StubComponentNames
 
 open class StubService : Service() {
@@ -14,9 +15,13 @@ open class StubService : Service() {
         StubRuntimeHooks.lifecycleHook?.onStubComponentCreated(KIND_SERVICE, slotIndex, this)
     }
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int =
-        StubRuntimeHooks.serviceDispatcher?.onStartCommand(slotIndex, this, intent, flags, startId)
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.getBooleanExtra(ActivityManagerProxy.EXTRA_SERVICE_REQUIRE_FOREGROUND, false) == true) {
+            StubServiceForegroundNotifier.promote(this, slotIndex)
+        }
+        return StubRuntimeHooks.serviceDispatcher?.onStartCommand(slotIndex, this, intent, flags, startId)
             ?: START_NOT_STICKY
+    }
 
     override fun onBind(intent: Intent?): IBinder? = StubRuntimeHooks.serviceDispatcher?.onBind(slotIndex, this, intent)
 

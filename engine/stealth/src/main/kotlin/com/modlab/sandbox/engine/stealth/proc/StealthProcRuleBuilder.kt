@@ -38,6 +38,7 @@ object StealthProcRuleBuilder {
         "libxdl",
     )
 
+    @Suppress("LongMethod") // Path-rule assembly stays centralized so ordering is auditable.
     fun build(
         policy: StealthPolicy,
         guestPackageName: String,
@@ -45,6 +46,10 @@ object StealthProcRuleBuilder {
         sandboxRoot: String,
         userId: Int,
         virtualCodeDir: String? = null,
+        hostSourceDir: String = "",
+        hostNativeLibDir: String = "",
+        guestSourceDir: String = "",
+        guestNativeLibDir: String = "",
     ): StealthProcSpec {
         if (!policy.isProcHidingActive) {
             return StealthProcSpec.DISABLED
@@ -74,11 +79,21 @@ object StealthProcRuleBuilder {
         val guestStandardExternalDataDir = "/storage/emulated/0/Android/data/$guestPackageName"
         val guestStandardExternalObbDir = "/storage/emulated/0/Android/obb/$guestPackageName"
 
+        val hostPathRewrites = buildHostPathRewrites(
+            hostPackageName = hostPackageName,
+            guestStandardDataDir = guestStandardDataDir,
+            hostSourceDir = hostSourceDir,
+            hostNativeLibDir = hostNativeLibDir,
+            guestSourceDir = guestSourceDir,
+            guestNativeLibDir = guestNativeLibDir,
+        )
+
         val basePathRewrites = listOf(
             appDir to effectiveVirtualCodeDir,
             nativeLibDir to virtualLibDir,
             dataDir to guestStandardDataDir,
-        )
+        ) + hostPathRewrites
+
         val baseReadlinkRewrites = listOf(
             dataDir to guestStandardDataDir,
             deDataDir to guestStandardDeDataDir,
@@ -86,7 +101,7 @@ object StealthProcRuleBuilder {
             externalObbDir to guestStandardExternalObbDir,
             appDir to effectiveVirtualCodeDir,
             nativeLibDir to virtualLibDir,
-        )
+        ) + hostPathRewrites
 
         return StealthProcSpec(
             enabled = true,
@@ -96,6 +111,32 @@ object StealthProcRuleBuilder {
             processShortName = computeProcessShortName(guestPackageName),
             tempFallbackDir = cacheDir,
         )
+    }
+
+    // The guest process also loads the host sandbox engine APK/libs. Those mappings are
+    // legitimate for the process, but maps/smaps/readlink would otherwise expose
+    // `/data/app/.../com.modlab.sandbox...`. Rewrite host install/data paths to the guest
+    // real install path in every proc surface. Applying this only to readlink leaves raw
+    // maps lines to be removed by the host-package hide token, which creates executable-map
+    // holes that APK/env scanners report as unknown exec items.
+    private fun buildHostPathRewrites(
+        hostPackageName: String,
+        guestStandardDataDir: String,
+        hostSourceDir: String,
+        hostNativeLibDir: String,
+        guestSourceDir: String,
+        guestNativeLibDir: String,
+    ): List<Pair<String, String>> = buildList {
+        val hostDataDir = if (hostPackageName.isNotBlank()) "/data/user/0/$hostPackageName" else ""
+        val legacyHostDataDir = if (hostPackageName.isNotBlank()) "/data/data/$hostPackageName" else ""
+        if (hostSourceDir.isNotBlank() && guestSourceDir.isNotBlank()) {
+            add(hostSourceDir to guestSourceDir)
+        }
+        if (hostNativeLibDir.isNotBlank() && guestNativeLibDir.isNotBlank()) {
+            add(hostNativeLibDir to guestNativeLibDir)
+        }
+        if (hostDataDir.isNotBlank()) add(hostDataDir to guestStandardDataDir)
+        if (legacyHostDataDir.isNotBlank()) add(legacyHostDataDir to guestStandardDataDir)
     }
 
     /**

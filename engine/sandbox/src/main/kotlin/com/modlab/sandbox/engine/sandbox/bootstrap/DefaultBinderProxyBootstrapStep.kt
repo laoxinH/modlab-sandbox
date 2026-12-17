@@ -199,6 +199,7 @@ class DefaultBinderProxyBootstrapStep(
         guestProcessName = request.resolvedProcessName,
         userId = request.packageRecord.userId,
         hostUid = request.hostUid,
+        slotIndex = request.slotIndex,
         authorityMappings = intentRewriter.currentAuthorityMappings(),
         onDiagnostic = { err ->
             logger.w(

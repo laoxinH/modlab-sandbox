@@ -195,6 +195,12 @@ data class GuestLaunchBundle(
     val iconPath: String? = null,
     val iconBadgeEnabled: Boolean = true,
     val iconBadgePosition: String = IconBadgePosition.BOTTOM_END.name,
+    val realInstallSourceDir: String = "",
+    val realInstallSplitDirs: List<String> = emptyList(),
+    val realInstallNativeLibDir: String = "",
+    val hostInstallSourceDir: String = "",
+    val hostInstallSplitDirs: List<String> = emptyList(),
+    val hostInstallNativeLibDir: String = "",
 ) {
     fun resolvedProcessName(): String = targetProcessName.ifBlank { packageRecord.packageName }
 }

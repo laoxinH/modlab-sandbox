@@ -149,7 +149,7 @@ std::string FilterProcContent(std::string_view raw, ProcFileKind kind, const Pro
                 output.append("Name:\t");
                 output.append(snap.process_short_name);
             } else if (line.size() >= 11 && line.compare(0, 11, "NoNewPrivs:") == 0) {
-                output.append("NoNewPrivs:\t0");
+                output.append("NoNewPrivs:\t1");
             } else if (line.size() >= 16 && line.compare(0, 16, "Seccomp_filters:") == 0) {
                 output.append("Seccomp_filters:\t1");
             } else {

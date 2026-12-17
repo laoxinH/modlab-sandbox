@@ -40,6 +40,7 @@ import kotlinx.coroutines.runBlocking
 import java.io.File
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Coordinates cold-start wiring inside a `:p0`..`:p15` guest slot process:
@@ -68,6 +69,7 @@ class GuestSlotRuntimeCoordinator(
 ) {
     private val earlyHooksInstalled = AtomicBoolean(false)
     private val bootstrapLock = Any()
+    private val bootstrapOwnerThread = AtomicReference<Thread?>(null)
     private val prewarmRunner = GuestPrewarmRunner(hostPackageName = hostPackageName, logger = logger)
     private val stageReportExecutor = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "modlab-stage-report").apply { isDaemon = true }
@@ -101,6 +103,7 @@ class GuestSlotRuntimeCoordinator(
             hostPackageName = hostPackageName,
             guestPackageName = hostPackageName,
             userId = VirtualApp.DEFAULT_USER_ID,
+            slotIndex = slotIndex,
             onDiagnostic = { err ->
                 logger.w(TAG, "Early ActivityThread.mH diagnostic", mapOf("code" to err.code), err.cause)
             },
@@ -250,6 +253,13 @@ class GuestSlotRuntimeCoordinator(
     fun ensureBootstrappedForProvider(slotIndex: Int): AppResult<GuestBootstrapReport> {
         bootstrappedReport?.let { return AppResult.Success(it) }
         val resolvedSlot = if (slotIndex >= 0) slotIndex else activeSlotIndex
+        // A guest ContentProvider query can fire during Application.attachBaseContext (for example
+        // NetEase TreasurePreferences from MMKV/startup-task threads). Bootstrapping recursively on
+        // the main thread instantiates the Application twice; posting a prewarm to the main looper
+        // from a background thread deadlocks because the main thread is waiting for those tasks.
+        // While any bootstrap is in progress, answer provider queries with a fast failure instead
+        // of blocking either thread.
+        if (bootstrapOwnerThread.get() != null) return reentrantBootstrapFailure(resolvedSlot, "")
         return prewarmRunner.runOnMainLooper(resolvedSlot) {
             bootstrappedReport?.let { return@runOnMainLooper AppResult.Success(it) }
             val bundleResult = controlChannel.fetchLaunchBundle("", VirtualApp.DEFAULT_USER_ID, resolvedSlot)
@@ -286,38 +296,63 @@ class GuestSlotRuntimeCoordinator(
         bundle: GuestLaunchBundle,
         targetPackageName: String,
         userId: Int,
-    ): AppResult<GuestBootstrapReport> = synchronized(bootstrapLock) {
-        bootstrappedReport?.takeIf { it.packageName == targetPackageName && it.userId == userId }?.let {
-            return@synchronized AppResult.Success(it)
-        }
-        val pkgRecord = bundle.packageRecord.toDomain()
-        val putRes = runBlocking { packageStore.put(pkgRecord) }
-        if (putRes is AppResult.Failure) return@synchronized putRes
+    ): AppResult<GuestBootstrapReport> {
+        if (isReentrantBootstrap()) return reentrantBootstrapFailure(bundle.slotIndex, targetPackageName)
+        return synchronized(bootstrapLock) {
+            bootstrappedReport?.takeIf { it.packageName == targetPackageName && it.userId == userId }?.let {
+                return@synchronized AppResult.Success(it)
+            }
+            if (isReentrantBootstrap()) {
+                return@synchronized reentrantBootstrapFailure(bundle.slotIndex, targetPackageName)
+            }
+            val pkgRecord = bundle.packageRecord.toDomain()
+            val putRes = runBlocking { packageStore.put(pkgRecord) }
+            if (putRes is AppResult.Failure) return@synchronized putRes
 
-        xposedLogForwarder?.updateContext(
-            slotIndex = bundle.slotIndex,
-            targetPackage = pkgRecord.packageName,
-            userId = pkgRecord.userId,
-        )
-        val request = GuestBootstrapBundleConverter.toBootstrapRequest(bundle, pkgRecord)
-        val stageReporter: (LaunchStage) -> Unit = { stage ->
-            reportLaunchStageAsync(bundle.slotIndex, pkgRecord.packageName, pkgRecord.userId, stage)
-        }
-        when (val reportResult = bootstrapper.bootstrap(request, onStageChanged = stageReporter)) {
-            is AppResult.Failure -> reportResult
+            xposedLogForwarder?.updateContext(
+                slotIndex = bundle.slotIndex,
+                targetPackage = pkgRecord.packageName,
+                userId = pkgRecord.userId,
+            )
+            val request = GuestBootstrapBundleConverter.toBootstrapRequest(bundle, pkgRecord)
+            val stageReporter: (LaunchStage) -> Unit = { stage ->
+                reportLaunchStageAsync(bundle.slotIndex, pkgRecord.packageName, pkgRecord.userId, stage)
+            }
+            bootstrapOwnerThread.set(Thread.currentThread())
+            try {
+                when (val reportResult = bootstrapper.bootstrap(request, onStageChanged = stageReporter)) {
+                    is AppResult.Failure -> reportResult
 
-            is AppResult.Success -> {
-                val report = reportResult.data
-                bootstrappedReport = report
-                if (handlerHolder.current()?.ensureFrontmostCallback() == true) {
-                    logger.i(TAG, "Re-seated displaced ActivityThread.mH.mCallback after guest Application.onCreate")
+                    is AppResult.Success -> {
+                        val report = reportResult.data
+                        bootstrappedReport = report
+                        if (handlerHolder.current()?.ensureFrontmostCallback() == true) {
+                            logger.i(
+                                TAG,
+                                "Re-seated displaced ActivityThread.mH.mCallback after guest Application.onCreate",
+                            )
+                        }
+                        reportHeartbeatSafe(report.slotIndex, report.packageName, report.userId)
+                        reportTelemetrySafe(report)
+                        AppResult.Success(report)
+                    }
                 }
-                reportHeartbeatSafe(report.slotIndex, report.packageName, report.userId)
-                reportTelemetrySafe(report)
-                AppResult.Success(report)
+            } finally {
+                bootstrapOwnerThread.set(null)
             }
         }
     }
+
+    private fun isReentrantBootstrap(): Boolean = bootstrapOwnerThread.get() === Thread.currentThread()
+
+    private fun reentrantBootstrapFailure(slotIndex: Int, packageName: String): AppResult.Failure = AppResult.Failure(
+        EngineError.Process(
+            slotIndex = slotIndex,
+            packageName = packageName,
+            code = GuestPrewarmContract.CODE_PREWARM_REENTRANT,
+            message = "Re-entrant guest bootstrap blocked during Application attach",
+        ),
+    )
 
     private fun resolveTargetActivityInfo(
         report: GuestBootstrapReport,

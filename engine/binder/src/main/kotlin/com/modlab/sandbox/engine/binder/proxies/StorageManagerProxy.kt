@@ -53,7 +53,38 @@ class StorageManagerProxy(
             if (virtualVolumes != null) return virtualVolumes
         }
         invocation.rewriteArgs(RewriteOptions.PACKAGE_AND_ATTRIBUTION_ONLY)
-        return invocation.proceed()
+        forceHostPackageArg(invocation)
+        return try {
+            invocation.proceed()
+        } catch (ex: SecurityException) {
+            // `mount` validates the calling package against the kernel UID. Guest slots run under
+            // the host app UID, so a virtual package name that survives argument rewriting makes
+            // the service reject the call. Return a typed empty array instead of forwarding the
+            // rejected identity or crashing the guest storage bootstrap.
+            recordInvocationError(
+                methodName = invocation.method.name,
+                code = BinderErrorCodes.SECURITY_DEGRADED,
+                message = "StorageManager.getVolumeList rejected guest identity; returning empty list",
+                cause = ex,
+            )
+            emptyArrayFor(invocation)
+        }
+    }
+
+    private fun forceHostPackageArg(invocation: InvocationContext) {
+        val guestPkg = binderContext.guestPackageName
+        val hostPkg = binderContext.hostPackageName
+        if (guestPkg.isBlank() || guestPkg == hostPkg) return
+        for (index in invocation.args.indices) {
+            if (invocation.args[index] == guestPkg) {
+                invocation.args[index] = hostPkg
+            }
+        }
+    }
+
+    private fun emptyArrayFor(invocation: InvocationContext): Any? {
+        val componentType = invocation.method.returnType.componentType ?: return null
+        return java.lang.reflect.Array.newInstance(componentType, 0)
     }
 
     private fun interceptMkdirs(invocation: InvocationContext): Any? {

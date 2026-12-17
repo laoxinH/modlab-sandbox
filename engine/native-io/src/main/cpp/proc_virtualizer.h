@@ -53,8 +53,8 @@ public:
     bool IsEnabled() const noexcept;
     bool MatchProcFile(const char* path, ProcFileKind& out_kind) const noexcept;
 
-    int VirtualizeOpenedFd(int real_fd, ProcFileKind kind) noexcept;
-    FILE* VirtualizeOpenedFile(FILE* real_fp, ProcFileKind kind, const char* mode) noexcept;
+    int VirtualizeOpenedFd(int real_fd, ProcFileKind kind, const char* orig_path = nullptr) noexcept;
+    FILE* VirtualizeOpenedFile(FILE* real_fp, ProcFileKind kind, const char* mode, const char* orig_path = nullptr) noexcept;
 
     void OnFdClosed(int fd) noexcept;
     ssize_t RewriteReadlinkResult(const char* orig_path, char* buf, std::size_t bufsiz, ssize_t orig_len) noexcept;
@@ -62,12 +62,13 @@ public:
 
 private:
     int CreateVirtualFdWithContent(std::string_view content, const ProcStealthSnapshot& snap) noexcept;
-    void TrackVirtualFd(int fd, ProcFileKind kind) noexcept;
+    void TrackVirtualFd(int fd, ProcFileKind kind, const char* orig_path) noexcept;
 
     std::shared_ptr<const ProcStealthSnapshot> snapshot_;
     std::atomic<bool> stealth_enabled_{false};
     mutable std::mutex fd_mutex_;
     std::unordered_map<int, ProcFileKind> virtual_fds_;
+    std::unordered_map<int, std::string> virtual_fd_paths_;
     std::atomic<bool> has_tracked_fds_{false};
     std::atomic<std::uint64_t> temp_seq_{0};
 };

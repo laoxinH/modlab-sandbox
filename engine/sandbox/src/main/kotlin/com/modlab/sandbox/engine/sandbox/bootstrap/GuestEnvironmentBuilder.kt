@@ -96,7 +96,27 @@ class DefaultGuestEnvironmentBuilder(
                 val merged = (sharedLibraryFiles?.toList().orEmpty() + sharedLibraryJars).distinct()
                 sharedLibraryFiles = merged.toTypedArray()
             }
+        }.also { appInfo -> applyRealInstallPaths(request, appInfo) }
+    }
+
+    /**
+     * Installed packages already have a genuine `/data/app/.../base.apk` on disk. Using it
+     * instead of the spoofed `/data/app/~~virtual==/...` path keeps bionic's linker, `dladdr`,
+     * `AssetManager`, and native protections on a real, stat-able install layout. Imported-only
+     * packages keep the virtual/mapped path.
+     */
+    private fun applyRealInstallPaths(request: GuestBootstrapRequest, appInfo: ApplicationInfo) {
+        val source = request.realInstallSourceDir.takeIf { it.isNotBlank() && File(it).isFile } ?: return
+        appInfo.sourceDir = source
+        appInfo.publicSourceDir = source
+        val splits = request.realInstallSplitDirs.filter { it.isNotBlank() && File(it).isFile }
+        if (splits.isNotEmpty()) {
+            appInfo.splitSourceDirs = splits.toTypedArray()
+            appInfo.splitPublicSourceDirs = splits.toTypedArray()
         }
+        request.realInstallNativeLibDir
+            .takeIf { it.isNotBlank() && File(it).isDirectory }
+            ?.let { dir -> appInfo.nativeLibraryDir = dir }
     }
 
     private fun tryBuildWithAospLoadedApk(
@@ -112,7 +132,13 @@ class DefaultGuestEnvironmentBuilder(
         )
         if (regResult is AppResult.Failure) return regResult
 
-        val clResult = frameworkBridge.resolveLoadedApkClassLoader(loadedApk, record.nativeLibDir)
+        // For installed packages, [appInfo.nativeLibraryDir] may already point at the real
+        // `/data/app/.../lib/arm64` install directory. Keeping the sandbox-extracted lib
+        // directory here mixes a stale staged APK's native libraries with the real package's
+        // dex classes, which crashes Pangle and other SDKs on JNI registration. Use the
+        // effective ApplicationInfo path so LoadedApk resolves APK-embedded libs consistently.
+        val effectiveNativeLibDir = appInfo.nativeLibraryDir?.takeIf { it.isNotBlank() } ?: record.nativeLibDir
+        val clResult = frameworkBridge.resolveLoadedApkClassLoader(loadedApk, effectiveNativeLibDir)
         val classLoader = (clResult as? AppResult.Success)?.data ?: return null
         Thread.currentThread().contextClassLoader = classLoader
 
@@ -145,11 +171,17 @@ class DefaultGuestEnvironmentBuilder(
                 appInfo.splitSourceDirs?.filter { it.isNotBlank() }?.let(::addAll)
             }.ifEmpty { record.allApkPaths() }
         } else {
-            record.allApkPaths()
+            buildList {
+                appInfo.sourceDir?.takeIf { it.isNotBlank() && File(it).isFile }?.let(::add)
+                appInfo.splitSourceDirs
+                    ?.filter { it.isNotBlank() && File(it).isFile }
+                    ?.let(::addAll)
+            }.ifEmpty { record.allApkPaths() }
         }
         val dexPath = (baseDexEntries + sharedLibraryJars).distinct().joinToString(separator = File.pathSeparator)
         val parentLoader = hostContext.classLoader?.parent ?: ClassLoader.getSystemClassLoader()
-        val baseClassLoader = frameworkBridge.createClassLoader(dexPath, record.nativeLibDir, parentLoader)
+        val effectiveNativeLibDir = appInfo.nativeLibraryDir?.takeIf { it.isNotBlank() } ?: record.nativeLibDir
+        val baseClassLoader = frameworkBridge.createClassLoader(dexPath, effectiveNativeLibDir, parentLoader)
 
         val loadedApk = if (existingLoadedApk != null) {
             existingLoadedApk

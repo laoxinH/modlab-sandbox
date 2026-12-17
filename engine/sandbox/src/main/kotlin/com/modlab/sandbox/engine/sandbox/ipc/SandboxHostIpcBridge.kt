@@ -48,6 +48,16 @@ fun interface ApkSignatureExtractor {
 }
 
 /**
+ * Real package install locations resolved in the host main process, before guest binder
+ * virtualization rewrites `PackageManager` results to sandbox paths.
+ */
+data class RealInstallPaths(
+    val sourceDir: String,
+    val splitSourceDirs: List<String> = emptyList(),
+    val nativeLibraryDir: String = "",
+)
+
+/**
  * Host-process IPC service handler backing [SandboxIpcProvider].
  *
  * Pure Kotlin + injected dependencies so all cross-process sync paths are 100% JVM unit-testable.
@@ -70,6 +80,8 @@ class SandboxHostIpcBridge(
     private val signatureExtractor: ApkSignatureExtractor = ApkSignatureExtractor { apkPath, packageName, versionCode ->
         OriginalSignatureExtractor.extractFromApkJar(File(apkPath), packageName, versionCode)
     },
+    private val realInstallPathResolver: (String, Int) -> RealInstallPaths? = { _, _ -> null },
+    private val hostInstallPathResolver: () -> RealInstallPaths? = { null },
     private val signatureCache: PackageSignatureCache = PackageSignatureCache,
     private val onCrashLoopDetected: (EngineError.Process) -> Unit = {},
     private val xposedLogRingBuffer: XposedLogRingBuffer = XposedLogRingBuffer(),
@@ -176,6 +188,10 @@ class SandboxHostIpcBridge(
             emptyList()
         }
         val packageSignature = resolveSignatureIfEnabled(stealthPolicy, pkgRecord, userId)
+        val realInstallPaths = runCatching {
+            realInstallPathResolver(pkgRecord.packageName, userId)
+        }.getOrNull()
+        val hostInstallPaths = runCatching { hostInstallPathResolver() }.getOrNull()
         return GuestLaunchBundle(
             slotIndex = slotIndex,
             sandboxRoot = pathLayout.sandboxRoot,
@@ -200,6 +216,12 @@ class SandboxHostIpcBridge(
             iconPath = resolveIconPath(persistedApp, pkgRecord, userId),
             iconBadgeEnabled = badgePolicy.enabled,
             iconBadgePosition = badgePolicy.position.name,
+            realInstallSourceDir = realInstallPaths?.sourceDir.orEmpty(),
+            realInstallSplitDirs = realInstallPaths?.splitSourceDirs.orEmpty(),
+            realInstallNativeLibDir = realInstallPaths?.nativeLibraryDir.orEmpty(),
+            hostInstallSourceDir = hostInstallPaths?.sourceDir.orEmpty(),
+            hostInstallSplitDirs = hostInstallPaths?.splitSourceDirs.orEmpty(),
+            hostInstallNativeLibDir = hostInstallPaths?.nativeLibraryDir.orEmpty(),
         )
     }
 

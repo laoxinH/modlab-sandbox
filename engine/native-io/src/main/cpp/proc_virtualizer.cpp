@@ -160,7 +160,7 @@ bool ProcVirtualizer::MatchProcFile(const char* path, ProcFileKind& out_kind) co
     return false;
 }
 
-int ProcVirtualizer::VirtualizeOpenedFd(int real_fd, ProcFileKind kind) noexcept {
+int ProcVirtualizer::VirtualizeOpenedFd(int real_fd, ProcFileKind kind, const char* orig_path) noexcept {
     if (real_fd < 0 || kind == ProcFileKind::kNone) {
         return real_fd;
     }
@@ -188,7 +188,7 @@ int ProcVirtualizer::VirtualizeOpenedFd(int real_fd, ProcFileKind kind) noexcept
         const int vfd = CreateVirtualFdWithContent(filtered, *snap);
         if (vfd >= 0) {
             syscall(SYS_close, real_fd);
-            TrackVirtualFd(vfd, kind);
+            TrackVirtualFd(vfd, kind, orig_path);
             return vfd;
         }
     } catch (...) {
@@ -198,7 +198,7 @@ int ProcVirtualizer::VirtualizeOpenedFd(int real_fd, ProcFileKind kind) noexcept
     return real_fd;
 }
 
-FILE* ProcVirtualizer::VirtualizeOpenedFile(FILE* real_fp, ProcFileKind kind, const char* mode) noexcept {
+FILE* ProcVirtualizer::VirtualizeOpenedFile(FILE* real_fp, ProcFileKind kind, const char* mode, const char* orig_path) noexcept {
     if (real_fp == nullptr || kind == ProcFileKind::kNone || mode == nullptr) {
         return real_fp;
     }
@@ -227,7 +227,7 @@ FILE* ProcVirtualizer::VirtualizeOpenedFile(FILE* real_fp, ProcFileKind kind, co
             FILE* vfp = fdopen(vfd, mode);
             if (vfp != nullptr) {
                 std::fclose(real_fp);
-                TrackVirtualFd(vfd, kind);
+                TrackVirtualFd(vfd, kind, orig_path);
                 return vfp;
             }
             syscall(SYS_close, vfd);
@@ -249,10 +249,47 @@ void ProcVirtualizer::OnFdClosed(int fd) noexcept {
     }
     std::lock_guard<std::mutex> lock(fd_mutex_);
     virtual_fds_.erase(fd);
+    virtual_fd_paths_.erase(fd);
     if (virtual_fds_.empty()) {
         has_tracked_fds_.store(false, std::memory_order_release);
     }
 }
+
+namespace {
+std::string_view ProcLeafName(ProcFileKind kind) noexcept {
+    switch (kind) {
+        case ProcFileKind::kMaps:
+            return "maps";
+        case ProcFileKind::kSmaps:
+            return "smaps";
+        case ProcFileKind::kMountInfo:
+            return "mountinfo";
+        case ProcFileKind::kStatus:
+            return "status";
+        case ProcFileKind::kCmdline:
+            return "cmdline";
+        case ProcFileKind::kNone:
+        default:
+            return {};
+    }
+}
+
+bool BuildCanonicalProcPathForOrig(
+    const char* orig_path,
+    ProcFileKind kind,
+    ResolvedPath& out) noexcept {
+    const std::string_view leaf = ProcLeafName(kind);
+    if (orig_path == nullptr || leaf.empty()) {
+        return false;
+    }
+    const std::string_view path(orig_path);
+    const std::size_t fd_pos = path.rfind("/fd/");
+    if (fd_pos == std::string_view::npos) {
+        return false;
+    }
+    return out.AssignConcat(path.substr(0, fd_pos + 1), leaf);
+}
+}  // namespace
 
 ssize_t ProcVirtualizer::RewriteReadlinkResult(
     const char* orig_path,
@@ -291,7 +328,21 @@ ssize_t ProcVirtualizer::RewriteReadlinkResult(
                 }
             }
             if (kind != ProcFileKind::kNone) {
-                const std::string_view spoofed = CanonicalProcSelfPath(kind);
+                ResolvedPath canonical;
+                bool has_canonical = false;
+                {
+                    std::lock_guard<std::mutex> lock(fd_mutex_);
+                    auto path_it = virtual_fd_paths_.find(queried_fd);
+                    if (path_it != virtual_fd_paths_.end()) {
+                        has_canonical = canonical.Assign(path_it->second);
+                    }
+                }
+                if (!has_canonical) {
+                    has_canonical = BuildCanonicalProcPathForOrig(orig_path, kind, canonical);
+                }
+                const std::string_view spoofed = has_canonical
+                    ? canonical.View()
+                    : CanonicalProcSelfPath(kind);
                 const std::size_t copy_len = std::min(spoofed.size(), bufsiz);
                 std::memcpy(buf, spoofed.data(), copy_len);
                 if (copy_len < static_cast<std::size_t>(orig_len)) {
@@ -356,10 +407,13 @@ int ProcVirtualizer::CreateVirtualFdWithContent(std::string_view content, const 
     return vfd;
 }
 
-void ProcVirtualizer::TrackVirtualFd(int fd, ProcFileKind kind) noexcept {
+void ProcVirtualizer::TrackVirtualFd(int fd, ProcFileKind kind, const char* orig_path) noexcept {
     try {
         std::lock_guard<std::mutex> lock(fd_mutex_);
         virtual_fds_[fd] = kind;
+        if (orig_path != nullptr && orig_path[0] != '\0') {
+            virtual_fd_paths_[fd] = orig_path;
+        }
         has_tracked_fds_.store(true, std::memory_order_release);
     } catch (...) {
         // Best-effort tracking under OOM.

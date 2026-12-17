@@ -34,7 +34,7 @@ int HandleOpenWithProcStealth(const char* path, int flags, OpenFn&& open_call) {
     ProcFileKind proc_kind = ProcFileKind::kNone;
     if ((flags & O_ACCMODE) == O_RDONLY && GetProcVirtualizer().MatchProcFile(path, proc_kind)) {
         const int real_fd = open_call(path);
-        return real_fd >= 0 ? GetProcVirtualizer().VirtualizeOpenedFd(real_fd, proc_kind) : real_fd;
+        return real_fd >= 0 ? GetProcVirtualizer().VirtualizeOpenedFd(real_fd, proc_kind, path) : real_fd;
     }
     ResolvedPath resolved;
     const char* target = GetPathRedirector().Redirect(path, resolved);
@@ -115,7 +115,7 @@ FILE* HookFopen(const char* path, const char* mode) {
     ProcFileKind proc_kind = ProcFileKind::kNone;
     if (mode != nullptr && mode[0] == 'r' && GetProcVirtualizer().MatchProcFile(path, proc_kind)) {
         FILE* real_fp = CallOriginal(&HookFopen, path, mode);
-        return real_fp != nullptr ? GetProcVirtualizer().VirtualizeOpenedFile(real_fp, proc_kind, mode) : nullptr;
+        return real_fp != nullptr ? GetProcVirtualizer().VirtualizeOpenedFile(real_fp, proc_kind, mode, path) : nullptr;
     }
     ResolvedPath resolved;
     const char* target = GetPathRedirector().Redirect(path, resolved);

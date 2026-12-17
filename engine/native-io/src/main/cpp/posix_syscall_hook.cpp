@@ -93,7 +93,7 @@ long HandleSyscallOpenat(long dirfd_arg, long path_arg, long flags_arg, long mod
     if ((flags & O_ACCMODE) == O_RDONLY && GetProcVirtualizer().MatchProcFile(lookup_path, proc_kind)) {
         const long real_fd = RawSyscallWithErrno(
             __NR_openat, match_dirfd, reinterpret_cast<long>(lookup_path), flags_arg, mode_arg, 0, 0);
-        return real_fd >= 0 ? static_cast<long>(GetProcVirtualizer().VirtualizeOpenedFd(static_cast<int>(real_fd), proc_kind))
+        return real_fd >= 0 ? static_cast<long>(GetProcVirtualizer().VirtualizeOpenedFd(static_cast<int>(real_fd), proc_kind, lookup_path))
                             : real_fd;
     }
 
@@ -166,7 +166,7 @@ int HookOpenat2Fortify(int dirfd, const char* path, int flags) {
     ProcFileKind proc_kind = ProcFileKind::kNone;
     if ((flags & O_ACCMODE) == O_RDONLY && GetProcVirtualizer().MatchProcFile(lookup_path, proc_kind)) {
         const int real_fd = CallOriginal(&HookOpenat2Fortify, match_dirfd, lookup_path, flags);
-        return real_fd >= 0 ? GetProcVirtualizer().VirtualizeOpenedFd(real_fd, proc_kind) : real_fd;
+        return real_fd >= 0 ? GetProcVirtualizer().VirtualizeOpenedFd(real_fd, proc_kind, lookup_path) : real_fd;
     }
     ResolvedPath resolved;
     const char* target = GetPathRedirector().Redirect(lookup_path, resolved);
@@ -179,7 +179,7 @@ FILE* HookFopen64(const char* path, const char* mode) {
     ProcFileKind proc_kind = ProcFileKind::kNone;
     if (mode != nullptr && mode[0] == 'r' && GetProcVirtualizer().MatchProcFile(path, proc_kind)) {
         FILE* real_fp = CallOriginal(&HookFopen64, path, mode);
-        return real_fp != nullptr ? GetProcVirtualizer().VirtualizeOpenedFile(real_fp, proc_kind, mode) : nullptr;
+        return real_fp != nullptr ? GetProcVirtualizer().VirtualizeOpenedFile(real_fp, proc_kind, mode, path) : nullptr;
     }
     ResolvedPath resolved;
     const char* target = GetPathRedirector().Redirect(path, resolved);

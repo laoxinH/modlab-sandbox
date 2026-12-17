@@ -67,7 +67,11 @@ abstract class GenerateStubManifestTask : DefaultTask() {
                 )
                 appendLine(
                     """        <service android:name="com.modlab.sandbox.engine.sandbox.stub.StubService${'$'}P$slot" """ +
-                        """android:exported="false" android:process="$proc" />""",
+                        """android:exported="false" android:process="$proc" """ +
+                        """android:foregroundServiceType="specialUse">""" +
+                        """<property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" """ +
+                        """android:value="ModLab virtual guest service" />""" +
+                        """</service>""",
                 )
                 appendLine(
                     """        <service android:name="com.modlab.sandbox.engine.sandbox.stub.StubJobService${'$'}P$slot" """ +

@@ -1,6 +1,7 @@
 package com.modlab.sandbox.engine.sandbox.di
 
 import android.content.Context
+import android.content.pm.ApplicationInfo
 import android.os.Handler
 import android.os.Looper
 import android.os.Process
@@ -22,6 +23,7 @@ import com.modlab.sandbox.engine.sandbox.ipc.CrashLoopCircuitBreaker
 import com.modlab.sandbox.engine.sandbox.ipc.GuestControlChannel
 import com.modlab.sandbox.engine.sandbox.ipc.GuestLaunchProgressBus
 import com.modlab.sandbox.engine.sandbox.ipc.GuestXposedLogForwarder
+import com.modlab.sandbox.engine.sandbox.ipc.RealInstallPaths
 import com.modlab.sandbox.engine.sandbox.ipc.SandboxHostIpcBridge
 import com.modlab.sandbox.engine.sandbox.ipc.SandboxLaunchSnapshotPublisher
 import com.modlab.sandbox.engine.sandbox.ipc.SandboxLaunchSnapshotStore
@@ -46,6 +48,7 @@ import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
+import java.io.File
 import javax.inject.Singleton
 
 /**
@@ -107,6 +110,17 @@ object SandboxRuntimeModule {
     @Singleton
     fun provideSlotDeathMonitor(logger: ModLabLogger): SlotDeathMonitor = SlotDeathMonitor(logger)
 
+    private fun resolveInstallPaths(info: ApplicationInfo): RealInstallPaths? {
+        val source = info.sourceDir?.takeIf { it.isNotBlank() && File(it).isFile } ?: return null
+        return RealInstallPaths(
+            sourceDir = source,
+            splitSourceDirs = info.splitSourceDirs.orEmpty().filter { File(it).isFile },
+            nativeLibraryDir = info.nativeLibraryDir
+                .takeIf { it.isNotBlank() && File(it).isDirectory }
+                .orEmpty(),
+        )
+    }
+
     @Provides
     @Singleton
     fun provideSandboxHostIpcBridge(
@@ -150,6 +164,12 @@ object SandboxRuntimeModule {
                 OriginalSignatureExtractor.extractFromApk(context, apkPath, packageName, versionCode)
             },
             signatureCache = PackageSignatureCache,
+            realInstallPathResolver = { packageName, _ ->
+                runCatching { context.packageManager.getApplicationInfo(packageName, 0) }
+                    .getOrNull()
+                    ?.let(::resolveInstallPaths)
+            },
+            hostInstallPathResolver = { resolveInstallPaths(context.applicationInfo) },
             onCrashLoopDetected = { error ->
                 Handler(Looper.getMainLooper()).post {
                     Toast.makeText(context, error.message, Toast.LENGTH_LONG).show()

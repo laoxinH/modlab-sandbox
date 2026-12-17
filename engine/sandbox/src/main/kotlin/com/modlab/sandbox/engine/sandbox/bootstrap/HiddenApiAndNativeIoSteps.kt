@@ -231,6 +231,10 @@ class DefaultNativeIoBootstrapStep(private val nativeIoClient: NativeIoEngineCli
         val userId = request.packageRecord.userId
         val targetProcess = request.resolvedProcessName
         val virtualCodeDir = StealthVirtualCodePath.resolveVirtualAppDir(request.stealthPolicy, pkg, userId)
+        val guestSourceDir = request.realInstallSourceDir.takeIf { it.isNotBlank() && File(it).isFile }
+            ?: request.packageRecord.baseApkPath
+        val guestNativeLibDir = request.realInstallNativeLibDir.takeIf { it.isNotBlank() && File(it).isDirectory }
+            ?: layout.nativeLibDir(userId, pkg)
         val spec = StealthProcRuleBuilder.build(
             policy = request.stealthPolicy,
             guestPackageName = pkg,
@@ -238,6 +242,10 @@ class DefaultNativeIoBootstrapStep(private val nativeIoClient: NativeIoEngineCli
             sandboxRoot = layout.sandboxRoot,
             userId = userId,
             virtualCodeDir = virtualCodeDir,
+            hostSourceDir = request.hostInstallSourceDir,
+            hostNativeLibDir = request.hostInstallNativeLibDir,
+            guestSourceDir = guestSourceDir,
+            guestNativeLibDir = guestNativeLibDir,
         )
         val processShortName = StealthProcRuleBuilder.computeProcessShortName(targetProcess)
         val procConfig = ProcStealthConfig(
