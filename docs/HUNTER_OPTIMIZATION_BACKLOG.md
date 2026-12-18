@@ -9,11 +9,12 @@
 | 项 | 结论 | 提交 |
 | --- | --- | --- |
 | 宿主引擎 APK fd 被冒充成 guest APK，导致 `HunterCheckApkSignError / open fd cache error` | 修复：maps 仍改写宿主安装路径，`/proc/*/fd` readlink 不再改写宿主安装 APK/lib | `8871bf8` |
+| 成功调用后 `errno` 被内部探测污染（ENOENT），Kernel Runtime 交叉视图报错 | 通用修复：PLT/syscall/SIGSYS 钩子在成功返回时恢复调用前 errno | `9c788f5` |
 | `partition_stat_consistency_check` data_de 分区 dev 不一致 | 修复：按进程自身 mountinfo 动态取 dev | `8a32645` |
 | seccomp SIGSYS readlink / NoNewPrivs 不一致 | 修复 | `3f6e27a` |
 | maps 改写后 inode 与 guest APK 不一致 | 修复 | `3150fdb` |
 
-当前 Hunter 基线：87 项 / 高风险 6 / 未评估 3 / 不可用 0 / 超时 0。
+当前 Hunter 基线：86–87 项（可选项偶发跳过）/ 高风险 6 / 未评估 3 / 不可用 0 / 超时 0。
 
 ## 2. 未完成 / 阻塞事项
 
@@ -78,12 +79,17 @@
 `Side-Channel Detected: KernelSU Installed (High Latency) ratio0:13.27 ratio1:14.13`。
 这是设备 root（KernelSU）时序特征，不是沙盒差异；干净设备复测会自然变化。
 
-### 2.5 Kernel Runtime Consistency Incomplete ×2（待补证据）
+### 2.5 Kernel Runtime Consistency Incomplete ×2（部分修复，剩余为设备级限制）
 
-主进程与 TWIN 进程各一条。已知相关字符串：
-`Kernel Runtime Consistency Check`、`Pid:`、`<empty_or_unreadable>`、
-`PR_GET_NO_NEW_PRIVS libc/raw`、`find ZygiskNext maps mark`。
-下一步：抓取该项详情文本，确认是哪个 cross-view 字段不可读，再设计通用修复。
+已抓到详情：此前 `Seccomp/NoNewPrivs/Dumpable` 的 raw 视图 value 正确但 `errno=2(ENOENT)`，
+`kill/ptrace` 成功路径同样带 `errno=2`。根因是钩子内部探测（mountinfo/stat 对齐/虚拟 fd）
+在成功返回前污染了线程 errno，已由 `9c788f5` 通用修复。
+
+修复后复测：raw 视图 `errno` 全部归零（`Seccomp/NoNewPrivs/Dumpable/self kill/ptrace` 均为 `errno=0`）。
+该项仍报 `Incomplete`，剩余唯一不可用字段是：
+`uname ... proc=<unavailable>`（uname 的 procfs 来源，即 `/proc/sys/kernel/osrelease` 一类节点）。
+该节点在未受信任应用上下文本来就常被 SELinux 拒绝，预计干净设备同样不可读，因此不再为它构造宽松 proc 源。
+待办：干净设备对照确认；若干净设备也 Incomplete，则关闭该项。
 
 ### 2.6 ART profile 写入失败与 `Checksum mismatch for dex base.apk` 噪声（低优先，非安全）
 
