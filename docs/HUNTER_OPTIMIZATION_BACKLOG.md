@@ -221,6 +221,41 @@ banner=HOOKED_BY_TEMPLATE_REMOTE_PREFS_102 remote=REMOTE_CP_OK
 
 **未解决**：该路径隐藏不能改善 2.4 的时序统计项（见上）。
 
+### 2.10 `lsplant::UnHook` 触发 ART `JniIdType::kIndices` 崩溃（已修复，待长期回归）
+
+**现象**：Android 17（Pixel 10 Pro XL，KernelSU）上，酷安加载净化模块后 20–150ms 内出现
+`ucrash-core: native crash signo:11`，随后 ART `SuspendThreadByPeer timed out` /
+`SuspendAll timeout`，10s 后 `FATAL Failed to abort culprit thread`。debuggerd 栈落在
+`nativeSetInterceptionEnabled -> dl_iterate_phdr -> ElfGotPatcher`。A/B 对照：禁用净化模块
+正常；启用模块（业务项全关）仍崩。模块 bootstrap 显示 `runtimeWatcherTotalUnhooked=8`、
+`attachHookRetired reason=handoffComplete`。
+
+**根因**：`lsplant::UnHook` 内部 `JNI FromReflectedMethod(backup)` 在 `JniIdType::kIndices`
+下会破坏 ART。模块 handoff 后频繁 retire/rearm，正好踩中该路径。
+
+**修复**（`6b43bcb fix(xposed): logically detach hook interceptors without native unhook`）：
+`ManagedHookHandle.unhook()` 只执行 `slot.removeEntry(entry)`，不调用 backend.unhook；
+`HookSlot.onNativeCallback` 在 entries 为空时直接 `invokeExecutable(backup, ...)` 直通。
+
+**验证（2026-12-18）**：
+- 酷安 + 净化模块开启：`loadedModules=1`，首页信息流、帖子详情、评论区正常；
+  `runtimeWatcherTotalUnhooked=16`，无 SIGSEGV / SuspendAll / culprit abort；
+- 模块日志仍自报 `state=DEGRADED missingRequired=[core:splashHook, core:splashDecision]`、
+  `splash decision candidates=0`，属模块自身 splash 决策覆盖不足，与崩溃修复无关；
+- `com.modlab.sample.guest`：`loadedModules=1`、`banner=HOOKED_BY_TEMPLATE_SDK_102`、
+  `io=OK`、`remote=REMOTE_CP_OK`；
+- 六应用冷启：酷安 / QQ / 微信 / 网易云 / 明日方舟 / 迅雷 全部 `strict_fatal=0`、
+  `displayed>=2`、`bootstraps>=1`（迅雷需在 `pm clear` 后重新导入 APK）；
+- `:engine:xposed:testDebugUnitTest`、`spotlessCheck`、`detekt` 全绿。
+
+**剩余风险**：
+- 逻辑摘钩保留 ART HookSlot 与 backup，native 资源在进程存活期间不释放；distinct target
+  数量持续增长时槽位只增不减，后续可评估上限/复用策略；
+- `totalHookedTargets()` 语义改为“有活跃 entry 的 slot”，诊断页计数与 native 实际 hook
+  数不再等价；
+- 净化模块 splash 决策 `UNAVAILABLE` 需单独做模块侧兼容，不在本轮范围；
+- 21:47 观察到一次无崩溃的 slot 重建（pid 27774→31796），未复现，暂按 slot 生命周期回收记录。
+
 ## 3. 每轮修复的固定验收动作
 
 1. `:engine:<module>:testDebugUnitTest` + `spotlessCheck` + `detekt`
