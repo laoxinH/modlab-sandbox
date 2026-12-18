@@ -1,6 +1,7 @@
 #include "posix_io_callbacks.h"
 
 #include "guest_mount_identity.h"
+#include "hook_errno_guard.h"
 #include "path_redirector.h"
 #include "plt_hook_backend.h"
 #include "posix_syscall_hook.h"
@@ -52,9 +53,12 @@ int HookOpen(const char* path, int flags, ...) {
         mode = static_cast<mode_t>(va_arg(args, unsigned int));
         va_end(args);
     }
-    return HandleOpenWithProcStealth(path, flags, [&](const char* target) {
+    SuccessErrnoGuard errno_guard;
+    const int result = HandleOpenWithProcStealth(path, flags, [&](const char* target) {
         return has_mode ? CallOriginal(&HookOpen, target, flags, mode) : CallOriginal(&HookOpen, target, flags);
     });
+    errno_guard.MarkSuccess(result >= 0);
+    return result;
 }
 
 int HookOpen64(const char* path, int flags, ...) {
@@ -67,16 +71,22 @@ int HookOpen64(const char* path, int flags, ...) {
         mode = static_cast<mode_t>(va_arg(args, unsigned int));
         va_end(args);
     }
-    return HandleOpenWithProcStealth(path, flags, [&](const char* target) {
+    SuccessErrnoGuard errno_guard;
+    const int result = HandleOpenWithProcStealth(path, flags, [&](const char* target) {
         return has_mode ? CallOriginal(&HookOpen64, target, flags, mode) : CallOriginal(&HookOpen64, target, flags);
     });
+    errno_guard.MarkSuccess(result >= 0);
+    return result;
 }
 
 int HookOpen2(const char* path, int flags) {
     PltCallScope scope(__builtin_return_address(0));
-    return HandleOpenWithProcStealth(path, flags, [&](const char* target) {
+    SuccessErrnoGuard errno_guard;
+    const int result = HandleOpenWithProcStealth(path, flags, [&](const char* target) {
         return CallOriginal(&HookOpen2, target, flags);
     });
+    errno_guard.MarkSuccess(result >= 0);
+    return result;
 }
 
 int HookOpenat(int dirfd, const char* path, int flags, ...) {
@@ -89,10 +99,13 @@ int HookOpenat(int dirfd, const char* path, int flags, ...) {
         mode = static_cast<mode_t>(va_arg(args, unsigned int));
         va_end(args);
     }
-    return HandleOpenWithProcStealth(path, flags, [&](const char* target) {
+    SuccessErrnoGuard errno_guard;
+    const int result = HandleOpenWithProcStealth(path, flags, [&](const char* target) {
         return has_mode ? CallOriginal(&HookOpenat, dirfd, target, flags, mode)
                         : CallOriginal(&HookOpenat, dirfd, target, flags);
     });
+    errno_guard.MarkSuccess(result >= 0);
+    return result;
 }
 
 int HookOpenat64(int dirfd, const char* path, int flags, ...) {
@@ -105,22 +118,30 @@ int HookOpenat64(int dirfd, const char* path, int flags, ...) {
         mode = static_cast<mode_t>(va_arg(args, unsigned int));
         va_end(args);
     }
-    return HandleOpenWithProcStealth(path, flags, [&](const char* target) {
+    SuccessErrnoGuard errno_guard;
+    const int result = HandleOpenWithProcStealth(path, flags, [&](const char* target) {
         return has_mode ? CallOriginal(&HookOpenat64, dirfd, target, flags, mode)
                         : CallOriginal(&HookOpenat64, dirfd, target, flags);
     });
+    errno_guard.MarkSuccess(result >= 0);
+    return result;
 }
 
 FILE* HookFopen(const char* path, const char* mode) {
     PltCallScope scope(__builtin_return_address(0));
+    SuccessErrnoGuard errno_guard;
     ProcFileKind proc_kind = ProcFileKind::kNone;
+    FILE* result = nullptr;
     if (mode != nullptr && mode[0] == 'r' && GetProcVirtualizer().MatchProcFile(path, proc_kind)) {
         FILE* real_fp = CallOriginal(&HookFopen, path, mode);
-        return real_fp != nullptr ? GetProcVirtualizer().VirtualizeOpenedFile(real_fp, proc_kind, mode, path) : nullptr;
+        result = real_fp != nullptr ? GetProcVirtualizer().VirtualizeOpenedFile(real_fp, proc_kind, mode, path) : nullptr;
+    } else {
+        ResolvedPath resolved;
+        const char* target = GetPathRedirector().Redirect(path, resolved);
+        result = CallOriginal(&HookFopen, target, mode);
     }
-    ResolvedPath resolved;
-    const char* target = GetPathRedirector().Redirect(path, resolved);
-    return CallOriginal(&HookFopen, target, mode);
+    errno_guard.MarkSuccess(result != nullptr);
+    return result;
 }
 
 int HookClose(int fd) {
@@ -147,78 +168,92 @@ int HookFaccessat(int dirfd, const char* path, int mode, int flags) {
 
 int HookStat(const char* path, struct stat* statbuf) {
     PltCallScope scope(__builtin_return_address(0));
+    SuccessErrnoGuard errno_guard;
     ResolvedPath resolved;
     const char* target = GetPathRedirector().Redirect(path, resolved);
     const int result = CallOriginal(&HookStat, target, statbuf);
     if (result == 0 && resolved.IsRedirected()) {
         ApplyGuestMountDeviceToStat(path, statbuf);
     }
+    errno_guard.MarkSuccess(result == 0);
     return result;
 }
 
 int HookStat64(const char* path, struct stat64* statbuf) {
     PltCallScope scope(__builtin_return_address(0));
+    SuccessErrnoGuard errno_guard;
     ResolvedPath resolved;
     const char* target = GetPathRedirector().Redirect(path, resolved);
     const int result = CallOriginal(&HookStat64, target, statbuf);
     if (result == 0 && resolved.IsRedirected()) {
         ApplyGuestMountDeviceToStat64(path, statbuf);
     }
+    errno_guard.MarkSuccess(result == 0);
     return result;
 }
 
 int HookLstat(const char* path, struct stat* statbuf) {
     PltCallScope scope(__builtin_return_address(0));
+    SuccessErrnoGuard errno_guard;
     ResolvedPath resolved;
     const char* target = GetPathRedirector().Redirect(path, resolved);
     const int result = CallOriginal(&HookLstat, target, statbuf);
     if (result == 0 && resolved.IsRedirected()) {
         ApplyGuestMountDeviceToStat(path, statbuf);
     }
+    errno_guard.MarkSuccess(result == 0);
     return result;
 }
 
 int HookLstat64(const char* path, struct stat64* statbuf) {
     PltCallScope scope(__builtin_return_address(0));
+    SuccessErrnoGuard errno_guard;
     ResolvedPath resolved;
     const char* target = GetPathRedirector().Redirect(path, resolved);
     const int result = CallOriginal(&HookLstat64, target, statbuf);
     if (result == 0 && resolved.IsRedirected()) {
         ApplyGuestMountDeviceToStat64(path, statbuf);
     }
+    errno_guard.MarkSuccess(result == 0);
     return result;
 }
 
 int HookFstatat(int dirfd, const char* path, struct stat* statbuf, int flags) {
     PltCallScope scope(__builtin_return_address(0));
+    SuccessErrnoGuard errno_guard;
     ResolvedPath resolved;
     const char* target = GetPathRedirector().Redirect(path, resolved);
     const int result = CallOriginal(&HookFstatat, dirfd, target, statbuf, flags);
     if (result == 0 && resolved.IsRedirected()) {
         ApplyGuestMountDeviceToStat(path, statbuf);
     }
+    errno_guard.MarkSuccess(result == 0);
     return result;
 }
 
 int HookFstatat64(int dirfd, const char* path, struct stat64* statbuf, int flags) {
     PltCallScope scope(__builtin_return_address(0));
+    SuccessErrnoGuard errno_guard;
     ResolvedPath resolved;
     const char* target = GetPathRedirector().Redirect(path, resolved);
     const int result = CallOriginal(&HookFstatat64, dirfd, target, statbuf, flags);
     if (result == 0 && resolved.IsRedirected()) {
         ApplyGuestMountDeviceToStat64(path, statbuf);
     }
+    errno_guard.MarkSuccess(result == 0);
     return result;
 }
 
 int HookStatx(int dirfd, const char* path, int flags, unsigned int mask, struct statx* statxbuf) {
     PltCallScope scope(__builtin_return_address(0));
+    SuccessErrnoGuard errno_guard;
     ResolvedPath resolved;
     const char* target = GetPathRedirector().Redirect(path, resolved);
     const int result = CallOriginal(&HookStatx, dirfd, target, flags, mask, statxbuf);
     if (result == 0 && resolved.IsRedirected()) {
         ApplyGuestMountDeviceToStatx(path, statxbuf);
     }
+    errno_guard.MarkSuccess(result == 0);
     return result;
 }
 
@@ -293,22 +328,29 @@ int HookRenameat2(int olddirfd, const char* oldpath, int newdirfd, const char* n
 
 ssize_t HookReadlink(const char* path, char* buf, size_t bufsiz) {
     PltCallScope scope(__builtin_return_address(0));
+    SuccessErrnoGuard errno_guard;
     ResolvedPath resolved;
     const char* target = GetPathRedirector().Redirect(path, resolved);
     const ssize_t len = CallOriginal(&HookReadlink, target, buf, bufsiz);
-    return GetProcVirtualizer().RewriteReadlinkResult(path, buf, bufsiz, len);
+    const ssize_t result = GetProcVirtualizer().RewriteReadlinkResult(path, buf, bufsiz, len);
+    errno_guard.MarkSuccess(result >= 0);
+    return result;
 }
 
 ssize_t HookReadlinkat(int dirfd, const char* path, char* buf, size_t bufsiz) {
     PltCallScope scope(__builtin_return_address(0));
+    SuccessErrnoGuard errno_guard;
     ResolvedPath resolved;
     const char* target = GetPathRedirector().Redirect(path, resolved);
     const ssize_t len = CallOriginal(&HookReadlinkat, dirfd, target, buf, bufsiz);
-    return GetProcVirtualizer().RewriteReadlinkResult(path, buf, bufsiz, len);
+    const ssize_t result = GetProcVirtualizer().RewriteReadlinkResult(path, buf, bufsiz, len);
+    errno_guard.MarkSuccess(result >= 0);
+    return result;
 }
 
 char* HookRealpath(const char* path, char* resolved_path) {
     PltCallScope scope(__builtin_return_address(0));
+    SuccessErrnoGuard errno_guard;
     ResolvedPath resolved;
     const char* target = GetPathRedirector().Redirect(path, resolved);
     char* result = CallOriginal(&HookRealpath, target, resolved_path);
@@ -321,6 +363,7 @@ char* HookRealpath(const char* path, char* resolved_path) {
             result[new_len] = '\0';
         }
     }
+    errno_guard.MarkSuccess(result != nullptr);
     return result;
 }
 

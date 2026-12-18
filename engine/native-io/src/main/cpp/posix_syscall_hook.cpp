@@ -1,6 +1,7 @@
 #include "posix_syscall_hook.h"
 
 #include "guest_mount_identity.h"
+#include "hook_errno_guard.h"
 #include "path_redirector.h"
 #include "plt_hook_backend.h"
 #include "proc_virtualizer.h"
@@ -172,50 +173,70 @@ int HookOpenat2Fortify(int dirfd, const char* path, int flags) {
     const char* lookup_path = ResolveRelativeDirFdPath(dirfd, path, abs_buf, sizeof(abs_buf));
     const int match_dirfd = (lookup_path != path) ? AT_FDCWD : dirfd;
 
+    SuccessErrnoGuard errno_guard;
     ProcFileKind proc_kind = ProcFileKind::kNone;
+    int result;
     if ((flags & O_ACCMODE) == O_RDONLY && GetProcVirtualizer().MatchProcFile(lookup_path, proc_kind)) {
         const int real_fd = CallOriginal(&HookOpenat2Fortify, match_dirfd, lookup_path, flags);
-        return real_fd >= 0 ? GetProcVirtualizer().VirtualizeOpenedFd(real_fd, proc_kind, lookup_path) : real_fd;
+        result = real_fd >= 0 ? GetProcVirtualizer().VirtualizeOpenedFd(real_fd, proc_kind, lookup_path) : real_fd;
+    } else {
+        ResolvedPath resolved;
+        const char* target = GetPathRedirector().Redirect(lookup_path, resolved);
+        const int effective_dirfd = resolved.IsRedirected() ? AT_FDCWD : match_dirfd;
+        result = CallOriginal(&HookOpenat2Fortify, effective_dirfd, target, flags);
     }
-    ResolvedPath resolved;
-    const char* target = GetPathRedirector().Redirect(lookup_path, resolved);
-    const int effective_dirfd = resolved.IsRedirected() ? AT_FDCWD : match_dirfd;
-    return CallOriginal(&HookOpenat2Fortify, effective_dirfd, target, flags);
+    errno_guard.MarkSuccess(result >= 0);
+    return result;
 }
 
 FILE* HookFopen64(const char* path, const char* mode) {
     PltCallScope scope(__builtin_return_address(0));
+    SuccessErrnoGuard errno_guard;
     ProcFileKind proc_kind = ProcFileKind::kNone;
+    FILE* result = nullptr;
     if (mode != nullptr && mode[0] == 'r' && GetProcVirtualizer().MatchProcFile(path, proc_kind)) {
         FILE* real_fp = CallOriginal(&HookFopen64, path, mode);
-        return real_fp != nullptr ? GetProcVirtualizer().VirtualizeOpenedFile(real_fp, proc_kind, mode, path) : nullptr;
+        result = real_fp != nullptr ? GetProcVirtualizer().VirtualizeOpenedFile(real_fp, proc_kind, mode, path) : nullptr;
+    } else {
+        ResolvedPath resolved;
+        const char* target = GetPathRedirector().Redirect(path, resolved);
+        result = CallOriginal(&HookFopen64, target, mode);
     }
-    ResolvedPath resolved;
-    const char* target = GetPathRedirector().Redirect(path, resolved);
-    return CallOriginal(&HookFopen64, target, mode);
+    errno_guard.MarkSuccess(result != nullptr);
+    return result;
 }
 
 int HookStatfs(const char* path, struct statfs* buf) {
     PltCallScope scope(__builtin_return_address(0));
+    SuccessErrnoGuard errno_guard;
     ResolvedPath resolved;
     const char* target = GetPathRedirector().Redirect(path, resolved);
-    return CallOriginal(&HookStatfs, target, buf);
+    const int result = CallOriginal(&HookStatfs, target, buf);
+    errno_guard.MarkSuccess(result == 0);
+    return result;
 }
 
 int HookStatfs64(const char* path, struct statfs64* buf) {
     PltCallScope scope(__builtin_return_address(0));
+    SuccessErrnoGuard errno_guard;
     ResolvedPath resolved;
     const char* target = GetPathRedirector().Redirect(path, resolved);
-    return CallOriginal(&HookStatfs64, target, buf);
+    const int result = CallOriginal(&HookStatfs64, target, buf);
+    errno_guard.MarkSuccess(result == 0);
+    return result;
 }
 
 long HookSyscall(long number, long a0, long a1, long a2, long a3, long a4, long a5) {
     PltCallScope scope(__builtin_return_address(0));
+    SuccessErrnoGuard errno_guard;
+    long result = -1;
     switch (number) {
         case __NR_openat:
-            return HandleSyscallOpenat(a0, a1, a2, a3);
+            result = HandleSyscallOpenat(a0, a1, a2, a3);
+            break;
         case __NR_readlinkat:
-            return HandleSyscallReadlinkat(a0, a1, a2, a3);
+            result = HandleSyscallReadlinkat(a0, a1, a2, a3);
+            break;
         case __NR_openat2:
         case __NR_faccessat:
         case __NR_faccessat2:
@@ -224,13 +245,18 @@ long HookSyscall(long number, long a0, long a1, long a2, long a3, long a4, long 
         case __NR_unlinkat:
         case __NR_mkdirat:
         case __NR_fchmodat:
-            return HandleSyscallSinglePathAt(number, a0, a1, a2, a3, a4, a5);
+            result = HandleSyscallSinglePathAt(number, a0, a1, a2, a3, a4, a5);
+            break;
         case __NR_renameat:
         case __NR_renameat2:
-            return HandleSyscallRenameat(number, a0, a1, a2, a3, a4);
+            result = HandleSyscallRenameat(number, a0, a1, a2, a3, a4);
+            break;
         default:
-            return CallOriginal(&HookSyscall, number, a0, a1, a2, a3, a4, a5);
+            result = CallOriginal(&HookSyscall, number, a0, a1, a2, a3, a4, a5);
+            break;
     }
+    errno_guard.MarkSuccess(result >= 0);
+    return result;
 }
 
 }  // namespace modlab::nativeio

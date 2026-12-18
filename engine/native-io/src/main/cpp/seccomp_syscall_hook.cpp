@@ -2,6 +2,7 @@
 
 #include "native_io_status.h"
 #include "guest_mount_identity.h"
+#include "hook_errno_guard.h"
 #include "seccomp_bpf_builder.h"
 #include "seccomp_raw_syscall.h"
 #include "seccomp_snapshot.h"
@@ -244,6 +245,7 @@ void DispatchSeccompSigsys(siginfo_t* info, void* ucontext) noexcept {
     auto* uc = static_cast<ucontext_t*>(ucontext);
     std::uint64_t* regs = reinterpret_cast<std::uint64_t*>(uc->uc_mcontext.regs);
     const long nr = static_cast<long>(info->si_syscall);
+    SuccessErrnoGuard errno_guard;
     g_trap_count.fetch_add(1, std::memory_order_relaxed);
 
     const SeccompFlatSnapshot* snap = LoadSeccompSnapshotAsyncSafe();
@@ -251,29 +253,31 @@ void DispatchSeccompSigsys(siginfo_t* info, void* ucontext) noexcept {
         regs[0] = static_cast<std::uint64_t>(modlab_raw_syscall6(
             nr, static_cast<long>(regs[0]), static_cast<long>(regs[1]), static_cast<long>(regs[2]),
             static_cast<long>(regs[3]), static_cast<long>(regs[4]), static_cast<long>(regs[5])));
+        errno_guard.MarkSuccess(static_cast<long>(regs[0]) >= 0);
         return;
     }
 
     switch (nr) {
         case __NR_openat:
             HandleOpenatAsyncSafe(*snap, regs);
-            return;
+            break;
         case __NR_readlinkat:
             HandleReadlinkatAsyncSafe(*snap, regs);
-            return;
+            break;
         case __NR_openat2:
         case __NR_faccessat:
         case __NR_faccessat2:
         case __NR_newfstatat:
         case __NR_statx:
             HandlePathAtSyscallAsyncSafe(*snap, nr, regs);
-            return;
+            break;
         default:
             regs[0] = static_cast<std::uint64_t>(modlab_raw_syscall6(
                 nr, static_cast<long>(regs[0]), static_cast<long>(regs[1]), static_cast<long>(regs[2]),
                 static_cast<long>(regs[3]), static_cast<long>(regs[4]), static_cast<long>(regs[5])));
-            return;
+            break;
     }
+    errno_guard.MarkSuccess(static_cast<long>(regs[0]) >= 0);
 }
 
 bool SigsysSpecialHandler(int /*sig*/, siginfo_t* info, void* ucontext) noexcept {
