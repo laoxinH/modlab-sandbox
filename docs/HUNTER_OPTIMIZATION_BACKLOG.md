@@ -13,12 +13,14 @@
 | `partition_stat_consistency_check` data_de 分区 dev 不一致 | 修复：按进程自身 mountinfo 动态取 dev | `8a32645` |
 | seccomp SIGSYS readlink / NoNewPrivs 不一致 | 修复 | `3f6e27a` |
 | maps 改写后 inode 与 guest APK 不一致 | 修复 | `3150fdb` |
+| 标准 root/Xposed 路径探测直接命中 KernelSU/Magisk 路径钩子 | 通用修复：`/data/adb`、`/sbin/.magisk`、su、XposedBridge.jar、libxposed_art.so 统一重定向到永不创建的 `<sandbox>/deny` 命名空间 | `8f4c9e6` |
 
-当前 Hunter 基线：86–87 项（可选项偶发跳过）/ 高风险 6 / 未评估 3 / 不可用 0 / 超时 0。
+当前 Hunter 基线（8f4c9e6）：86–87 项（可选项偶发跳过）/ 高风险 6 / 未评估 3 / 不可用 0 / 超时 0。
+本轮方案 1 实验已验证失败并回退，基线未改变。
 
 ## 2. 未完成 / 阻塞事项
 
-### 2.1 find system server hook（架构级，暂不修）
+### 2.1 find system server hook（架构级；方案 1 已实测关闭）
 
 **现象**：Hunter 主进程该项为高风险（angry）。
 
@@ -52,7 +54,46 @@
    工作量和回归风险都显著高于当前路径。
 3. 不做：维持现状，接受该项高风险。
 
-**结论**：本轮不做代码修改，记录待排期。若要做，先做方案 1 的可行性验证（单测 + 六应用回归）。
+**结论（2026-12-18 更新）：方案 1 已实测关闭。**
+
+本轮按“先做纯直通可行性验证”的方式实现并上机：Step 3 引导阶段提前调用
+`XposedNativeBridge.initialize()`，用 LSPlant 挂钩
+`android.os.BinderProxy#queryLocalInterface`，回调只返回 stock `null`（不改任何行为），
+用于单独测量“LSPlant 提前初始化 + 一个系统方法 hook”本身的检测面。结果：
+
+| 指标 | 基线（33f5bd6） | 本次纯直通 hook |
+| --- | --- | --- |
+| Hunter 总项 | 86–87 | **165** |
+| 高风险 | 6 | **84** |
+| Main / ISO / TWIN | 76 / 0 / 10 | 93 / 0 / 72 |
+| 不可用 / 超时 | 0 / 0 | 0 / 0 |
+
+扫描到 32 项时已出现 20 项高风险，Hunter 一旦检出 ART hook 就会展开大量
+hook/ART/TWIN 检查项。证据：
+
+- `tmp/hunter/overlay_stage1_scan1.png`（32 项 / 高风险 20）
+- `tmp/hunter/overlay_stage1_hooklist.png`（62 项 / 高风险 37）
+- `tmp/hunter/overlay_stage1_scan2.png`（165 项 / 高风险 84）
+- `tmp/hunter/overlay_stage1_boot.txt`：
+  `12-18 17:00:19.503 ... I ModLab:BinderBootstrap: BinderProxy interface overlay hook active`
+
+因此：**任何依赖 LSPlant / ART 方法 hook 的 BinderProxy 伪装路线都会触发 Hunter 的 hook
+检测扩展，方案 1 不可行。** 相关实验代码已完整回退，未提交到分支；`main` 仍未修改。
+
+补充：从 `libhunter.so` 的 `0x84c7c8` 服务表（34 项、0x18 步长）解析出的探测名单为：
+
+```text
+window statusbar audio device_policy phone graphicsstats power search content user
+media_session restrictions vibrator backup telephony.registry isub appwidget wifi
+activity imms connectivity alarm isms usagestats mount jobscheduler appops location
+dropbox package iphonesubinfo clipboard account bluetooth_manager
+```
+
+其中 `activity/package/window/appwidget/wifi/connectivity/alarm/jobscheduler/appops/
+user/content/mount/imms` 都是当前必须在 binder 层代理的核心服务，说明“只放开个别
+服务”也无法通过该检查。剩余可行路径只有方案 2（原生层
+`android_os_BinderProxy_transact` 的 Parcel 级重写 + AIDL 布局知识库），属于架构重写，
+需单独立项。
 
 ### 2.2 DEX/ART Artifact Integrity Mismatch（Deadly，需干净设备对照）
 
@@ -74,10 +115,16 @@
 硬件密钥证明/Play Integrity 绑定校验，涉及 keybox、设备证书链、GMS 交互。
 不属于路径/stat/proc 修复范围，需单独立项，且必须先确定目标设备的 keybox 状态。
 
-### 2.4 Check Root For SideChannel（设备环境）
+### 2.4 Check Root For SideChannel（设备环境，neutral 警告）
 
-`Side-Channel Detected: KernelSU Installed (High Latency) ratio0:13.27 ratio1:14.13`。
-这是设备 root（KernelSU）时序特征，不是沙盒差异；干净设备复测会自然变化。
+`Side-Channel Detected: KernelSU Installed (High Latency) ratio0:13.12 ratio1:14.28`。
+该项在 Hunter 汇总中显示为 **neutral（中性）**，不计入 6 项高风险。
+
+本轮已加入标准 root/Xposed 路径的 deny 重定向（`8f4c9e6`）后复测：
+`ratio0 13.277983 → 13.122249`、`ratio1 14.130381 → 14.275061`，基本不变。
+说明该检查不是对 `/data/adb`、`su`、`libxposed_art.so` 等标准路径的
+`access/stat` 时延采样，而是更底层的时序统计（`libhunter.so` 中对应函数
+`0x3a40c0–0x3a44a0` 为大量浮点统计计算）。结论：保持设备环境项，不在沙盒内继续优化。
 
 ### 2.5 Kernel Runtime Consistency Incomplete ×2（部分修复，剩余为设备级限制）
 
@@ -89,7 +136,18 @@
 该项仍报 `Incomplete`，剩余唯一不可用字段是：
 `uname ... proc=<unavailable>`（uname 的 procfs 来源，即 `/proc/sys/kernel/osrelease` 一类节点）。
 该节点在未受信任应用上下文本来就常被 SELinux 拒绝，预计干净设备同样不可读，因此不再为它构造宽松 proc 源。
-待办：干净设备对照确认；若干净设备也 Incomplete，则关闭该项。
+本轮补充设备实测（2026-12-18）：
+
+- `adb shell`（uid 2000）与 `run-as com.modlab.sandbox` 读取
+  `/proc/sys/kernel/osrelease`、`/proc/version`、`/proc/sys/kernel/version`、
+  `/proc/cmdline` 均返回 `Permission denied (EACCES)`；
+- 同一设备 `su -c cat /proc/sys/kernel/osrelease` 可读，返回
+  `6.6.127-android15-8-g91d825611104-ab16252310-4k`，与 `uname` 一致。
+
+说明该 ROM（Android 17 / Pixel 10 Pro XL / KernelSU）对非 root 进程封禁了 kernel
+identity proc 节点。**不伪造 `/proc/sys/kernel/osrelease` 内容**：在 SELinux 策略层
+该文件对普通 app 本应不可读，若沙盒单独返回内容会造成“文件可读但策略应拒绝”的
+不一致视图，反而是可检测信号。该项待干净设备对照后关闭。
 
 ### 2.6 ART profile 写入失败与 `Checksum mismatch for dex base.apk` 噪声（低优先，非安全）
 
@@ -116,6 +174,25 @@ banner=HOOKED_BY_TEMPLATE_REMOTE_PREFS_102 remote=REMOTE_CP_OK
 ```
 后续验收统一用该样本，不依赖 Hunter。
 
+### 2.8 标准 root/Xposed 路径 deny 重定向（本轮已完成）
+
+**实现**：`SandboxIoRuleBuilder` 新增 `addRootArtifactHidingRules`，把
+`/data/adb`、`/sbin/.magisk`、`/system/bin/su`、`/system/xbin/su`、
+`/system/sbin/su`、`/vendor/bin/su`、`/system/framework/XposedBridge.jar`、
+`/system/framework/ZposedBridge.jar`、`/system/lib/libxposed_art.so`、
+`/system/lib64/libxposed_art.so` 映射到 `<sandboxRoot>/deny/<leaf>`。该目录永不创建，
+因此 guest 侧 `stat/access/open` 走正常文件系统快速 ENOENT，不再进入 KernelSU/Magisk
+的路径钩子；在干净设备上这些路径同样是 ENOENT，行为一致。
+
+**验证**：
+- `:engine:native-io:testDebugUnitTest` 新增规则/边界测试；
+- 六应用冒烟全部 `fatal=0`；
+- `com.modlab.sample.guest` Xposed 样本文档通过（`loadedModules=1`）；
+- Hunter 86 项 / 高风险 6 / 未评估 3 / 0 / 0，基线不变；
+- 运行时 seccomp 规则数 `rules=29`（上限 32，仍有余量）。
+
+**未解决**：该路径隐藏不能改善 2.4 的时序统计项（见上）。
+
 ## 3. 每轮修复的固定验收动作
 
 1. `:engine:<module>:testDebugUnitTest` + `spotlessCheck` + `detekt`
@@ -133,3 +210,8 @@ banner=HOOKED_BY_TEMPLATE_REMOTE_PREFS_102 remote=REMOTE_CP_OK
 - `tmp/hunter/hook_detail*.png`
 - `tmp/hunter/xp_sample1.png`、`tmp/hunter/xp_sample_log.txt`
 - `tmp/hunter/hunter_call.txt`、`tmp/hunter/hookfn.txt`（`libhunter.so` 静态交叉引用导出）
+- `tmp/hunter/overlay_stage1_scan2.png`、`overlay_stage1_hooklist.png`、
+  `overlay_stage1_scan1.png`、`overlay_stage1_boot.txt`（方案 1 失败证据）
+- `tmp/hunter/sidech_dis.txt`、`sidech_fn.txt`（`libhunter.so` Side-Channel 相关函数反汇编）
+- `tmp/hunter/deny_scan2.png`（86/6 复测）、`deny_sidech_detail2.png`（deny 后时序比率）、
+  `tmp/hunter/xp_after_deny.txt`（Xposed 复验）
