@@ -1,5 +1,6 @@
 #include "posix_io_callbacks.h"
 
+#include "guest_mount_identity.h"
 #include "path_redirector.h"
 #include "plt_hook_backend.h"
 #include "posix_syscall_hook.h"
@@ -148,49 +149,77 @@ int HookStat(const char* path, struct stat* statbuf) {
     PltCallScope scope(__builtin_return_address(0));
     ResolvedPath resolved;
     const char* target = GetPathRedirector().Redirect(path, resolved);
-    return CallOriginal(&HookStat, target, statbuf);
+    const int result = CallOriginal(&HookStat, target, statbuf);
+    if (result == 0 && resolved.IsRedirected()) {
+        ApplyGuestMountDeviceToStat(path, statbuf);
+    }
+    return result;
 }
 
 int HookStat64(const char* path, struct stat64* statbuf) {
     PltCallScope scope(__builtin_return_address(0));
     ResolvedPath resolved;
     const char* target = GetPathRedirector().Redirect(path, resolved);
-    return CallOriginal(&HookStat64, target, statbuf);
+    const int result = CallOriginal(&HookStat64, target, statbuf);
+    if (result == 0 && resolved.IsRedirected()) {
+        ApplyGuestMountDeviceToStat64(path, statbuf);
+    }
+    return result;
 }
 
 int HookLstat(const char* path, struct stat* statbuf) {
     PltCallScope scope(__builtin_return_address(0));
     ResolvedPath resolved;
     const char* target = GetPathRedirector().Redirect(path, resolved);
-    return CallOriginal(&HookLstat, target, statbuf);
+    const int result = CallOriginal(&HookLstat, target, statbuf);
+    if (result == 0 && resolved.IsRedirected()) {
+        ApplyGuestMountDeviceToStat(path, statbuf);
+    }
+    return result;
 }
 
 int HookLstat64(const char* path, struct stat64* statbuf) {
     PltCallScope scope(__builtin_return_address(0));
     ResolvedPath resolved;
     const char* target = GetPathRedirector().Redirect(path, resolved);
-    return CallOriginal(&HookLstat64, target, statbuf);
+    const int result = CallOriginal(&HookLstat64, target, statbuf);
+    if (result == 0 && resolved.IsRedirected()) {
+        ApplyGuestMountDeviceToStat64(path, statbuf);
+    }
+    return result;
 }
 
 int HookFstatat(int dirfd, const char* path, struct stat* statbuf, int flags) {
     PltCallScope scope(__builtin_return_address(0));
     ResolvedPath resolved;
     const char* target = GetPathRedirector().Redirect(path, resolved);
-    return CallOriginal(&HookFstatat, dirfd, target, statbuf, flags);
+    const int result = CallOriginal(&HookFstatat, dirfd, target, statbuf, flags);
+    if (result == 0 && resolved.IsRedirected()) {
+        ApplyGuestMountDeviceToStat(path, statbuf);
+    }
+    return result;
 }
 
 int HookFstatat64(int dirfd, const char* path, struct stat64* statbuf, int flags) {
     PltCallScope scope(__builtin_return_address(0));
     ResolvedPath resolved;
     const char* target = GetPathRedirector().Redirect(path, resolved);
-    return CallOriginal(&HookFstatat64, dirfd, target, statbuf, flags);
+    const int result = CallOriginal(&HookFstatat64, dirfd, target, statbuf, flags);
+    if (result == 0 && resolved.IsRedirected()) {
+        ApplyGuestMountDeviceToStat64(path, statbuf);
+    }
+    return result;
 }
 
 int HookStatx(int dirfd, const char* path, int flags, unsigned int mask, struct statx* statxbuf) {
     PltCallScope scope(__builtin_return_address(0));
     ResolvedPath resolved;
     const char* target = GetPathRedirector().Redirect(path, resolved);
-    return CallOriginal(&HookStatx, dirfd, target, flags, mask, statxbuf);
+    const int result = CallOriginal(&HookStatx, dirfd, target, flags, mask, statxbuf);
+    if (result == 0 && resolved.IsRedirected()) {
+        ApplyGuestMountDeviceToStatx(path, statxbuf);
+    }
+    return result;
 }
 
 int HookStatvfs(const char* path, struct statvfs* buf) {
@@ -386,3 +415,4 @@ const SymbolHookSpec* GetPosixHookSpecs() noexcept {
 }
 
 }  // namespace modlab::nativeio
+

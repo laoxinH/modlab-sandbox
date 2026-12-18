@@ -1,5 +1,6 @@
 #include "posix_syscall_hook.h"
 
+#include "guest_mount_identity.h"
 #include "path_redirector.h"
 #include "plt_hook_backend.h"
 #include "proc_virtualizer.h"
@@ -133,7 +134,15 @@ long HandleSyscallSinglePathAt(long nr, long dirfd_arg, long path_arg, long a2, 
     ResolvedPath resolved;
     const char* target = GetPathRedirector().Redirect(lookup_path, resolved);
     const long effective_dirfd = resolved.IsRedirected() ? static_cast<long>(AT_FDCWD) : match_dirfd;
-    return RawSyscallWithErrno(nr, effective_dirfd, reinterpret_cast<long>(target), a2, a3, a4, a5);
+    const long rc = RawSyscallWithErrno(nr, effective_dirfd, reinterpret_cast<long>(target), a2, a3, a4, a5);
+    if (rc == 0 && resolved.IsRedirected()) {
+        if (nr == __NR_newfstatat) {
+            ApplyGuestMountDeviceToStat(lookup_path, reinterpret_cast<struct stat*>(a2));
+        } else if (nr == __NR_statx) {
+            ApplyGuestMountDeviceToStatx(lookup_path, reinterpret_cast<struct statx*>(a4));
+        }
+    }
+    return rc;
 }
 
 long HandleSyscallRenameat(long nr, long olddirfd, long oldpath_arg, long newdirfd, long newpath_arg, long flags) noexcept {

@@ -116,6 +116,8 @@ class SandboxPathLayoutTest {
         assertTrue(dirs.contains(layout.externalFilesDir(0, "tv.danmaku.bili")))
         assertTrue(dirs.contains(layout.externalCacheDir(0, "tv.danmaku.bili")))
         assertTrue(dirs.contains(layout.externalObbDir(0, "tv.danmaku.bili")))
+        assertTrue(dirs.contains("${layout.profilesDir()}/cur/0/tv.danmaku.bili"))
+        assertTrue(dirs.contains("${layout.profilesDir()}/ref/0/tv.danmaku.bili"))
     }
 
     @Test

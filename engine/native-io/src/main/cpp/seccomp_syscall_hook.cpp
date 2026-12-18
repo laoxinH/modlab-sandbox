@@ -1,6 +1,7 @@
 #include "seccomp_syscall_hook.h"
 
 #include "native_io_status.h"
+#include "guest_mount_identity.h"
 #include "seccomp_bpf_builder.h"
 #include "seccomp_raw_syscall.h"
 #include "seccomp_snapshot.h"
@@ -227,6 +228,15 @@ void HandlePathAtSyscallAsyncSafe(
         static_cast<long>(regs[3]),
         static_cast<long>(regs[4]),
         static_cast<long>(regs[5]));
+    if (rc == 0 && did_redirect) {
+        if (nr == __NR_newfstatat) {
+            ApplyGuestMountDeviceToStat(
+                lookup_path, reinterpret_cast<struct stat*>(static_cast<std::uintptr_t>(regs[2])));
+        } else if (nr == __NR_statx) {
+            ApplyGuestMountDeviceToStatx(
+                lookup_path, reinterpret_cast<struct statx*>(static_cast<std::uintptr_t>(regs[4])));
+        }
+    }
     regs[0] = static_cast<std::uint64_t>(rc);
 }
 

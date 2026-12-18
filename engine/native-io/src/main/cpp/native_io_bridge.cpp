@@ -1,3 +1,4 @@
+#include "guest_mount_identity.h"
 #include "native_io_status.h"
 #include "path_redirector.h"
 #include "plt_hook_backend.h"
@@ -156,6 +157,17 @@ Java_com_modlab_sandbox_engine_nativeio_NativeIoBridge_nativeInit(
     JNIEnv* /*env*/,
     jobject /*thiz*/,
     jboolean debug) noexcept {
+    modlab::nativeio::RefreshGuestMountDevices();
+    __android_log_print(
+        ANDROID_LOG_INFO,
+        kLogTag,
+        "Guest mount identity data_dev=%llu device_data_dev=%llu external_dev=%llu",
+        static_cast<unsigned long long>(
+            modlab::nativeio::GuestMountDeviceForFamily(modlab::nativeio::GuestMountFamily::kData)),
+        static_cast<unsigned long long>(
+            modlab::nativeio::GuestMountDeviceForFamily(modlab::nativeio::GuestMountFamily::kDeviceData)),
+        static_cast<unsigned long long>(
+            modlab::nativeio::GuestMountDeviceForFamily(modlab::nativeio::GuestMountFamily::kExternal)));
     auto& backend = modlab::nativeio::GetPltHookBackend();
     const int status = modlab::nativeio::GetPosixIoHookManager().Initialize(debug == JNI_TRUE);
     __android_log_print(

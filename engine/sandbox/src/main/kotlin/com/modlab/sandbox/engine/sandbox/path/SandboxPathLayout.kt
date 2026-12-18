@@ -196,4 +196,6 @@ fun SandboxPathLayout.guestDirectoriesToProvision(
     externalFilesDir(userId, packageName),
     externalCacheDir(userId, packageName),
     externalObbDir(userId, packageName),
+    "${profilesDir()}/cur/$userId/$packageName",
+    "${profilesDir()}/ref/$userId/$packageName",
 )
