@@ -174,6 +174,34 @@ banner=HOOKED_BY_TEMPLATE_REMOTE_PREFS_102 remote=REMOTE_CP_OK
 ```
 后续验收统一用该样本，不依赖 Hunter。
 
+### 2.9 干净设备对照基线（2026-12-18，已接入）
+
+对照设备：Xiaomi 2410DPN6CC / Android 16 (SDK 36) / HyperOS `BP2A.250605.031.A3` /
+`user/release-keys` / 无 `su`。同一 Hunter 6.72，**直接启动、不经过 MODLAB 沙盒**。
+
+| 指标 | 干净 Xiaomi A16 | Pixel A17 沙盒（8f4c9e6） |
+| --- | --- | --- |
+| Hunter 总项 | 155 | 86–87 |
+| 高风险 | 3 | 6 |
+| 未评估 | 3 | 3 |
+| 不可用 / 超时 | 0 / 0 | 0 / 0 |
+| Main / ISO / TWIN | 105 / 30 / 20 | 76 / 0 / 10 |
+| 总体判定 | **绿色（未发现风险）** | 红色 |
+
+结论：干净设备同样会出现 3 项高风险，但集中在 ISO/TWIN 子扫描，不影响总体
+绿色判定；沙盒的 6 项高风险全部落在 Main。**不同 OEM/OS 版本的绝对项数不可直接横向
+比较**，后续 DEX/ART 对照应优先使用同版本 Pixel 干净机，或至少先抓取干净 Xiaomi
+的 3 项高风险名称后再判断。
+
+补充实测（两机一致的部分）：
+- Pixel shell 可读 `/proc/version`；`/proc/sys/kernel/{version,osrelease}` 均 EACCES；
+- Xiaomi shell 可读 `/proc/version`；`/proc/sys/kernel/{version,osrelease}` 均 EACCES；
+- 两机 **app 上下文**（`run-as com.modlab.sandbox`）读 `/proc/version` 均 EACCES。
+
+因此 Kernel Runtime 的 `proc` 字段不能简单等同于“读 `/proc/version`”，
+干净 Xiaomi 的 `Kernel Runtime Consistency Check` 为绿色也不能直接证明沙盒该项是
+误报；仍需同版本干净机或抓取该项原始字段后再定位。**继续不伪造 proc 内容。**
+
 ### 2.8 标准 root/Xposed 路径 deny 重定向（本轮已完成）
 
 **实现**：`SandboxIoRuleBuilder` 新增 `addRootArtifactHidingRules`，把
