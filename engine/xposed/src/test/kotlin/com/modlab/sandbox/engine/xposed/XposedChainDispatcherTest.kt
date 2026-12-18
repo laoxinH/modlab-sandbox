@@ -4,6 +4,7 @@ import android.content.pm.ApplicationInfo
 import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.core.error.EngineError
 import io.github.libxposed.api.XposedInterface
+import io.github.libxposed.api.error.HookFailedError
 import io.mockk.mockk
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -32,6 +33,7 @@ class XposedChainDispatcherTest {
 
     private class FakeArtHookBackend : ArtHookBackend {
         val hookedSlots = ConcurrentHashMap<Executable, Pair<Any, Method>>()
+        val hookedTargets = mutableListOf<Executable>()
         val unhookedTargets = mutableListOf<Executable>()
 
         override fun isAvailable(): Boolean = true
@@ -40,6 +42,7 @@ class XposedChainDispatcherTest {
 
         override fun hook(target: Executable, hookerObject: Any, callbackMethod: Method): AppResult<Executable> {
             hookedSlots[target] = hookerObject to callbackMethod
+            hookedTargets.add(target)
             return AppResult.Success(target)
         }
 
@@ -186,7 +189,10 @@ class XposedChainDispatcherTest {
         assertTrue(recordedFaults.isEmpty())
 
         handle.unhook()
-        assertFalse(backend.isHooked(failingMethod))
+        assertEquals(0, dispatcher.activeHookCount(failingMethod))
+        assertTrue(backend.isHooked(failingMethod))
+        assertTrue(backend.unhookedTargets.isEmpty())
+        assertEquals("safe", backend.simulateCall(failingMethod, SampleTarget(), false))
 
         mod.hook(failingMethod)
             .setExceptionMode(XposedInterface.ExceptionMode.PASSTHROUGH)
@@ -196,11 +202,12 @@ class XposedChainDispatcherTest {
             backend.simulateCall(failingMethod, SampleTarget(), false)
         }
         assertEquals("intentional-pass", passEx.message)
+        assertEquals(listOf(failingMethod), backend.hookedTargets)
         assertTrue(recordedFaults.isEmpty())
     }
 
     @Test
-    fun `unhooks native backend when last handle is removed and supports Invoker types`() {
+    fun `logically detaches interceptors on unhook without native unhook and reuses slot on rehook`() {
         val backend = FakeArtHookBackend()
         val dispatcher = XposedChainDispatcher(backend)
         val mod = newInterface("com.mod.inv", dispatcher, backend)
@@ -228,14 +235,30 @@ class XposedChainDispatcherTest {
         assertEquals(15, partialChainValue)
 
         assertEquals("h1", h1.id)
+        assertEquals(1, dispatcher.totalHookedTargets())
         h1.unhook()
         assertEquals(1, dispatcher.activeHookCount(addMethod))
+        assertEquals(1, dispatcher.totalHookedTargets())
         assertTrue(backend.isHooked(addMethod))
 
         h2.unhook()
+        // Repeated unhook must remain idempotent and never invoke native unhook.
+        h2.unhook()
         assertEquals(0, dispatcher.activeHookCount(addMethod))
-        assertFalse(backend.isHooked(addMethod))
-        assertEquals(listOf(addMethod), backend.unhookedTargets)
+        assertEquals(0, dispatcher.totalHookedTargets())
+        assertTrue(backend.isHooked(addMethod))
+        assertTrue(backend.unhookedTargets.isEmpty())
+        assertEquals(5, backend.simulateCall(addMethod, null, 2, 3))
+        assertThrows(HookFailedError::class.java) {
+            h2.replaceHook { chain -> chain.proceed() }
+        }
+
+        // Re-hooking the same target must reuse the retained ART slot without a second backend hook.
+        mod.hook(addMethod).intercept { chain -> (chain.proceed() as Int) + 1000 }
+        assertEquals(1, dispatcher.activeHookCount(addMethod))
+        assertEquals(1, dispatcher.totalHookedTargets())
+        assertEquals(listOf(addMethod), backend.hookedTargets)
+        assertEquals(1005, backend.simulateCall(addMethod, null, 2, 3))
     }
 
     @Test
