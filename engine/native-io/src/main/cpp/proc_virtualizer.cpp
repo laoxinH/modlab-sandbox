@@ -11,6 +11,7 @@
 #include <cstring>
 #include <fcntl.h>
 #include <sys/prctl.h>
+#include <sys/stat.h>
 #include <sys/syscall.h>
 #include <unistd.h>
 
@@ -73,6 +74,18 @@ int ProcVirtualizer::Configure(ProcStealthSnapshot config) noexcept {
             config.hide_tokens.end());
         SortPairsLongestFirst(config.path_rewrites);
         SortPairsLongestFirst(config.reverse_readlink_rewrites);
+        config.line_identity_rewrites.clear();
+        for (const auto& [from, to] : config.path_rewrites) {
+            if (!from.empty() && !to.empty()) {
+                config.line_identity_rewrites.push_back(ProcLineIdentityRewrite{from, to});
+            }
+        }
+        std::sort(
+            config.line_identity_rewrites.begin(),
+            config.line_identity_rewrites.end(),
+            [](const ProcLineIdentityRewrite& a, const ProcLineIdentityRewrite& b) {
+                return a.source_path.size() > b.source_path.size();
+            });
         if (config.process_short_name.size() > kTaskCommMaxLen) {
             config.process_short_name =
                 config.process_short_name.substr(config.process_short_name.size() - kTaskCommMaxLen);

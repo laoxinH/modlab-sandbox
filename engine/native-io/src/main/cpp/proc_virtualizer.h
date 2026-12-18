@@ -23,10 +23,16 @@ enum class ProcFileKind {
     kCmdline,
 };
 
+struct ProcLineIdentityRewrite {
+    std::string source_path;
+    std::string target_path;
+};
+
 struct ProcStealthSnapshot {
     std::vector<std::string> hide_tokens;
     std::vector<std::pair<std::string, std::string>> path_rewrites;
     std::vector<std::pair<std::string, std::string>> reverse_readlink_rewrites;
+    std::vector<ProcLineIdentityRewrite> line_identity_rewrites;
     std::string process_short_name;
     std::string process_cmdline;
     std::string temp_fallback_dir;
