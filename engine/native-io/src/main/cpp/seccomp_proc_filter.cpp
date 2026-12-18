@@ -54,6 +54,41 @@ SeccompProcKind LookupSeccompVfd(int fd) noexcept {
     return SeccompProcKind::kNone;
 }
 
+const char* LeafPathForKind(SeccompProcKind kind, std::size_t& out_len) noexcept {
+    switch (kind) {
+        case SeccompProcKind::kMaps: out_len = 4; return "maps";
+        case SeccompProcKind::kSmaps: out_len = 5; return "smaps";
+        case SeccompProcKind::kMountInfo: out_len = 9; return "mountinfo";
+        case SeccompProcKind::kStatus: out_len = 6; return "status";
+        case SeccompProcKind::kCmdline: out_len = 7; return "cmdline";
+        default: out_len = 0; return "";
+    }
+}
+
+bool BuildCanonicalPathForOrig(
+    const char* orig_path,
+    SeccompProcKind kind,
+    char* out,
+    std::size_t out_cap,
+    std::size_t& out_len) noexcept {
+    if (orig_path == nullptr || out == nullptr || out_cap == 0) return false;
+    const char* fd_slash = nullptr;
+    for (const char* p = orig_path; p[0] != '\0'; ++p) {
+        if (p[0] == '/' && p[1] == 'f' && p[2] == 'd' && p[3] == '/') {
+            fd_slash = p;
+        }
+    }
+    if (fd_slash == nullptr) return false;
+    const std::size_t prefix_len = static_cast<std::size_t>(fd_slash - orig_path) + 1;
+    std::size_t leaf_len = 0;
+    const char* leaf = LeafPathForKind(kind, leaf_len);
+    if (leaf_len == 0 || prefix_len + leaf_len >= out_cap) return false;
+    std::memcpy(out, orig_path, prefix_len);
+    std::memcpy(out + prefix_len, leaf, leaf_len);
+    out_len = prefix_len + leaf_len;
+    return true;
+}
+
 const char* CanonicalPathForKind(SeccompProcKind kind, std::size_t& out_len) noexcept {
     switch (kind) {
         case SeccompProcKind::kMaps: out_len = 15; return "/proc/self/maps";
@@ -207,7 +242,7 @@ bool ProcessProcLine(
                 return false;
             }
         } else if (len >= 11 && std::memcmp(line, "NoNewPrivs:", 11) == 0) {
-            if (!WriteAllSyscall(vfd, "NoNewPrivs:\t0", 13)) return false;
+            if (!WriteAllSyscall(vfd, "NoNewPrivs:\t1", 13)) return false;
         } else if (len >= 16 && std::memcmp(line, "Seccomp_filters:", 16) == 0) {
             if (!WriteAllSyscall(vfd, "Seccomp_filters:\t1", 18)) return false;
         } else if (!WriteAllSyscall(vfd, line, len)) {
@@ -234,19 +269,35 @@ bool ProcessProcLine(
 bool ParseProcFdTarget(const char* orig_path, int self_pid, int& out_fd) noexcept {
     if (orig_path == nullptr || std::memcmp(orig_path, "/proc/", 6) != 0) return false;
     const char* p = orig_path + 6;
-    if (std::memcmp(p, "self/fd/", 8) == 0) {
-        p += 8;
+    if (std::memcmp(p, "self/", 5) == 0) {
+        p += 5;
+    } else if (std::memcmp(p, "thread-self/", 12) == 0) {
+        p += 12;
     } else {
         const char* slash = std::strchr(p, '/');
-        if (slash == nullptr || std::memcmp(slash, "/fd/", 4) != 0) return false;
+        if (slash == nullptr || slash == p) return false;
         int pid = 0;
         for (const char* q = p; q < slash; ++q) {
             if (*q < '0' || *q > '9') return false;
             pid = pid * 10 + (*q - '0');
         }
         if (pid != self_pid) return false;
-        p = slash + 4;
+        p = slash + 1;
     }
+    if (std::memcmp(p, "task/", 5) == 0) {
+        const char* tid_start = p + 5;
+        const char* tid_slash = std::strchr(tid_start, '/');
+        if (tid_slash == nullptr || tid_slash == tid_start) return false;
+        int tid = 0;
+        for (const char* q = tid_start; q < tid_slash; ++q) {
+            if (*q < '0' || *q > '9') return false;
+            tid = tid * 10 + (*q - '0');
+        }
+        if (tid <= 0) return false;
+        p = tid_slash + 1;
+    }
+    if (std::memcmp(p, "fd/", 3) != 0) return false;
+    p += 3;
     if (*p == '\0') return false;
     int fd = 0;
     while (*p != '\0') {
@@ -347,10 +398,18 @@ long RewriteReadlinkAsyncSafe(
         if (is_memfd || is_tmp) {
             const SeccompProcKind kind = LookupSeccompVfd(qfd);
             if (kind != SeccompProcKind::kNone) {
+                char canonical_buf[160];
                 std::size_t clen = 0;
-                const char* canonical = CanonicalPathForKind(kind, clen);
+                if (!BuildCanonicalPathForOrig(orig_path, kind, canonical_buf, sizeof(canonical_buf), clen)) {
+                    const char* fallback = CanonicalPathForKind(kind, clen);
+                    if (clen < sizeof(canonical_buf)) {
+                        std::memcpy(canonical_buf, fallback, clen);
+                    } else {
+                        clen = 0;
+                    }
+                }
                 const std::size_t copy_n = clen < bufsiz ? clen : bufsiz;
-                std::memcpy(buf, canonical, copy_n);
+                std::memcpy(buf, canonical_buf, copy_n);
                 if (copy_n < ulen) std::memset(buf + copy_n, 0, ulen - copy_n);
                 return static_cast<long>(copy_n);
             }
