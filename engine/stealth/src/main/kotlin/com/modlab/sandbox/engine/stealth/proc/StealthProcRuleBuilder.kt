@@ -94,6 +94,14 @@ object StealthProcRuleBuilder {
             dataDir to guestStandardDataDir,
         ) + hostPathRewrites
 
+        // Host install code (engine APK/libs) is rewritten in maps/mountinfo content so guest
+        // mappings keep a coherent, hole-free file name. fd readlink is a different surface: a
+        // guest that verifies an open fd's backing certificate must only see fds that really
+        // reference the guest APK. Attributing the host engine APK fd to the guest APK path
+        // creates a false match backed by the wrong certificate, so host install paths stay
+        // out of readlink and only host data-dir fds are relocated.
+        val hostDataReadlinkRewrites = buildHostDataDirRewrites(hostPackageName, guestStandardDataDir)
+
         val baseReadlinkRewrites = listOf(
             dataDir to guestStandardDataDir,
             deDataDir to guestStandardDeDataDir,
@@ -101,7 +109,7 @@ object StealthProcRuleBuilder {
             externalObbDir to guestStandardExternalObbDir,
             appDir to effectiveVirtualCodeDir,
             nativeLibDir to virtualLibDir,
-        ) + hostPathRewrites
+        ) + hostDataReadlinkRewrites
 
         return StealthProcSpec(
             enabled = true,
@@ -114,11 +122,26 @@ object StealthProcRuleBuilder {
     }
 
     // The guest process also loads the host sandbox engine APK/libs. Those mappings are
-    // legitimate for the process, but maps/smaps/readlink would otherwise expose
+    // legitimate for the process, but maps/smaps would otherwise expose
     // `/data/app/.../com.modlab.sandbox...`. Rewrite host install/data paths to the guest
     // real install path in every proc surface. Applying this only to readlink leaves raw
     // maps lines to be removed by the host-package hide token, which creates executable-map
     // holes that APK/env scanners report as unknown exec items.
+
+    /**
+     * Data-directory aliases keep the sandbox database/socket fds from advertising the host
+     * package name while staying inside a guest-private path shape. Install code paths are
+     * intentionally excluded from readlink (see [build]).
+     */
+    private fun buildHostDataDirRewrites(
+        hostPackageName: String,
+        guestStandardDataDir: String,
+    ): List<Pair<String, String>> = buildList {
+        if (hostPackageName.isBlank()) return@buildList
+        add("/data/user/0/$hostPackageName" to guestStandardDataDir)
+        add("/data/data/$hostPackageName" to guestStandardDataDir)
+    }
+
     private fun buildHostPathRewrites(
         hostPackageName: String,
         guestStandardDataDir: String,

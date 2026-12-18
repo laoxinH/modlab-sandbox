@@ -119,7 +119,7 @@ class StealthProcRuleBuilderTest {
     }
 
     @Test
-    fun `build rewrites host install paths in maps as well as readlink`() {
+    fun `build rewrites host install paths in maps but keeps fd readlink on real backing files`() {
         val hostSource = "/data/app/~~host==/com.modlab.sandbox-host/base.apk"
         val hostNative = "/data/app/~~host==/com.modlab.sandbox-host/lib/arm64"
         val guestSource = "/data/app/~~guest==/com.coolapk.market-guest/base.apk"
@@ -149,8 +149,15 @@ class StealthProcRuleBuilderTest {
                 "/data/data/com.modlab.sandbox" to "/data/user/0/com.coolapk.market",
             ),
         )
-        assertTrue(spec.reverseReadlinkRewrites.contains(hostSource to guestSource))
-        assertTrue(spec.reverseReadlinkRewrites.contains(hostNative to guestNative))
+        // Open host engine APK fds keep their real backing path: relocating them onto the guest
+        // APK makes certificate checks read the host signature under the guest file name.
+        assertFalse(spec.reverseReadlinkRewrites.contains(hostSource to guestSource))
+        assertFalse(spec.reverseReadlinkRewrites.contains(hostNative to guestNative))
+        assertTrue(
+            spec.reverseReadlinkRewrites.contains(
+                "/data/user/0/com.modlab.sandbox" to "/data/user/0/com.coolapk.market",
+            ),
+        )
     }
 
     @Test
