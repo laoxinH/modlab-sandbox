@@ -96,6 +96,26 @@ class HostInstalledAppScannerTest {
     }
 
     @Test
+    fun `scan flags newer host packages as updatable without downgrading equal or newer sandbox copies`() {
+        val apps = (
+            scanner.scan(
+                includeSystemApps = false,
+                installedSandboxPackages = setOf("ru.zdevs.zarchiver.pro", "io.github.vvb2060.keyattestation"),
+                installedSandboxVersionCodes = mapOf(
+                    "ru.zdevs.zarchiver.pro" to 900L,
+                    "io.github.vvb2060.keyattestation" to 184L,
+                ),
+            ) as AppResult.Success
+            ).data
+        val zarchiver = apps.first { it.packageName == "ru.zdevs.zarchiver.pro" }
+        val keyAttestation = apps.first { it.packageName == "io.github.vvb2060.keyattestation" }
+        assertTrue(zarchiver.hasUpdate)
+        assertEquals(900L, zarchiver.sandboxVersionCode)
+        assertFalse(keyAttestation.hasUpdate)
+        assertEquals(184L, keyAttestation.sandboxVersionCode)
+    }
+
+    @Test
     fun `resolvePackage rejects self-import and missing packages with structured EngineError Package`() {
         val selfErr = assertInstanceOf(AppResult.Failure::class.java, scanner.resolvePackage("com.modlab.sandbox"))
         val selfPkgErr = assertInstanceOf(EngineError.Package::class.java, selfErr.error)

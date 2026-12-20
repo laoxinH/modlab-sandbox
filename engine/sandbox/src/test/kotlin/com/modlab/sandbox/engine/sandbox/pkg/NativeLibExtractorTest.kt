@@ -176,6 +176,115 @@ class NativeLibExtractorTest {
         assertEquals(0, extractor.hardenExtractedLibrariesReadOnly(outDir))
     }
 
+    @Test
+    fun `purge keeps a conflicting hook library required by a sibling DT_NEEDED`(@TempDir tempDir: File) {
+        val libDir = File(tempDir, "lib/arm64-v8a").apply { mkdirs() }
+        File(libDir, "libbili_core.so").writeBytes(buildElfNeedingLibrary("libbytehook.so"))
+        File(libDir, "libbytehook.so").writeBytes(byteArrayOf(2))
+        File(libDir, "libshadowhook.so").writeBytes(byteArrayOf(3))
+
+        val purged = extractor.purgeConflictingLibraries(libDir)
+
+        assertEquals(listOf("libshadowhook.so"), purged)
+        assertTrue(File(libDir, "libbytehook.so").isFile)
+        assertFalse(File(libDir, "libshadowhook.so").exists())
+    }
+
+    @Test
+    fun `extraction preserves a required hook library and purges the unreferenced one`(@TempDir tempDir: File) {
+        val apk = File(tempDir, "bili.apk")
+        createZip(
+            apk,
+            mapOf(
+                "lib/arm64-v8a/libbili_core.so" to buildElfNeedingLibrary("libbytehook.so"),
+                "lib/arm64-v8a/libbytehook.so" to buildMinimalArm64Elf(pageAlign = 16_384L),
+                "lib/arm64-v8a/libshadowhook.so" to buildMinimalArm64Elf(pageAlign = 16_384L),
+                "lib/arm64-v8a/libijk.so" to buildMinimalArm64Elf(pageAlign = 16_384L),
+            ),
+        )
+        val outDir = File(tempDir, "lib/arm64-v8a")
+
+        val result = extractor.extractArm64Libraries(listOf(apk), outDir, "tv.danmaku.bili")
+        val extraction = assertInstanceOf(AppResult.Success::class.java, result).data as NativeLibExtractionResult
+
+        assertEquals(
+            listOf("libbili_core.so", "libbytehook.so", "libijk.so"),
+            extraction.extractedFiles.map { it.name }.sorted(),
+        )
+        assertEquals(listOf("libshadowhook.so"), extraction.skippedConflictingLibraries)
+        assertTrue(File(outDir, "libbytehook.so").isFile)
+        assertFalse(File(outDir, "libshadowhook.so").exists())
+    }
+
+    @Test
+    fun `hydrate repair restores a purged hook library required by an existing guest library`(@TempDir tempDir: File) {
+        val libDir = File(tempDir, "lib/arm64-v8a").apply { mkdirs() }
+        File(libDir, "libbili_core.so").writeBytes(buildElfNeedingLibrary("libbytehook.so"))
+        val apk = File(tempDir, "bili.apk")
+        createZip(
+            apk,
+            mapOf("lib/arm64-v8a/libbytehook.so" to buildMinimalArm64Elf(pageAlign = 16_384L)),
+        )
+
+        val restored = extractor.ensureRequiredConflictingLibraries(listOf(apk), libDir)
+
+        assertEquals(listOf("libbytehook.so"), restored)
+        assertTrue(File(libDir, "libbytehook.so").isFile)
+    }
+
+    @Test
+    fun `hydrate repair follows transitive hook dependencies`(@TempDir tempDir: File) {
+        val libDir = File(tempDir, "lib/arm64-v8a").apply { mkdirs() }
+        File(libDir, "libbili_core.so").writeBytes(buildElfNeedingLibrary("libbytehook.so"))
+        val apk = File(tempDir, "bili.apk")
+        createZip(
+            apk,
+            mapOf(
+                "lib/arm64-v8a/libbytehook.so" to buildElfNeedingLibrary("libshadowhook.so"),
+                "lib/arm64-v8a/libshadowhook.so" to buildMinimalArm64Elf(pageAlign = 16_384L),
+            ),
+        )
+
+        val restored = extractor.ensureRequiredConflictingLibraries(listOf(apk), libDir)
+
+        assertEquals(listOf("libbytehook.so", "libshadowhook.so"), restored)
+        assertTrue(File(libDir, "libbytehook.so").isFile)
+        assertTrue(File(libDir, "libshadowhook.so").isFile)
+    }
+
+    @Test
+    fun `purge keeps hook library required only by an external downloaded plugin`(@TempDir tempDir: File) {
+        val libDir = File(tempDir, "lib/arm64-v8a").apply { mkdirs() }
+        File(libDir, "libbytehook.so").writeBytes(byteArrayOf(2))
+        File(libDir, "libshadowhook.so").writeBytes(byteArrayOf(3))
+        val pluginLibDir = File(tempDir, "data/files/pangle_p/com.byted.live.lite/version-1/lib").apply { mkdirs() }
+        File(pluginLibDir, "libv_repair.so").writeBytes(buildElfNeedingLibrary("libbytehook.so"))
+
+        val purged = extractor.purgeConflictingLibraries(libDir, listOf(File(tempDir, "data")))
+
+        assertEquals(listOf("libshadowhook.so"), purged)
+        assertTrue(File(libDir, "libbytehook.so").isFile)
+        assertFalse(File(libDir, "libshadowhook.so").exists())
+    }
+
+    @Test
+    fun `hydrate repair adopts a hook library shipped beside an external plugin`(@TempDir tempDir: File) {
+        val libDir = File(tempDir, "lib/arm64-v8a").apply { mkdirs() }
+        val pluginLibDir = File(tempDir, "data/files/pangle_p/com.byted.live.lite/version-1/lib").apply { mkdirs() }
+        File(pluginLibDir, "libv_repair.so").writeBytes(buildElfNeedingLibrary("libbytehook.so"))
+        File(pluginLibDir, "libbytehook.so").writeBytes(buildMinimalArm64Elf(pageAlign = 16_384L))
+
+        val restored = extractor.ensureRequiredConflictingLibraries(
+            apkFiles = emptyList(),
+            libDir = libDir,
+            externalDependencyRoots = listOf(File(tempDir, "data")),
+        )
+
+        assertEquals(listOf("libbytehook.so"), restored)
+        assertTrue(File(libDir, "libbytehook.so").isFile)
+        assertFalse(File(libDir, "libbytehook.so").canWrite())
+    }
+
     private fun createZip(dest: File, entries: Map<String, ByteArray>) {
         ZipOutputStream(dest.outputStream()).use { zos ->
             entries.forEach { (name, bytes) ->

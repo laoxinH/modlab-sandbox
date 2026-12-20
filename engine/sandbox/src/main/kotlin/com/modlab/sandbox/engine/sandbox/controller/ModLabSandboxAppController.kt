@@ -148,14 +148,15 @@ class ModLabSandboxAppController @Inject constructor(
         if (userError != null) return@withContext AppResult.Failure(userError)
 
         val installedResult = persistence.observeApps(userId).first()
-        val installedPackages = (installedResult as? AppResult.Success)
-            ?.data
-            ?.map { it.packageName }
-            ?.toSet()
-            .orEmpty()
+        val installedApps = (installedResult as? AppResult.Success)?.data.orEmpty()
+        val installedPackages = installedApps.map { it.packageName }.toSet()
+        val installedVersions = installedApps
+            .groupBy { it.packageName }
+            .mapValues { (_, apps) -> apps.maxOf { it.versionCode } }
         hostAppScanner.scan(
             includeSystemApps = includeSystemApps,
             installedSandboxPackages = installedPackages,
+            installedSandboxVersionCodes = installedVersions,
         )
     }
 

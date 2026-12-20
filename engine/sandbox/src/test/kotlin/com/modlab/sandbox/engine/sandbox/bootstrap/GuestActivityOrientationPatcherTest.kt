@@ -11,6 +11,7 @@ import com.modlab.sandbox.engine.sandbox.process.StubComponentNames
 import com.modlab.sandbox.engine.sandbox.process.StubIntentEnvelope
 import com.modlab.sandbox.engine.sandbox.process.StubIntentRewriter
 import com.modlab.sandbox.engine.sandbox.process.UnwrappedStubIntent
+import com.modlab.sandbox.engine.sandbox.process.activityLaneForTarget
 import io.mockk.mockk
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -49,7 +50,10 @@ class GuestActivityOrientationPatcherTest {
             )
             assertInstanceOf(AppResult.Success::class.java, result)
             assertEquals(
-                StubComponentNames.stubLandscapeActivityClassName(index),
+                StubComponentNames.stubLandscapeActivityClassName(
+                    index,
+                    StubComponentNames.activityLaneForTarget("com.example.game.MainActivity"),
+                ),
                 carrier.lastEnvelope?.stubClassName,
             )
         }
@@ -68,7 +72,13 @@ class GuestActivityOrientationPatcherTest {
             isTranslucent = true,
             screenOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE,
         )
-        assertEquals(StubComponentNames.stubTranslucentActivityClassName(2), carrier.lastEnvelope?.stubClassName)
+        assertEquals(
+            StubComponentNames.stubTranslucentActivityClassName(
+                2,
+                StubComponentNames.activityLaneForTarget("com.example.game.OverlayDialog"),
+            ),
+            carrier.lastEnvelope?.stubClassName,
+        )
 
         rewriter.rewriteActivityIntent(
             targetIntent = mockk(relaxed = true),
@@ -78,7 +88,13 @@ class GuestActivityOrientationPatcherTest {
             isTranslucent = false,
             screenOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT,
         )
-        assertEquals(StubComponentNames.stubActivityClassName(2), carrier.lastEnvelope?.stubClassName)
+        assertEquals(
+            StubComponentNames.stubActivityClassName(
+                2,
+                StubComponentNames.activityLaneForTarget("com.example.app.PortraitActivity"),
+            ),
+            carrier.lastEnvelope?.stubClassName,
+        )
     }
 
     @Test

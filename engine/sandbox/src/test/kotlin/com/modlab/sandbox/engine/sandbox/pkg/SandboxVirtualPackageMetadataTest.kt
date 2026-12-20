@@ -47,6 +47,26 @@ class SandboxVirtualPackageMetadataTest {
         assertTrue(providerInfo.multiprocess)
     }
 
+    @Test
+    fun `activity without an explicit theme inherits the application theme`() {
+        val store = VirtualPackageStore()
+        val delegate = SandboxVirtualPackageDelegate(
+            packageStore = store,
+            resolver = VirtualComponentResolver(store),
+            pathLayout = SandboxPathLayout("/data/user/0/com.modlab.sandbox/files/modlab_sandbox"),
+            hostUid = 10421,
+        )
+        val record = keyAttestationRecord()
+        val activity = record.components
+            .first { it.kind == VirtualComponentKind.ACTIVITY }
+            .copy(theme = 0)
+        val appInfo = delegate.toApplicationInfo(record)
+
+        val activityInfo = delegate.toActivityInfo(activity, appInfo)
+
+        assertEquals(appInfo.theme, activityInfo.theme)
+    }
+
     private fun keyAttestationRecord(): VirtualPackageRecord = VirtualPackageRecord(
         packageName = "io.github.vvb2060.keyattestation",
         label = "Key Attestation",

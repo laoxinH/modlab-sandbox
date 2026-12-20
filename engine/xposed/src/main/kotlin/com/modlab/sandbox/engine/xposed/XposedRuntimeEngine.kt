@@ -9,9 +9,11 @@ import com.modlab.sandbox.core.error.EngineError
 import com.modlab.sandbox.core.model.ModuleScope
 import com.modlab.sandbox.core.model.VirtualApp
 import dalvik.system.PathClassLoader
+import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedInterfaceWrapper
 import io.github.libxposed.api.XposedModuleInterface
 import java.io.File
+import java.lang.reflect.Executable
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
@@ -143,6 +145,27 @@ class XposedRuntimeEngine(
     }
 
     fun isInitialized(): Boolean = initialized.get()
+
+    /**
+     * Installs a framework-owned hook (not a user module) after [initialize]. Used for generic
+     * runtime plumbing such as translating guest-visible `librarySearchPath` values before
+     * `DexClassLoader` creates a linker namespace.
+     */
+    fun installFrameworkHook(
+        target: Executable,
+        id: String,
+        hooker: XposedInterface.Hooker,
+        priority: Int = XposedInterface.PRIORITY_DEFAULT,
+    ): XposedInterface.HookHandle {
+        check(initialized.get()) { "XposedRuntimeEngine must be initialized before installing framework hooks" }
+        val spec = HookRegistrationSpec(
+            modulePackage = FRAMEWORK_HOOK_PACKAGE,
+            priority = priority,
+            exceptionMode = XposedInterface.ExceptionMode.DEFAULT,
+            id = id,
+        )
+        return dispatcher.registerHook(target, spec, hooker)
+    }
 
     /**
      * Pure-Kotlin fast-path check for whether any enabled module matches `(targetPackageName, userId)`
@@ -382,6 +405,7 @@ class XposedRuntimeEngine(
     }
 
     companion object {
+        const val FRAMEWORK_HOOK_PACKAGE = "com.modlab.sandbox.engine.xposed.framework"
         private val NO_OP_LEGACY_LOG_SINK: XposedLogSink = XposedLogSink { _, _, _, _ -> }
     }
 }

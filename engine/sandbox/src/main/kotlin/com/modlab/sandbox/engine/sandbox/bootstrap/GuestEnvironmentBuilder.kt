@@ -116,7 +116,23 @@ class DefaultGuestEnvironmentBuilder(
         }
         request.realInstallNativeLibDir
             .takeIf { it.isNotBlank() && File(it).isDirectory }
+            ?.takeIf(::containsNativeLibraries)
             ?.let { dir -> appInfo.nativeLibraryDir = dir }
+        val realNativeLibDir = request.realInstallNativeLibDir
+            .takeIf { it.isNotBlank() && File(it).isDirectory }
+        if (realNativeLibDir != null && !containsNativeLibraries(realNativeLibDir) &&
+            containsNativeLibraries(appInfo.nativeLibraryDir.orEmpty())
+        ) {
+            logger.i(
+                TAG,
+                "Real install native lib dir has no .so; keeping guest lib dir",
+                mapOf(
+                    "packageName" to appInfo.packageName,
+                    "realNativeLibDir" to realNativeLibDir,
+                    "guestNativeLibDir" to appInfo.nativeLibraryDir.orEmpty(),
+                ),
+            )
+        }
     }
 
     private fun tryBuildWithAospLoadedApk(
@@ -132,12 +148,11 @@ class DefaultGuestEnvironmentBuilder(
         )
         if (regResult is AppResult.Failure) return regResult
 
-        // For installed packages, [appInfo.nativeLibraryDir] may already point at the real
-        // `/data/app/.../lib/arm64` install directory. Keeping the sandbox-extracted lib
-        // directory here mixes a stale staged APK's native libraries with the real package's
-        // dex classes, which crashes Pangle and other SDKs on JNI registration. Use the
-        // effective ApplicationInfo path so LoadedApk resolves APK-embedded libs consistently.
-        val effectiveNativeLibDir = appInfo.nativeLibraryDir?.takeIf { it.isNotBlank() } ?: record.nativeLibDir
+        // Feed the linker/classloader a directory that actually contains `.so` files.
+        // Stealth-visible ApplicationInfo paths may be virtual; Android 17 refuses to
+        // resolve DT_NEEDED dependencies from those virtual paths when the real install
+        // native directory is empty (`extractNativeLibs=false`).
+        val effectiveNativeLibDir = resolveRuntimeNativeLibDir(request, appInfo)
         val clResult = frameworkBridge.resolveLoadedApkClassLoader(loadedApk, effectiveNativeLibDir)
         val classLoader = (clResult as? AppResult.Success)?.data ?: return null
         Thread.currentThread().contextClassLoader = classLoader
@@ -180,7 +195,7 @@ class DefaultGuestEnvironmentBuilder(
         }
         val dexPath = (baseDexEntries + sharedLibraryJars).distinct().joinToString(separator = File.pathSeparator)
         val parentLoader = hostContext.classLoader?.parent ?: ClassLoader.getSystemClassLoader()
-        val effectiveNativeLibDir = appInfo.nativeLibraryDir?.takeIf { it.isNotBlank() } ?: record.nativeLibDir
+        val effectiveNativeLibDir = resolveRuntimeNativeLibDir(request, appInfo)
         val baseClassLoader = frameworkBridge.createClassLoader(dexPath, effectiveNativeLibDir, parentLoader)
 
         val loadedApk = if (existingLoadedApk != null) {
@@ -281,6 +296,32 @@ class DefaultGuestEnvironmentBuilder(
             }
         }
     }
+
+    /**
+     * Resolves the directory used by the linker/classloader, as opposed to the
+     * `ApplicationInfo.nativeLibraryDir` string exposed to the guest. Stealth code-path
+     * spoofing intentionally exposes a virtual `/data/app/~~.../lib/arm64` path; feeding
+     * that virtual path into the linker namespace makes dependency resolution fail on
+     * Android 17 when the real install `lib/arm64` is empty (`extractNativeLibs=false`).
+     * Prefer a real directory that actually contains `.so` files, then the sandbox
+     * extraction directory, and only then the visible path.
+     */
+    private fun resolveRuntimeNativeLibDir(request: GuestBootstrapRequest, appInfo: ApplicationInfo): String {
+        // The package record's `nativeLibDir` is the sandbox extraction directory populated at
+        // install time (fresh install extraction or clone hardlinking). Trust it directly: the
+        // stealth view may redirect `File.exists/listFiles` for `/data/app/...` and host-data
+        // paths, so filesystem probing here can report a virtual path as valid.
+        val recordNativeLibDir = request.packageRecord.nativeLibDir.takeIf { it.isNotBlank() }
+        if (recordNativeLibDir != null) return recordNativeLibDir
+        val realNativeLibDir = request.realInstallNativeLibDir
+            .takeIf { it.isNotBlank() && File(it).isDirectory && containsNativeLibraries(it) }
+        if (realNativeLibDir != null) return realNativeLibDir
+        return appInfo.nativeLibraryDir?.takeIf { it.isNotBlank() } ?: request.packageRecord.nativeLibDir
+    }
+
+    private fun containsNativeLibraries(dirPath: String): Boolean = runCatching {
+        File(dirPath).listFiles()?.any { file -> file.isFile && file.name.endsWith(".so") } == true
+    }.getOrDefault(false)
 
     companion object {
         private const val TAG = "ModLab:GuestEnvBuilder"

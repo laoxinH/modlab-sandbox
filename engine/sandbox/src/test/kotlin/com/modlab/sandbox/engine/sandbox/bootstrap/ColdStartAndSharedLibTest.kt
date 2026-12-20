@@ -180,6 +180,57 @@ class ColdStartAndSharedLibTest {
         assertEquals(listOf(true), dumpableCalls)
     }
 
+    @Test
+    fun `DefaultGuestEnvironmentBuilder feeds package record native lib dir to classloader under stealth`() {
+        val store = VirtualPackageStore()
+        val resolver = VirtualComponentResolver(store)
+        val hostContext = mockk<Context>(relaxed = true)
+        every { hostContext.packageName } returns "com.modlab.sandbox"
+        every { hostContext.classLoader } returns javaClass.classLoader
+
+        val capturedNativeLibDirs = mutableListOf<String>()
+        val fakeBridge = object : GuestFrameworkBridge {
+            override fun createClassLoader(dexPath: String, nativeLibDir: String, parent: ClassLoader): ClassLoader {
+                capturedNativeLibDirs.add(nativeLibDir)
+                return parent
+            }
+
+            override fun createLoadedApk(applicationInfo: ApplicationInfo, classLoader: ClassLoader): AppResult<Any?> =
+                AppResult.Success(null)
+
+            override fun createIsolatedContext(loadedApk: Any?, hostContext: Context): AppResult<Context> =
+                AppResult.Success(hostContext)
+        }
+        val stateBinder = mockk<ActivityThreadStateBinder>(relaxed = true)
+        every { stateBinder.clearHostApplicationState() } returns AppResult.Success(Unit)
+        every { stateBinder.bindLoadedApkState(any(), any(), any(), any(), any()) } returns AppResult.Success(Unit)
+
+        val record = sampleRecord(flags = 0)
+        val builder = DefaultGuestEnvironmentBuilder(
+            hostContext = hostContext,
+            packageStore = store,
+            componentResolver = resolver,
+            frameworkBridge = fakeBridge,
+            stateBinder = stateBinder,
+        )
+        val result = builder.buildEnvironment(
+            GuestBootstrapRequest(
+                slotIndex = 0,
+                sandboxRoot = tempDir.absolutePath,
+                hostPackageName = "com.modlab.sandbox",
+                hostUid = 10426,
+                hostPid = 1000,
+                packageRecord = record,
+                stealthPolicy = StealthPolicy(enabled = true),
+            ),
+        )
+
+        assertTrue(result is AppResult.Success)
+        // Stealth rewrites ApplicationInfo.nativeLibraryDir to a virtual /data/app path.
+        // The linker must still receive the real sandbox extraction directory.
+        assertEquals(record.nativeLibDir, capturedNativeLibDirs.single())
+    }
+
     private fun sampleRecord(flags: Int): VirtualPackageRecord = VirtualPackageRecord(
         packageName = "com.example.guest",
         label = "Guest",

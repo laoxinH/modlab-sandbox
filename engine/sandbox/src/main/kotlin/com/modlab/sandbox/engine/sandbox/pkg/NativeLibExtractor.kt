@@ -32,6 +32,7 @@ class NativeLibExtractor {
         apkFiles: List<File>,
         outputDir: File,
         packageName: String,
+        externalDependencyRoots: List<File> = emptyList(),
     ): AppResult<NativeLibExtractionResult> {
         if (apkFiles.isEmpty()) {
             return AppResult.Failure(
@@ -43,7 +44,7 @@ class NativeLibExtractor {
             )
         }
         return try {
-            performExtraction(apkFiles, outputDir, packageName)
+            performExtraction(apkFiles, outputDir, packageName, externalDependencyRoots)
         } catch (ex: IOException) {
             AppResult.Failure(
                 EngineError.Package(
@@ -106,6 +107,7 @@ class NativeLibExtractor {
         apkFiles: List<File>,
         outputDir: File,
         packageName: String,
+        externalDependencyRoots: List<File>,
     ): AppResult<NativeLibExtractionResult> {
         val state = ExtractionAccumulator()
         for (apk in apkFiles) {
@@ -122,11 +124,16 @@ class NativeLibExtractor {
                 ),
             )
         } else {
+            val purged = purgeConflictingLibraries(outputDir, externalDependencyRoots)
+            state.skippedConflicting.addAll(purged)
+            val surviving = state.extracted.filter { it.isFile }
+            val survivingNames = surviving.mapTo(HashSet()) { it.name }
+            val unaligned = state.unaligned.filter { it in survivingNames }.sorted()
             AppResult.Success(
                 NativeLibExtractionResult(
-                    extractedFiles = state.extracted,
-                    all16KbAligned = state.unaligned.isEmpty(),
-                    unalignedLibraries = state.unaligned.sorted(),
+                    extractedFiles = surviving,
+                    all16KbAligned = unaligned.isEmpty(),
+                    unalignedLibraries = unaligned,
                     skippedConflictingLibraries = state.skippedConflicting.sorted(),
                 ),
             )
@@ -138,11 +145,12 @@ class NativeLibExtractor {
      * (e.g. `libshadowhook.so`, `libbytehook.so`) so guests cannot load a duplicate hook engine
      * and trigger `SIGTRAP` by double-hooking `linker64`.
      */
-    fun purgeConflictingLibraries(libDir: File): List<String> {
+    fun purgeConflictingLibraries(libDir: File, externalDependencyRoots: List<File> = emptyList()): List<String> {
         if (!libDir.isDirectory) return emptyList()
+        val required = requiredLibraryNames(libDir, scanExternalDependencyLibraries(externalDependencyRoots))
         return CONFLICTING_HOST_HOOK_LIBS.mapNotNull { soName ->
             val file = File(libDir, soName)
-            if (file.isFile) {
+            if (file.isFile && soName !in required) {
                 file.setWritable(true)
                 if (file.delete()) soName else null
             } else {
@@ -150,6 +158,153 @@ class NativeLibExtractor {
             }
         }.sorted()
     }
+
+    /**
+     * Re-extracts a conflicting hook library that a surviving guest library declares via
+     * `DT_NEEDED` but that was purged by an older build. Existing installs self-heal on hydrate
+     * without requiring a full package reinstall.
+     */
+    fun ensureRequiredConflictingLibraries(
+        apkFiles: List<File>,
+        libDir: File,
+        externalDependencyRoots: List<File> = emptyList(),
+    ): List<String> {
+        if (!libDir.isDirectory) return emptyList()
+        val external = scanExternalDependencyLibraries(externalDependencyRoots)
+        val readableApks = apkFiles.filter { it.isFile && it.canRead() }
+        if (readableApks.isEmpty() && external.libraryFiles.isEmpty()) return emptyList()
+
+        val restored = LinkedHashSet<String>()
+        adoptExternalConflictingLibraries(libDir, external, restored)
+        if (readableApks.isNotEmpty()) {
+            restoreConflictingLibrariesFromApks(readableApks, libDir, external, restored)
+        }
+        return restored.sorted()
+    }
+
+    private fun adoptExternalConflictingLibraries(
+        libDir: File,
+        external: ExternalDependencyScan,
+        restored: MutableSet<String>,
+    ) {
+        // Downloaded SDK plugins keep their own hook libraries next to their JNI libs, but the
+        // linker namespace only searches the guest native lib dir. Adopt an external copy before
+        // falling back to APK extraction so `libv_repair.so -> libbytehook.so` resolves.
+        requiredLibraryNames(libDir, external)
+            .filter { it in CONFLICTING_HOST_HOOK_LIBS }
+            .forEach { soName ->
+                val outFile = File(libDir, soName)
+                val source = external.libraryFiles[soName]
+                if (!outFile.isFile && source != null) {
+                    runCatching {
+                        source.copyTo(outFile, overwrite = true)
+                        hardenReadOnlyLibraryFile(outFile)
+                        restored.add(soName)
+                    }
+                }
+            }
+    }
+
+    private fun restoreConflictingLibrariesFromApks(
+        readableApks: List<File>,
+        libDir: File,
+        external: ExternalDependencyScan,
+        restored: MutableSet<String>,
+    ) {
+        var pass = 0
+        var keepSearching = true
+        while (keepSearching && pass++ < MAX_REPAIR_PASSES) {
+            val missing = requiredLibraryNames(libDir, external)
+                .filter { it in CONFLICTING_HOST_HOOK_LIBS && !File(libDir, it).isFile && it !in restored }
+            val restoredThisPass = if (missing.isEmpty()) {
+                0
+            } else {
+                readableApks.sumOf { apk -> extractMissingLibrariesFromApk(apk, libDir, missing, restored) }
+            }
+            keepSearching = restoredThisPass > 0
+        }
+    }
+
+    private fun extractMissingLibrariesFromApk(
+        apk: File,
+        libDir: File,
+        missing: List<String>,
+        restored: MutableSet<String>,
+    ): Int {
+        var count = 0
+        ZipFile(apk).use { zip ->
+            missing.forEach { soName ->
+                if (extractLibraryFromZipIfPresent(zip, libDir, soName, restored)) {
+                    count++
+                }
+            }
+        }
+        return count
+    }
+
+    private fun extractLibraryFromZipIfPresent(
+        zip: ZipFile,
+        libDir: File,
+        soName: String,
+        restored: MutableSet<String>,
+    ): Boolean {
+        if (soName in restored) return false
+        val entry = zip.getEntry("$ARM64_LIB_PREFIX$soName") ?: return false
+        val outFile = File(libDir, soName)
+        outFile.setWritable(true)
+        zip.getInputStream(entry).use { input ->
+            outFile.outputStream().use { output -> input.copyTo(output) }
+        }
+        hardenReadOnlyLibraryFile(outFile)
+        restored.add(soName)
+        return true
+    }
+
+    private fun requiredLibraryNames(
+        libDir: File,
+        external: ExternalDependencyScan = ExternalDependencyScan.EMPTY,
+    ): Set<String> {
+        val required = libDir.listFiles { file -> file.isFile && file.name.endsWith(".so") }
+            ?.toList()
+            ?.flatMapTo(HashSet()) { soFile -> ElfDynamicDependencyReader.readNeededLibraries(soFile) }
+            .orEmpty()
+        return required + external.requiredLibraries
+    }
+
+    internal data class ExternalDependencyScan(
+        val requiredLibraries: Set<String> = emptySet(),
+        val libraryFiles: Map<String, File> = emptyMap(),
+    ) {
+        companion object {
+            val EMPTY = ExternalDependencyScan()
+        }
+    }
+
+    /**
+     * Scans guest-writable directories for downloaded SDK plugin libraries. Their `DT_NEEDED`
+     * entries are not visible from the APK-extracted lib dir, but the guest linker namespace still
+     * resolves them against that dir.
+     */
+    internal fun scanExternalDependencyLibraries(roots: List<File>): ExternalDependencyScan {
+        if (roots.isEmpty()) return ExternalDependencyScan.EMPTY
+        val required = HashSet<String>()
+        val files = HashMap<String, File>()
+        var scanned = 0
+        roots.forEach { root ->
+            if (!root.isDirectory) return@forEach
+            for (soFile in root.walkTopDown().onEnter { dir -> !shouldSkipDirectory(dir) }) {
+                if (scanned >= MAX_EXTERNAL_SO_SCAN) return@forEach
+                if (!soFile.isFile || !soFile.name.endsWith(".so")) continue
+                scanned++
+                files.putIfAbsent(soFile.name, soFile)
+                required.addAll(ElfDynamicDependencyReader.readNeededLibraries(soFile))
+            }
+        }
+        return ExternalDependencyScan(requiredLibraries = required, libraryFiles = files)
+    }
+
+    private fun shouldSkipDirectory(dir: File): Boolean =
+        dir.name.startsWith(".") || dir.name.equals("oat", ignoreCase = true)
 
     /**
      * Hardens previously extracted `.so` files in [libDir] to read-only (`r-x`, non-writable) so
@@ -207,15 +362,6 @@ class NativeLibExtractor {
         if (soName.isEmpty() || soName.contains('/') || soName.contains("..")) return
 
         state.foundArm64 = true
-        if (soName in CONFLICTING_HOST_HOOK_LIBS) {
-            state.skippedConflicting.add(soName)
-            val existing = File(outputDir, soName)
-            if (existing.isFile) {
-                existing.setWritable(true)
-                existing.delete()
-            }
-            return
-        }
         outputDir.mkdirs()
         val outFile = File(outputDir, soName)
         if (outFile.exists()) {
@@ -365,6 +511,7 @@ class NativeLibExtractor {
 
     companion object {
         const val PAGE_SIZE_16KB = 16_384L
+        private const val MAX_REPAIR_PASSES = 4
 
         internal fun hardenReadOnlyLibraryFile(file: File) {
             file.setReadable(true, false)
@@ -404,5 +551,6 @@ class NativeLibExtractor {
         private const val USHORT_MASK = 0xFFFF
         private const val MAX_PHDR_TABLE_BYTES = 1_048_576L
         private const val SKIP_BUFFER_SIZE = 4096
+        private const val MAX_EXTERNAL_SO_SCAN = 4096
     }
 }

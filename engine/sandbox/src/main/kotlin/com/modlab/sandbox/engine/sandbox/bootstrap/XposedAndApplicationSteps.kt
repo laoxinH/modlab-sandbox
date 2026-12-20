@@ -4,6 +4,8 @@ import android.app.Application
 import android.content.Context
 import android.content.pm.ProviderInfo
 import android.os.Bundle
+import com.modlab.sandbox.core.common.logging.ModLabLogger
+import com.modlab.sandbox.core.common.logging.NoOpModLabLogger
 import com.modlab.sandbox.core.common.reflection.HiddenApiReflector
 import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.core.error.EngineError
@@ -18,10 +20,13 @@ import com.modlab.sandbox.engine.xposed.XposedRuntimeEngine
 /**
  * Step 5 implementation: initializes LSPlant and loads scoped `libxposed API 102` modules.
  */
+private const val TAG_XPOSED_BOOTSTRAP = "XposedBootstrap"
+
 class DefaultXposedBootstrapStep(
     private val xposedRuntimeEngine: XposedRuntimeEngine,
     private val assetPreparer: ModuleRuntimeAssetPreparer = ModuleRuntimeAssetPreparer(),
     private val onAfterModuleLoad: () -> Unit = {},
+    private val logger: ModLabLogger = NoOpModLabLogger,
 ) : XposedBootstrapStep {
     override fun initializeAndLoadModules(
         request: GuestBootstrapRequest,
@@ -34,18 +39,37 @@ class DefaultXposedBootstrapStep(
             userId = request.packageRecord.userId,
         )
         if (request.stealthPolicy.isLazyXposedActive && !hasMatchingModules) {
-            return AppResult.Success(
-                ModuleLoadReport(
-                    loadedModulePackages = emptyList(),
-                    failures = emptyList(),
-                    lazySkipped = true,
-                ),
+            val needsLinkerPathHook = GuestDexClassLoaderPathHook.hasExternalLibraries(
+                sandboxRoot = request.sandboxRoot,
+                packageName = request.packageRecord.packageName,
+                userId = request.packageRecord.userId,
+            )
+            if (!needsLinkerPathHook) {
+                return AppResult.Success(
+                    ModuleLoadReport(
+                        loadedModulePackages = emptyList(),
+                        failures = emptyList(),
+                        lazySkipped = true,
+                    ),
+                )
+            }
+            logger.i(
+                TAG_XPOSED_BOOTSTRAP,
+                "Lazy Xposed overridden for linker path hook",
+                mapOf("packageName" to request.packageRecord.packageName),
             )
         }
         return when (val initResult = xposedRuntimeEngine.initialize()) {
             is AppResult.Failure -> initResult
 
             is AppResult.Success -> {
+                GuestDexClassLoaderPathHook.install(
+                    engine = xposedRuntimeEngine,
+                    sandboxRoot = request.sandboxRoot,
+                    packageName = request.packageRecord.packageName,
+                    userId = request.packageRecord.userId,
+                    logger = logger,
+                )
                 // libxposed API 102 dispatches onPackageReady once the ready ClassLoader is built
                 // and BEFORE Application.attach / onCreate so modules hooking attachBaseContext work.
                 val loadResult = xposedRuntimeEngine.loadModulesForTarget(
@@ -112,6 +136,7 @@ class DefaultGuestApplicationLauncher(
     private val webViewSuffixSetter: (String) -> Unit = { suffix ->
         runCatching { android.webkit.WebView.setDataDirectorySuffix(suffix) }
     },
+    private val logger: ModLabLogger = NoOpModLabLogger,
 ) : GuestApplicationLauncher {
     override fun launchApplication(
         request: GuestBootstrapRequest,
@@ -259,6 +284,11 @@ class DefaultGuestApplicationLauncher(
             application = application,
             hostPackageName = request.hostPackageName,
             hostUid = request.hostUid,
+            reflector = reflector,
+        )
+        GuestActivityResourcesPatcher.installActivityResourcesPatcher(
+            application = application,
+            logger = logger,
             reflector = reflector,
         )
         GuestActivityOrientationPatcher.installOrientationSync(

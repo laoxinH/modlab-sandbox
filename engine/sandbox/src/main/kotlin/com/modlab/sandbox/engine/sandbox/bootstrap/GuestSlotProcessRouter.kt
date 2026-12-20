@@ -24,6 +24,7 @@ import com.modlab.sandbox.engine.sandbox.process.ProcessSlotPool
 import com.modlab.sandbox.engine.sandbox.process.StubComponentNames
 import com.modlab.sandbox.engine.sandbox.process.StubIntentRewriter
 import com.modlab.sandbox.engine.sandbox.process.StubProviderUriCodec
+import com.modlab.sandbox.engine.sandbox.process.activityLaneForTarget
 import com.modlab.sandbox.engine.sandbox.stub.StubRuntimeHooks
 import java.util.concurrent.ConcurrentHashMap
 
@@ -247,9 +248,16 @@ internal class GuestSlotProcessRouter(
             userId = request.packageRecord.userId,
         )
         val active = GuestContextIdentityPatcher.activeGuestActivity
-        val stripOuterSingleTop = targetSlot == request.slotIndex &&
+        val differentGuestActivity = targetSlot == request.slotIndex &&
             active != null &&
             (active.first != resolved.packageName || active.second != resolved.className)
+        val sameLane = differentGuestActivity &&
+            StubComponentNames.activityLaneForTarget(active.second) ==
+            StubComponentNames.activityLaneForTarget(resolved.className)
+        val stripOuterSingleTop = differentGuestActivity
+        // With distinct stub lanes the target activity has its own AMS component record, so
+        // REORDER_TO_FRONT can safely reuse it. Only strip when both classes share a lane.
+        val stripOuterReorderToFront = sameLane
         val stripOuterNewTask = shouldStripOuterNewTask(
             hasResultTo = hasResultTo,
             sameSlot = targetSlot == request.slotIndex,
@@ -264,6 +272,7 @@ internal class GuestSlotProcessRouter(
             isTranslucent = resolved.isTranslucent,
             screenOrientation = resolved.screenOrientation,
             stripOuterSingleTop = stripOuterSingleTop,
+            stripOuterReorderToFront = stripOuterReorderToFront,
             stripOuterNewTask = stripOuterNewTask,
         )
         return (rewritten as? AppResult.Success)?.data

@@ -11,10 +11,19 @@ object StubComponentNames {
     const val MIN_SLOT_INDEX = 0
     const val MAX_SLOT_INDEX = SLOT_COUNT - 1
 
+    /**
+     * Extra component identities per process slot. Lane 0 keeps the legacy nested classes
+     * (`StubActivity$PN`); lanes 1..N-1 use generated `StubLaneActivityP{N}L{lane}` classes.
+     */
+    const val LANE_COUNT = 4
+
     private const val STUB_PACKAGE = "com.modlab.sandbox.engine.sandbox.stub"
     private const val ACTIVITY_PREFIX = "$STUB_PACKAGE.StubActivity\$P"
     private const val LANDSCAPE_ACTIVITY_PREFIX = "$STUB_PACKAGE.StubLandscapeActivity\$P"
     private const val TRANSLUCENT_ACTIVITY_PREFIX = "$STUB_PACKAGE.StubTranslucentActivity\$P"
+    private const val LANE_ACTIVITY_PREFIX = "$STUB_PACKAGE.StubLaneActivityP"
+    private const val LANE_LANDSCAPE_PREFIX = "$STUB_PACKAGE.StubLaneLandscapeActivityP"
+    private const val LANE_TRANSLUCENT_PREFIX = "$STUB_PACKAGE.StubLaneTranslucentActivityP"
     private const val SERVICE_PREFIX = "$STUB_PACKAGE.StubService\$P"
     private const val JOB_SERVICE_PREFIX = "$STUB_PACKAGE.StubJobService\$P"
     private const val PROVIDER_PREFIX = "$STUB_PACKAGE.StubContentProvider\$P"
@@ -39,11 +48,14 @@ object StubComponentNames {
 
     fun fullProcessName(hostPackageName: String, slotIndex: Int): String = "$hostPackageName${processSuffix(slotIndex)}"
 
-    fun stubActivityClassName(slotIndex: Int): String = "$ACTIVITY_PREFIX$slotIndex"
+    fun stubActivityClassName(slotIndex: Int, laneIndex: Int = 0): String =
+        formatActivityClassName(ACTIVITY_PREFIX, LANE_ACTIVITY_PREFIX, slotIndex, laneIndex)
 
-    fun stubLandscapeActivityClassName(slotIndex: Int): String = "$LANDSCAPE_ACTIVITY_PREFIX$slotIndex"
+    fun stubLandscapeActivityClassName(slotIndex: Int, laneIndex: Int = 0): String =
+        formatActivityClassName(LANDSCAPE_ACTIVITY_PREFIX, LANE_LANDSCAPE_PREFIX, slotIndex, laneIndex)
 
-    fun stubTranslucentActivityClassName(slotIndex: Int): String = "$TRANSLUCENT_ACTIVITY_PREFIX$slotIndex"
+    fun stubTranslucentActivityClassName(slotIndex: Int, laneIndex: Int = 0): String =
+        formatActivityClassName(TRANSLUCENT_ACTIVITY_PREFIX, LANE_TRANSLUCENT_PREFIX, slotIndex, laneIndex)
 
     fun stubServiceClassName(slotIndex: Int): String = "$SERVICE_PREFIX$slotIndex"
 
@@ -63,9 +75,10 @@ object StubComponentNames {
             className.startsWith(SERVICE_PREFIX) -> className.removePrefix(SERVICE_PREFIX)
             className.startsWith(JOB_SERVICE_PREFIX) -> className.removePrefix(JOB_SERVICE_PREFIX)
             className.startsWith(PROVIDER_PREFIX) -> className.removePrefix(PROVIDER_PREFIX)
-            else -> return null
+            else -> null
         }
-        return raw.toIntOrNull()?.takeIf { isValidSlotIndex(it) && raw == it.toString() }
+        return parseLanePair(className)?.first
+            ?: raw?.toIntOrNull()?.takeIf { isValidSlotIndex(it) && raw == it.toString() }
     }
 
     fun parseActivitySlotIndexFromClassName(className: String?): Int? {
@@ -74,9 +87,10 @@ object StubComponentNames {
             className.startsWith(ACTIVITY_PREFIX) -> className.removePrefix(ACTIVITY_PREFIX)
             className.startsWith(LANDSCAPE_ACTIVITY_PREFIX) -> className.removePrefix(LANDSCAPE_ACTIVITY_PREFIX)
             className.startsWith(TRANSLUCENT_ACTIVITY_PREFIX) -> className.removePrefix(TRANSLUCENT_ACTIVITY_PREFIX)
-            else -> return null
+            else -> null
         }
-        return raw.toIntOrNull()?.takeIf { isValidSlotIndex(it) && raw == it.toString() }
+        return parseLanePair(className)?.first
+            ?: raw?.toIntOrNull()?.takeIf { isValidSlotIndex(it) && raw == it.toString() }
     }
 
     fun parseSlotIndexFromAuthority(authority: String): Int? {
@@ -87,4 +101,50 @@ object StubComponentNames {
     }
 
     const val CODE_INVALID_SLOT = "ENG_PROC_INVALID_SLOT"
+
+    internal val LEGACY_ACTIVITY_PREFIXES = listOf(
+        ACTIVITY_PREFIX,
+        LANDSCAPE_ACTIVITY_PREFIX,
+        TRANSLUCENT_ACTIVITY_PREFIX,
+    )
+
+    internal val LANE_PREFIXES = listOf(
+        LANE_ACTIVITY_PREFIX,
+        LANE_LANDSCAPE_PREFIX,
+        LANE_TRANSLUCENT_PREFIX,
+    )
+}
+
+/**
+ * Stable lane assignment for a guest Activity class. Reusing the same lane for the same
+ * guest class restores `singleTop` / `REORDER_TO_FRONT` identity across process restarts.
+ */
+fun StubComponentNames.activityLaneForTarget(className: String): Int =
+    if (className.isEmpty()) 0 else (className.hashCode() and 0x7fffffff) % StubComponentNames.LANE_COUNT
+
+fun StubComponentNames.parseActivityLaneFromClassName(className: String?): Int? {
+    if (className.isNullOrBlank()) return null
+    return parseLanePair(className)?.second
+        ?: 0.takeIf { StubComponentNames.LEGACY_ACTIVITY_PREFIXES.any { className.startsWith(it) } }
+}
+
+private fun formatActivityClassName(legacyPrefix: String, lanePrefix: String, slotIndex: Int, laneIndex: Int): String =
+    if (laneIndex <= 0) "$legacyPrefix$slotIndex" else "$lanePrefix${slotIndex}L$laneIndex"
+
+private fun parseLanePair(className: String): Pair<Int, Int>? {
+    val raw = StubComponentNames.LANE_PREFIXES
+        .firstOrNull { className.startsWith(it) }
+        ?.let { className.removePrefix(it) }
+        ?: return null
+    val parts = raw.split('L').takeIf { it.size == 2 } ?: return null
+    val slot = parts[0].toIntOrNull()
+    val lane = parts[1].toIntOrNull()
+    return if (slot != null && lane != null && raw == "${slot}L$lane") {
+        (slot to lane).takeIf {
+            StubComponentNames.isValidSlotIndex(slot) &&
+                lane in 1 until StubComponentNames.LANE_COUNT
+        }
+    } else {
+        null
+    }
 }

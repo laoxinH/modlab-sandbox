@@ -62,7 +62,10 @@ class StubIntentRewriterTest {
         assertEquals(3, unwrappedActivity.envelope.slotIndex)
         assertEquals(StubComponentType.ACTIVITY, unwrappedActivity.envelope.componentType)
         assertEquals(
-            "com.modlab.sandbox.engine.sandbox.stub.StubActivity\$P3",
+            StubComponentNames.stubActivityClassName(
+                3,
+                StubComponentNames.activityLaneForTarget("com.example.notes.EditorActivity"),
+            ),
             unwrappedActivity.envelope.stubClassName,
         )
         assertEquals("com.example.notes", unwrappedActivity.envelope.targetPackageName)
@@ -138,7 +141,10 @@ class StubIntentRewriterTest {
         val stubIntent = assertInstanceOf(AppResult.Success::class.java, translucentResult).data as Intent
         val unwrapped = (rewriter.unwrapStubIntent(stubIntent) as AppResult.Success).data
         assertEquals(
-            "com.modlab.sandbox.engine.sandbox.stub.StubTranslucentActivity\$P4",
+            StubComponentNames.stubTranslucentActivityClassName(
+                4,
+                StubComponentNames.activityLaneForTarget("com.bilibili.lib.accounts.LoginDialogActivity"),
+            ),
             unwrapped.envelope.stubClassName,
         )
         assertEquals(4, StubComponentNames.parseSlotIndexFromClassName(unwrapped.envelope.stubClassName))
@@ -187,5 +193,37 @@ class StubIntentRewriterTest {
         val actB = AndroidIntentCarrierBridge.buildActivityFilterAction(unwrapped.envelope)
         assertEquals("com.modlab.sandbox.stub.ACTIVITY:com.example.browser/com.example.browser.SplashActivity", actA)
         assertEquals("com.modlab.sandbox.stub.ACTIVITY:com.example.browser/com.example.browser.HomeActivity", actB)
+    }
+
+    @Test
+    fun `strips outer REORDER_TO_FRONT for a different guest activity in the same slot`() {
+        val carrier = FakeIntentCarrierBridge()
+        val rewriter = StubIntentRewriter(hostPackageName = "com.modlab.sandbox", carrier = carrier)
+        val guestIntent = mockk<Intent>(relaxed = true)
+        carrier.registerIntent(
+            intent = guestIntent,
+            pkg = "com.example.browser",
+            cls = "com.example.browser.MessageCenterActivity",
+            flags = Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_NO_ANIMATION,
+        )
+
+        val stripped = rewriter.rewriteActivityIntent(
+            targetIntent = guestIntent,
+            slotIndex = 0,
+            stripOuterReorderToFront = true,
+        )
+        val unwrapped = (rewriter.unwrapStubIntent((stripped as AppResult.Success).data) as AppResult.Success).data
+        assertEquals(Intent.FLAG_ACTIVITY_NO_ANIMATION, unwrapped.envelope.flags)
+
+        val kept = rewriter.rewriteActivityIntent(
+            targetIntent = guestIntent,
+            slotIndex = 0,
+            stripOuterReorderToFront = false,
+        )
+        val keptEnvelope = (rewriter.unwrapStubIntent((kept as AppResult.Success).data) as AppResult.Success).data
+        assertEquals(
+            Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_NO_ANIMATION,
+            keptEnvelope.envelope.flags,
+        )
     }
 }

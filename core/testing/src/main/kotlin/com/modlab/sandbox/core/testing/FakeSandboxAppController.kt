@@ -86,13 +86,18 @@ class FakeSandboxAppController(
     ): AppResult<List<HostInstalledApp>> {
         calls += RecordedAppCall(SandboxAppOperation.LIST_HOST_APPS, includeSystemApps.toString(), userId)
         errorInjector.consumeError(SandboxAppOperation.LIST_HOST_APPS)?.let { return AppResult.Failure(it) }
-        val installedPackages = appsState.value
+        val installedVersions = appsState.value
             .filter { it.userId == userId }
-            .map { it.packageName }
-            .toSet()
+            .groupBy { it.packageName }
+            .mapValues { (_, instances) -> instances.maxOf { it.versionCode } }
         val result = hostAppsState.value
             .filter { includeSystemApps || !it.isSystemApp }
-            .map { app -> app.copy(isAlreadyInSandbox = app.packageName in installedPackages) }
+            .map { app ->
+                app.copy(
+                    isAlreadyInSandbox = app.packageName in installedVersions,
+                    sandboxVersionCode = installedVersions[app.packageName],
+                )
+            }
             .sortedWith(compareBy<HostInstalledApp> { it.isAlreadyInSandbox }.thenBy { it.label.lowercase() })
         return AppResult.Success(result)
     }

@@ -76,10 +76,18 @@ class SandboxPackageInstaller(
     ): AppResult<VirtualPackageRecord> {
         provisionGuestDirectories(packageName, userId)
         val libDir = File(pathLayout.nativeLibDir(userId, packageName))
-        nativeLibExtractor.purgeConflictingLibraries(libDir)
-        nativeLibExtractor.hardenExtractedLibrariesReadOnly(libDir)
         val baseApk = pathLayout.baseApkPath(userId, packageName)
         val splits = AndroidApkPackageParser.discoverSplitApks(baseApk)
+        val externalRoots = externalDependencyRoots(packageName, userId)
+        if (File(baseApk).isFile) {
+            nativeLibExtractor.ensureRequiredConflictingLibraries(
+                apkFiles = (listOf(baseApk) + splits).map(::File),
+                libDir = libDir,
+                externalDependencyRoots = externalRoots,
+            )
+        }
+        nativeLibExtractor.purgeConflictingLibraries(libDir, externalRoots)
+        nativeLibExtractor.hardenExtractedLibrariesReadOnly(libDir)
         val iconPath = pathLayout.appIconFile(userId, packageName).takeIf { it.isFile }?.absolutePath
         return when (val parsed = apkPackageParser.parseArchive(baseApk, splits, userId)) {
             is AppResult.Failure -> parsed
@@ -174,7 +182,10 @@ class SandboxPackageInstaller(
         if (sourceIcon.isFile) {
             linkOrCopyFile(sourceIcon, targetIcon)
         }
-        nativeLibExtractor.purgeConflictingLibraries(dstLibDir)
+        nativeLibExtractor.purgeConflictingLibraries(
+            dstLibDir,
+            externalDependencyRoots(packageName, targetUserId),
+        )
         Triple(targetBase.absolutePath, targetSplits, dstLibDir.absolutePath)
     }
 
@@ -275,6 +286,7 @@ class SandboxPackageInstaller(
             apkFiles = listOf(stagedBase) + stagedSplits,
             outputDir = stagedLibDir,
             packageName = pkgName,
+            externalDependencyRoots = externalDependencyRoots(pkgName, userId),
         )
         if (extractResult is AppResult.Failure) {
             return extractResult
@@ -357,6 +369,12 @@ class SandboxPackageInstaller(
             File(path).mkdirs()
         }
     }
+
+    private fun externalDependencyRoots(packageName: String, userId: Int): List<File> = listOf(
+        File(pathLayout.dataDir(userId, packageName)),
+        File(pathLayout.deDataDir(userId, packageName)),
+        File(pathLayout.cacheDir(userId, packageName)),
+    )
 
     companion object {
         const val CODE_STAGE_IO_FAILED = "ENG_PKG_STAGE_IO"

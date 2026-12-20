@@ -106,24 +106,32 @@ class AndroidHostPackageSource(private val context: Context) : HostPackageSource
  * Filters, annotates, and sorts host-installed applications eligible for cloning into the sandbox.
  */
 class HostInstalledAppScanner(private val hostPackageName: String, private val packageSource: HostPackageSource) {
-    fun scan(includeSystemApps: Boolean, installedSandboxPackages: Set<String>): AppResult<List<HostInstalledApp>> =
-        when (val result = packageSource.listInstalledPackages()) {
-            is AppResult.Failure -> result
+    fun scan(
+        includeSystemApps: Boolean,
+        installedSandboxPackages: Set<String>,
+        installedSandboxVersionCodes: Map<String, Long> = emptyMap(),
+    ): AppResult<List<HostInstalledApp>> = when (val result = packageSource.listInstalledPackages()) {
+        is AppResult.Failure -> result
 
-            is AppResult.Success -> {
-                val filtered = result.data
-                    .asSequence()
-                    .filter { pkg -> isEligibleForPicker(pkg, includeSystemApps) }
-                    .map { pkg -> pkg.toDomain(isAlreadyInSandbox = pkg.packageName in installedSandboxPackages) }
-                    .sortedWith(
-                        compareBy<HostInstalledApp> { it.isAlreadyInSandbox }
-                            .thenBy { it.label.lowercase() }
-                            .thenBy { it.packageName },
+        is AppResult.Success -> {
+            val filtered = result.data
+                .asSequence()
+                .filter { pkg -> isEligibleForPicker(pkg, includeSystemApps) }
+                .map { pkg ->
+                    pkg.toDomain(
+                        isAlreadyInSandbox = pkg.packageName in installedSandboxPackages,
+                        sandboxVersionCode = installedSandboxVersionCodes[pkg.packageName],
                     )
-                    .toList()
-                AppResult.Success(filtered)
-            }
+                }
+                .sortedWith(
+                    compareBy<HostInstalledApp> { it.isAlreadyInSandbox }
+                        .thenBy { it.label.lowercase() }
+                        .thenBy { it.packageName },
+                )
+                .toList()
+            AppResult.Success(filtered)
         }
+    }
 
     fun resolvePackage(packageName: String): AppResult<HostInstalledApp> {
         if (packageName == hostPackageName) {
@@ -161,7 +169,10 @@ class HostInstalledAppScanner(private val hostPackageName: String, private val p
             pkg.hasLauncherActivity &&
             (includeSystemApps || !pkg.isSystemApp)
 
-    private fun RawHostPackage.toDomain(isAlreadyInSandbox: Boolean): HostInstalledApp = HostInstalledApp(
+    private fun RawHostPackage.toDomain(
+        isAlreadyInSandbox: Boolean,
+        sandboxVersionCode: Long? = null,
+    ): HostInstalledApp = HostInstalledApp(
         packageName = packageName,
         label = label,
         versionName = versionName,
@@ -170,6 +181,7 @@ class HostInstalledAppScanner(private val hostPackageName: String, private val p
         splitApkPaths = splitApkPaths,
         isSystemApp = isSystemApp,
         isAlreadyInSandbox = isAlreadyInSandbox,
+        sandboxVersionCode = sandboxVersionCode,
     )
 
     companion object {
