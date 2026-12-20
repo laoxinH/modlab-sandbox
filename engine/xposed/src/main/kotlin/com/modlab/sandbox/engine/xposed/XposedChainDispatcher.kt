@@ -141,7 +141,7 @@ class XposedChainDispatcher(
             val isStatic = target is Method && Modifier.isStatic(target.modifiers)
             val thisObj = if (isStatic || rawArgs.isEmpty()) null else rawArgs[0]
             val callArgs = if (isStatic) rawArgs else rawArgs.copyOfRange(1, rawArgs.size)
-            if (entries.isEmpty()) {
+            if (entries.isEmpty() || XposedInternalBypass.isBypassed()) {
                 return invokeExecutable(backup, thisObj, callArgs)
             }
             return executeChain(target, backup, snapshotEntries(), thisObj, callArgs)

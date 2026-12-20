@@ -85,9 +85,18 @@ class DefaultBinderProxyBootstrapStep(
             handlerHolder.rememberIfAbsent(handlerProxy)
             guestClassLoader?.let { handlerProxy.guestClassLoader = it }
         }
-        val report = registry.installAll()
+        val loopbackMode = BinderLoopbackBootstrapper.resolveMode()
+        val loopbackPlan = BinderLoopbackBootstrapper.prepareAndInstall(
+            mode = loopbackMode,
+            registry = registry,
+            binderContext = binderContext,
+            logger = logger,
+        )
+        val report = registry.installAll(loopbackHandledServices = loopbackPlan.boundServices)
         activeRegistry = registry
-        installSecondaryServiceFallback(binderContext, registry)
+        if (!loopbackPlan.skipServiceManagerFallback) {
+            installSecondaryServiceFallback(binderContext, registry)
+        }
         return evaluateInstallReport(request.packageRecord.packageName, report)
     }
 

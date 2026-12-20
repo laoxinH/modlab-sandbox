@@ -1,0 +1,219 @@
+package com.modlab.sandbox.engine.binder.loopback
+
+import android.os.Binder
+import android.os.IInterface
+import com.modlab.sandbox.core.error.AppResult
+import com.modlab.sandbox.core.error.EngineError
+import com.modlab.sandbox.engine.binder.BinderErrorCodes
+import dalvik.system.InMemoryDexClassLoader
+import java.lang.reflect.Field
+import java.lang.reflect.InvocationHandler
+import java.lang.reflect.Method
+import java.lang.reflect.Modifier
+import java.nio.ByteBuffer
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
+
+/**
+ * Generates and caches concrete subclasses of Android AIDL `IXxx$Stub` classes in memory
+ * via [DexBytecodeWriter] + [InMemoryDexClassLoader] — with zero ART hooking.
+ *
+ * Instantiation uses `sun.misc.Unsafe.allocateInstance` to avoid running `Binder()` native
+ * registration and Android 14+ `Stub(PermissionEnforcer)` constructor side effects.
+ */
+internal object StubSubclassFactory {
+    private const val GENERATED_PKG = "com/modlab/sandbox/engine/binder/loopback/gen"
+    private const val ENFORCE_PERMISSION_SUFFIX = "_enforcePermission"
+    private const val PERMISSION_ENFORCER_CLASS = "android.os.PermissionEnforcer"
+
+    private val sequence = AtomicInteger(0)
+    private val cache = ConcurrentHashMap<Class<*>, GeneratedStubTemplate>()
+
+    internal data class GeneratedStubTemplate(
+        val generatedClass: Class<*>,
+        val methods: List<Method>,
+        val bridgeField: Field,
+    )
+
+    /**
+     * Builds the [StubClassSpec] + ordered [Method] table for [stubClass] without loading DEX.
+     * Exposed internally so pure JVM unit tests can validate DEX structure and sorting.
+     */
+    internal fun buildSpec(stubClass: Class<*>): Pair<StubClassSpec, List<Method>> {
+        val methods = collectInterfaceMethods(stubClass)
+        val enforceMethods = collectEnforcePermissionMethods(stubClass)
+        val safeName = stubClass.name.replace('.', '_').replace('$', '_')
+        val id = sequence.incrementAndGet()
+        val classDescriptor = "L$GENERATED_PKG/Stub_${safeName}_$id;"
+        val superDescriptor = toTypeDescriptor(stubClass)
+        val superInitParam = resolveSuperInitParam(stubClass)
+
+        val methodSpecs = methods.map { method ->
+            StubMethodSpec(
+                name = method.name,
+                paramDescriptors = method.parameterTypes.map(::toTypeDescriptor),
+                returnDescriptor = toTypeDescriptor(method.returnType),
+            )
+        }
+        val spec = StubClassSpec(
+            classDescriptor = classDescriptor,
+            superDescriptor = superDescriptor,
+            superInitParamDescriptor = superInitParam,
+            methods = methodSpecs,
+            enforcePermissionMethods = enforceMethods,
+        )
+        return spec to methods
+    }
+
+    /**
+     * Instantiates a local [Binder] subclass of [stubClass] whose AIDL methods route to [handler].
+     */
+    @Suppress("TooGenericExceptionCaught")
+    fun instantiate(
+        serviceName: String,
+        stubClass: Class<*>,
+        handler: InvocationHandler,
+        onInterceptorEntered: () -> Unit,
+    ): AppResult<Binder> = try {
+        val template = cache.computeIfAbsent(stubClass) { compileAndLoad(it) }
+        val instance = allocateInstance(template.generatedClass) as Binder
+        val bridge = MethodTableBridge(instance, template.methods, handler, onInterceptorEntered)
+        template.bridgeField.set(instance, bridge)
+        AppResult.Success(instance)
+    } catch (ex: Throwable) {
+        AppResult.Failure(
+            EngineError.Binder(
+                serviceName = serviceName,
+                methodName = "StubSubclassFactory.instantiate",
+                code = BinderErrorCodes.PROXY_CREATION_FAILED,
+                message = "Failed creating local Stub subclass for ${stubClass.name}: ${ex.message}",
+                cause = ex,
+            ),
+        )
+    }
+
+    private fun compileAndLoad(stubClass: Class<*>): GeneratedStubTemplate {
+        val (spec, methods) = buildSpec(stubClass)
+        val dexBytes = DexBytecodeWriter.buildDex(spec)
+        val parentLoader = CompositeParentClassLoader(
+            primary = stubClass.classLoader,
+            secondary = StubMethodBridge::class.java.classLoader,
+        )
+        val loader = InMemoryDexClassLoader(ByteBuffer.wrap(dexBytes), parentLoader)
+        val binaryName = spec.classDescriptor.removePrefix("L").removeSuffix(";").replace('/', '.')
+        val generatedClass = loader.loadClass(binaryName)
+        val bridgeField = generatedClass.getDeclaredField(spec.bridgeFieldName).apply { isAccessible = true }
+        return GeneratedStubTemplate(generatedClass, methods, bridgeField)
+    }
+
+    private fun collectInterfaceMethods(stubClass: Class<*>): List<Method> {
+        val signatures = LinkedHashMap<String, Method>()
+        val aidlInterfaces = stubClass.interfaces.filter { IInterface::class.java.isAssignableFrom(it) }
+        val targets = aidlInterfaces.ifEmpty { stubClass.interfaces.toList() }
+        targets.forEach { iface ->
+            iface.methods.forEach { method ->
+                if (!Modifier.isStatic(method.modifiers) &&
+                    method.declaringClass != Any::class.java &&
+                    method.name != "asBinder"
+                ) {
+                    val key = "${method.name}(${method.parameterTypes.joinToString(",") { it.name }})"
+                    signatures.putIfAbsent(key, method)
+                }
+            }
+        }
+        return signatures.entries.sortedBy { it.key }.map { it.value }
+    }
+
+    private fun collectEnforcePermissionMethods(stubClass: Class<*>): List<String> = stubClass.declaredMethods
+        .asSequence()
+        .filter { method ->
+            method.name.endsWith(ENFORCE_PERMISSION_SUFFIX) &&
+                method.parameterCount == 0 &&
+                method.returnType == Void.TYPE &&
+                !Modifier.isFinal(method.modifiers) &&
+                !Modifier.isStatic(method.modifiers) &&
+                !Modifier.isPrivate(method.modifiers)
+        }
+        .map { it.name }
+        .distinct()
+        .sorted()
+        .toList()
+
+    private fun resolveSuperInitParam(stubClass: Class<*>): String? {
+        val hasZeroArg = stubClass.declaredConstructors.any { it.parameterCount == 0 }
+        if (hasZeroArg) return null
+        val enforcerCtor = stubClass.declaredConstructors.firstOrNull { ctor ->
+            ctor.parameterCount == 1 && ctor.parameterTypes[0].name == PERMISSION_ENFORCER_CLASS
+        }
+        return enforcerCtor?.let { toTypeDescriptor(it.parameterTypes[0]) }
+    }
+
+    private fun allocateInstance(clazz: Class<*>): Any {
+        val unsafeResult = runCatching {
+            val unsafeClass = Class.forName("sun.misc.Unsafe")
+            val field = unsafeClass.getDeclaredField("theUnsafe").apply { isAccessible = true }
+            val unsafe = field.get(null)
+            val alloc = unsafeClass.getMethod("allocateInstance", Class::class.java)
+            alloc.invoke(unsafe, clazz)
+        }.getOrNull()
+        if (unsafeResult != null) return unsafeResult
+        val ctor = clazz.getDeclaredConstructor().apply { isAccessible = true }
+        return ctor.newInstance()
+    }
+
+    internal fun toTypeDescriptor(clazz: Class<*>): String = when {
+        clazz == Void.TYPE -> "V"
+        clazz == Boolean::class.javaPrimitiveType -> "Z"
+        clazz == Byte::class.javaPrimitiveType -> "B"
+        clazz == Char::class.javaPrimitiveType -> "C"
+        clazz == Short::class.javaPrimitiveType -> "S"
+        clazz == Int::class.javaPrimitiveType -> "I"
+        clazz == Long::class.javaPrimitiveType -> "J"
+        clazz == Float::class.javaPrimitiveType -> "F"
+        clazz == Double::class.javaPrimitiveType -> "D"
+        clazz.isArray -> clazz.name.replace('.', '/')
+        else -> "L${clazz.name.replace('.', '/')};"
+    }
+
+    private class MethodTableBridge(
+        private val proxyInstance: Any,
+        private val methods: List<Method>,
+        private val handler: InvocationHandler,
+        private val onInterceptorEntered: () -> Unit,
+    ) : StubMethodBridge {
+        override fun dispatch(methodIndex: Int, args: Array<Any?>?): Any? {
+            onInterceptorEntered()
+            val method = methods[methodIndex]
+            val result = handler.invoke(proxyInstance, method, args)
+            if (result != null || !method.returnType.isPrimitive) {
+                return result
+            }
+            return defaultPrimitiveValue(method.returnType)
+        }
+
+        private fun defaultPrimitiveValue(type: Class<*>): Any? = when (type) {
+            Boolean::class.javaPrimitiveType -> false
+            Byte::class.javaPrimitiveType -> 0.toByte()
+            Char::class.javaPrimitiveType -> '\u0000'
+            Short::class.javaPrimitiveType -> 0.toShort()
+            Int::class.javaPrimitiveType -> 0
+            Long::class.javaPrimitiveType -> 0L
+            Float::class.javaPrimitiveType -> 0f
+            Double::class.javaPrimitiveType -> 0.0
+            else -> null
+        }
+    }
+
+    /**
+     * Bridges framework bootclasspath (`IXxx$Stub`) and app classloader (`StubMethodBridge`)
+     * so `InMemoryDexClassLoader` resolves both cleanly regardless of classloader hierarchy.
+     */
+    private class CompositeParentClassLoader(primary: ClassLoader?, private val secondary: ClassLoader?) :
+        ClassLoader(primary ?: getSystemClassLoader()) {
+        override fun loadClass(name: String, resolve: Boolean): Class<*> = try {
+            super.loadClass(name, resolve)
+        } catch (ex: ClassNotFoundException) {
+            secondary?.loadClass(name) ?: throw ex
+        }
+    }
+}

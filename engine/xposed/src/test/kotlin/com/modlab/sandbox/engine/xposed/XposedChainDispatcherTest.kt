@@ -268,4 +268,31 @@ class XposedChainDispatcherTest {
         assertTrue(Modifier.isPublic(slotClass.modifiers), "HookSlot must be public for LSPlant ModLabLspHooker_")
         assertTrue(Modifier.isPublic(callbackMethod.modifiers), "onNativeCallback must be public for LSPlant")
     }
+
+    @Test
+    fun `XposedInternalBypass skips module interceptor chain during nested loopback forwarding`() {
+        val backend = FakeArtHookBackend()
+        val dispatcher = XposedChainDispatcher(backend)
+        val mod = newInterface("com.mod.stubhook", dispatcher, backend)
+        val addMethod = SampleTarget::class.java.getDeclaredMethod(
+            "staticAdd",
+            Int::class.javaPrimitiveType,
+            Int::class.javaPrimitiveType,
+        )
+        var hookInvocations = 0
+
+        mod.hook(addMethod).intercept { chain ->
+            hookInvocations++
+            // Simulate Stub loopback forwarding back through the same hooked Stub$Proxy method
+            val forwarded = XposedInternalBypass.runBypassed {
+                backend.simulateCall(addMethod, null, 2, 3) as Int
+            }
+            forwarded + 100
+        }
+
+        val outerResult = backend.simulateCall(addMethod, null, 2, 3)
+        assertEquals(105, outerResult)
+        assertEquals(1, hookInvocations, "User Xposed hook must fire once on outer call without re-entry recursion")
+        assertFalse(XposedInternalBypass.isBypassed(), "Bypass guard must unwind cleanly")
+    }
 }

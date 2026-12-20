@@ -108,6 +108,17 @@ abstract class AbstractBinderProxy(
         is AppResult.Failure -> this
     }
 
+    internal val loopbackStubClassName: String?
+        get() = stubClassName
+
+    internal val loopbackServiceManagerHook: ServiceManagerHook
+        get() = serviceManagerHook
+
+    internal fun attachLoopbackTarget(target: Any) {
+        targetObject = target
+        markInstalled()
+    }
+
     /**
      * Wraps [target] in a JDK dynamic proxy dispatched through this [AbstractBinderProxy].
      */

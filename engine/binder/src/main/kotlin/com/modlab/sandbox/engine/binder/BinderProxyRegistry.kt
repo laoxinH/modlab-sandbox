@@ -110,13 +110,20 @@ class BinderProxyRegistry(private val binderContext: BinderContext) {
 
     /**
      * Installs every registered proxy in registration order, isolating individual service failures.
+     *
+     * Services listed in [loopbackHandledServices] are already bound to local `IXxx$Stub` loopback
+     * endpoints and must skip `ServiceManager.sCache` JDK proxy replacement.
      */
-    fun installAll(): BinderInstallReport {
+    fun installAll(loopbackHandledServices: Set<String> = emptySet()): BinderInstallReport {
         val names = registeredServiceNames()
         val results = LinkedHashMap<String, BinderHookResult>(names.size)
         for (name in names) {
             val proxy = proxies[name] ?: continue
-            results[name] = installSafely(proxy)
+            results[name] = if (name in loopbackHandledServices && proxy.isInstalled) {
+                BinderHookResult.Installed(name)
+            } else {
+                installSafely(proxy)
+            }
         }
         return BinderInstallReport(results = results, healthSnapshot = healthSnapshot())
     }
