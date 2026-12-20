@@ -19,7 +19,9 @@ using SeccompFallbackSigsysFn = void (*)(int, siginfo_t*, void*);
 std::vector<SeccompPcRange> CollectSeccompAllowlistRanges();
 
 /** Builds the ARM64 seccomp-bpf filter program trapping watched path & /proc syscalls outside allowlisted PCs. */
-std::vector<sock_filter> BuildArm64SeccompProgram(const std::vector<SeccompPcRange>& allow_ranges);
+std::vector<sock_filter> BuildArm64SeccompProgram(
+    const std::vector<SeccompPcRange>& allow_ranges,
+    bool trap_isolated_uid = false);
 
 /**
  * Installs the SIGSYS handler using ART's libsigchain AddSpecialSignalHandlerFn when available

@@ -85,8 +85,8 @@ object StealthProcRuleBuilder {
             hostPackageName = hostPackageName,
             guestStandardDataDir = guestStandardDataDir,
             hostSourceDir = hostSourceDir,
-            hostNativeLibDir = hostNativeLibDir,
             guestSourceDir = guestSourceDir,
+            hostNativeLibDir = hostNativeLibDir,
             guestNativeLibDir = guestNativeLibDir,
         )
 
@@ -148,18 +148,14 @@ object StealthProcRuleBuilder {
         hostPackageName: String,
         guestStandardDataDir: String,
         hostSourceDir: String,
-        hostNativeLibDir: String,
         guestSourceDir: String,
+        hostNativeLibDir: String,
         guestNativeLibDir: String,
     ): List<Pair<String, String>> = buildList {
         val hostDataDir = if (hostPackageName.isNotBlank()) "/data/user/0/$hostPackageName" else ""
         val legacyHostDataDir = if (hostPackageName.isNotBlank()) "/data/data/$hostPackageName" else ""
-        if (hostSourceDir.isNotBlank() && guestSourceDir.isNotBlank()) {
-            add(hostSourceDir to guestSourceDir)
-        }
-        if (hostNativeLibDir.isNotBlank() && guestNativeLibDir.isNotBlank()) {
-            add(hostNativeLibDir to guestNativeLibDir)
-        }
+        if (hostSourceDir.isNotBlank() && guestSourceDir.isNotBlank()) add(hostSourceDir to guestSourceDir)
+        if (hostNativeLibDir.isNotBlank() && guestNativeLibDir.isNotBlank()) add(hostNativeLibDir to guestNativeLibDir)
         if (hostDataDir.isNotBlank()) add(hostDataDir to guestStandardDataDir)
         if (legacyHostDataDir.isNotBlank()) add(legacyHostDataDir to guestStandardDataDir)
     }

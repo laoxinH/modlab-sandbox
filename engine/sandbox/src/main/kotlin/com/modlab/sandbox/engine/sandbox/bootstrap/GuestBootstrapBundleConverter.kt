@@ -53,6 +53,7 @@ internal object GuestBootstrapBundleConverter {
             realInstallSourceDir = bundle.realInstallSourceDir,
             realInstallSplitDirs = bundle.realInstallSplitDirs,
             realInstallNativeLibDir = bundle.realInstallNativeLibDir,
+            realInstallNativeLibDirSafe = bundle.realInstallNativeLibDirSafe,
             hostInstallSourceDir = bundle.hostInstallSourceDir,
             hostInstallSplitDirs = bundle.hostInstallSplitDirs,
             hostInstallNativeLibDir = bundle.hostInstallNativeLibDir,

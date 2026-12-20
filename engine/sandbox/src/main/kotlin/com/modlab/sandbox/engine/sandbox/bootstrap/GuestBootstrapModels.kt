@@ -4,6 +4,7 @@ import android.app.AppComponentFactory
 import android.app.Application
 import android.content.Context
 import android.content.pm.ApplicationInfo
+import android.content.pm.ServiceInfo
 import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.core.model.IconBadgePolicy
 import com.modlab.sandbox.core.model.IconBadgePosition
@@ -54,6 +55,7 @@ data class GuestBootstrapRequest(
     val realInstallSourceDir: String = "",
     val realInstallSplitDirs: List<String> = emptyList(),
     val realInstallNativeLibDir: String = "",
+    val realInstallNativeLibDirSafe: Boolean? = null,
     val hostInstallSourceDir: String = "",
     val hostInstallSplitDirs: List<String> = emptyList(),
     val hostInstallNativeLibDir: String = "",
@@ -63,6 +65,26 @@ data class GuestBootstrapRequest(
             packageRecord.packageName,
             targetProcessName,
         )
+
+    /**
+     * Returns true iff every guest `<service>` bound to [resolvedProcessName] declares
+     * `android:isolatedProcess="true"` (matching Android's isolated UID sandbox contract).
+     */
+    val isIsolatedProcess: Boolean
+        get() {
+            val proc = resolvedProcessName
+            val pkg = packageRecord.packageName
+            val servicesInProcess = packageRecord.components.filter { comp ->
+                comp.kind == com.modlab.sandbox.engine.sandbox.pkg.VirtualComponentKind.SERVICE &&
+                    com.modlab.sandbox.engine.sandbox.process.ProcessSlotPool.normalizeProcessName(
+                        pkg,
+                        comp.processName,
+                    ) == proc
+            }
+            return servicesInProcess.isNotEmpty() && servicesInProcess.all { comp ->
+                (comp.flags and ServiceInfo.FLAG_ISOLATED_PROCESS) != 0
+            }
+        }
 
     fun resolvedIconBadgePolicy(): IconBadgePolicy = IconBadgePolicy(
         enabled = iconBadgeEnabled,

@@ -1,5 +1,7 @@
 #include "proc_content_filter.h"
 
+#include "isolated_deny_policy.h"
+
 #include <cctype>
 #include <charconv>
 #include <cstddef>
@@ -132,6 +134,8 @@ std::string_view CanonicalProcSelfPath(ProcFileKind kind) noexcept {
             return "/proc/self/status";
         case ProcFileKind::kCmdline:
             return "/proc/self/cmdline";
+        case ProcFileKind::kMounts:
+            return "/proc/self/mounts";
         case ProcFileKind::kNone:
         default:
             return {};
@@ -193,6 +197,30 @@ bool ParseProcFdNumber(const char* orig_path, int& out_fd) noexcept {
     return true;
 }
 
+bool IsProcMapFilesPath(const char* orig_path) noexcept {
+    if (orig_path == nullptr) {
+        return false;
+    }
+    std::string_view rest;
+    return MatchProcSelfOrPidPrefix(orig_path, rest) && rest.size() > 10 && rest.compare(0, 10, "map_files/") == 0;
+}
+
+bool IsHostArtOrDexArtifact(std::string_view text, const std::vector<std::string>& hide_tokens) noexcept {
+    if (text.empty() || !ContainsAnyHideToken(text, hide_tokens)) {
+        return false;
+    }
+    if (text.find("/modlab_sandbox/users/") != std::string_view::npos) {
+        return false;
+    }
+    return text.find("/oat_primary/") != std::string_view::npos ||
+        text.find("/oat/") != std::string_view::npos ||
+        text.find("/code_cache/") != std::string_view::npos ||
+        text.find(".odex") != std::string_view::npos ||
+        text.find(".vdex") != std::string_view::npos ||
+        text.find(".art") != std::string_view::npos ||
+        text.find(".dex") != std::string_view::npos;
+}
+
 std::string FilterProcContent(std::string_view raw, ProcFileKind kind, const ProcStealthSnapshot& snap) {
     if (kind == ProcFileKind::kCmdline) {
         const std::string& cmd = !snap.process_cmdline.empty() ? snap.process_cmdline : snap.process_short_name;
@@ -215,9 +243,15 @@ std::string FilterProcContent(std::string_view raw, ProcFileKind kind, const Pro
         pos = has_nl ? (nl + 1) : raw.size();
 
         if (kind == ProcFileKind::kStatus) {
+            const int iso_uid = GetIsolatedUid();
             if (!snap.process_short_name.empty() && line.size() >= 6 && line.compare(0, 6, "Name:\t") == 0) {
                 output.append("Name:\t");
                 output.append(snap.process_short_name);
+            } else if (iso_uid > 0 && line.size() >= 5 && line.compare(0, 5, "Uid:\t") == 0) {
+                char uid_line[64];
+                const int n = std::snprintf(
+                    uid_line, sizeof(uid_line), "Uid:\t%d\t%d\t%d\t%d", iso_uid, iso_uid, iso_uid, iso_uid);
+                if (n > 0) output.append(uid_line, static_cast<std::size_t>(n));
             } else if (line.size() >= 11 && line.compare(0, 11, "NoNewPrivs:") == 0) {
                 output.append("NoNewPrivs:\t1");
             } else if (line.size() >= 16 && line.compare(0, 16, "Seccomp_filters:") == 0) {
@@ -233,53 +267,48 @@ std::string FilterProcContent(std::string_view raw, ProcFileKind kind, const Pro
 
         if (kind == ProcFileKind::kSmaps) {
             if (IsSmapsHeaderLine(line)) {
+                if (IsHostArtOrDexArtifact(line, snap.hide_tokens)) {
+                    skip_smaps_block = true;
+                    continue;
+                }
                 if (!snap.path_rewrites.empty()) {
                     const std::string rewritten =
                         ApplyMapsIdentityRewrite(line, ApplyPathRewrites(line, snap.path_rewrites), snap);
                     skip_smaps_block = ContainsAnyHideToken(rewritten, snap.hide_tokens);
                     if (!skip_smaps_block) {
                         output.append(rewritten);
-                        if (has_nl) {
-                            output.push_back('\n');
-                        }
+                        if (has_nl) output.push_back('\n');
                     }
                 } else {
                     skip_smaps_block = ContainsAnyHideToken(line, snap.hide_tokens);
                     if (!skip_smaps_block) {
                         output.append(line);
-                        if (has_nl) {
-                            output.push_back('\n');
-                        }
+                        if (has_nl) output.push_back('\n');
                     }
                 }
                 continue;
             }
             if (!skip_smaps_block) {
                 output.append(line);
-                if (has_nl) {
-                    output.push_back('\n');
-                }
+                if (has_nl) output.push_back('\n');
             }
             continue;
         }
 
         if (kind == ProcFileKind::kMaps) {
+            if (IsHostArtOrDexArtifact(line, snap.hide_tokens)) {
+                continue;
+            }
             if (!snap.path_rewrites.empty()) {
                 const std::string rewritten =
                     ApplyMapsIdentityRewrite(line, ApplyPathRewrites(line, snap.path_rewrites), snap);
-                if (ContainsAnyHideToken(rewritten, snap.hide_tokens)) {
-                    continue;
-                }
+                if (ContainsAnyHideToken(rewritten, snap.hide_tokens)) continue;
                 output.append(rewritten);
             } else {
-                if (ContainsAnyHideToken(line, snap.hide_tokens)) {
-                    continue;
-                }
+                if (ContainsAnyHideToken(line, snap.hide_tokens)) continue;
                 output.append(line);
             }
-            if (has_nl) {
-                output.push_back('\n');
-            }
+            if (has_nl) output.push_back('\n');
             continue;
         }
 

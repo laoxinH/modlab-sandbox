@@ -311,6 +311,33 @@ internal class SandboxHostIpcExtension(
         }
     }
 
+    fun handleLaunchStageReport(
+        launchProgressBus: GuestLaunchProgressBus,
+        slotIndex: Int,
+        packageName: String,
+        userId: Int,
+        stageName: String,
+    ): AppResult<Unit> {
+        val stage = com.modlab.sandbox.engine.api.LaunchStage.entries.firstOrNull { it.name == stageName }
+            ?: return AppResult.Failure(
+                EngineError.Binder(
+                    serviceName = "SandboxIpcProvider",
+                    methodName = SandboxIpcContract.METHOD_REPORT_LAUNCH_STAGE,
+                    code = SandboxHostIpcBridge.CODE_IPC_PAYLOAD_INVALID,
+                    message = "Unknown launch stage '$stageName'",
+                ),
+            )
+        launchProgressBus.publish(
+            GuestLaunchProgressEvent(
+                packageName = packageName,
+                userId = userId,
+                slotIndex = slotIndex,
+                stage = stage,
+            ),
+        )
+        return AppResult.Success(Unit)
+    }
+
     companion object {
         private const val TAG = "SandboxHostIpcExt"
         private const val TAG_OVERFLOW = "LogBufferOverflow"

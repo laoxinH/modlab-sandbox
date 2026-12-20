@@ -1,19 +1,21 @@
 package com.modlab.sandbox.engine.binder.loopback
 
 import android.os.Binder
+import android.os.Build
 import android.os.IInterface
 import com.modlab.sandbox.core.common.reflection.HiddenApiBypassAccessor
 import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.core.error.EngineError
 import com.modlab.sandbox.engine.binder.BinderErrorCodes
 import dalvik.system.InMemoryDexClassLoader
+import dalvik.system.PathClassLoader
+import java.io.File
 import java.lang.reflect.Field
 import java.lang.reflect.InvocationHandler
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 import java.nio.ByteBuffer
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Generates and caches concrete subclasses of Android AIDL `IXxx$Stub` classes in memory
@@ -25,11 +27,17 @@ import java.util.concurrent.atomic.AtomicInteger
 internal object StubSubclassFactory {
     // Neutral package/class naming without sandbox/loopback tokens.
     private const val GENERATED_PKG = "androidx/os/internal/b"
+    private const val CLASS_HASH_LENGTH = 8
     private const val ENFORCE_PERMISSION_SUFFIX = "_enforcePermission"
     private const val PERMISSION_ENFORCER_CLASS = "android.os.PermissionEnforcer"
 
-    private val sequence = AtomicInteger(0)
+    @Volatile
+    private var dexCacheDir: File? = null
     private val cache = ConcurrentHashMap<Class<*>, GeneratedStubTemplate>()
+
+    fun configureDexCacheDir(cacheDir: File?) {
+        dexCacheDir = cacheDir
+    }
 
     internal data class GeneratedStubTemplate(
         val generatedClass: Class<*>,
@@ -44,8 +52,8 @@ internal object StubSubclassFactory {
     internal fun buildSpec(stubClass: Class<*>): Pair<StubClassSpec, List<Method>> {
         val methods = collectInterfaceMethods(stubClass)
         val enforceMethods = collectEnforcePermissionMethods(stubClass)
-        val id = sequence.incrementAndGet()
-        val classDescriptor = "L$GENERATED_PKG/S$id;"
+        val classId = StubDexCacheStore.sha256Hex(stubClass.name.toByteArray(Charsets.UTF_8)).take(CLASS_HASH_LENGTH)
+        val classDescriptor = "L$GENERATED_PKG/S$classId;"
         val superDescriptor = toTypeDescriptor(stubClass)
         val superInitParam = resolveSuperInitParam(stubClass)
 
@@ -94,12 +102,13 @@ internal object StubSubclassFactory {
     }
 
     /**
-     * Pre-compiles a batch of `IXxx$Stub` classes into a single merged DEX 035 image loaded by one
-     * `InMemoryDexClassLoader`, avoiding per-service ClassLoader sprawl and main-thread jank.
+     * Pre-compiles a batch of `IXxx$Stub` classes into a single deterministic merged DEX 035
+     * image, persisted read-only and loaded via standard [PathClassLoader] when a cache directory
+     * is configured (eliminating `InMemoryDexClassLoader` presence and per-process recompilation).
      */
     @Suppress("TooGenericExceptionCaught")
     fun precompileBatch(stubClasses: List<Class<*>>) {
-        val pending = stubClasses.distinct().filter { !cache.containsKey(it) }
+        val pending = stubClasses.distinct().filter { !cache.containsKey(it) }.sortedBy { it.name }
         if (pending.isEmpty()) return
         val built = pending.map { clazz -> clazz to buildSpec(clazz) }
         val dexBytes = runCatching {
@@ -107,7 +116,7 @@ internal object StubSubclassFactory {
         }.getOrNull() ?: return
         val parentLoader = StubMethodBridge::class.java.classLoader
         val loader = runCatching {
-            InMemoryDexClassLoader(ByteBuffer.wrap(dexBytes), parentLoader)
+            createDexClassLoader(dexBytes, parentLoader)
         }.getOrNull() ?: return
         built.forEach { (stubClass, pair) ->
             val (spec, methods) = pair
@@ -124,12 +133,27 @@ internal object StubSubclassFactory {
         val (spec, methods) = buildSpec(stubClass)
         val dexBytes = DexBytecodeWriter.buildDex(spec)
         val parentLoader = resolveParentClassLoader(stubClass)
-        val loader = InMemoryDexClassLoader(ByteBuffer.wrap(dexBytes), parentLoader)
+        val loader = createDexClassLoader(dexBytes, parentLoader)
         val binaryName = spec.classDescriptor.removePrefix("L").removeSuffix(";").replace('/', '.')
         val generatedClass = loader.loadClass(binaryName)
         val bridgeField = generatedClass.getDeclaredField(spec.bridgeFieldName).apply { isAccessible = true }
         return GeneratedStubTemplate(generatedClass, methods, bridgeField)
     }
+
+    private fun createDexClassLoader(dexBytes: ByteArray, parentLoader: ClassLoader?): ClassLoader {
+        val cacheDir = dexCacheDir
+        if (cacheDir != null) {
+            val persisted = runCatching {
+                StubDexCacheStore.persistReadOnlyDex(cacheDir, resolveApiLevel(), dexBytes)
+            }.getOrNull()
+            if (persisted != null) {
+                return PathClassLoader(persisted.absolutePath, parentLoader)
+            }
+        }
+        return InMemoryDexClassLoader(ByteBuffer.wrap(dexBytes), parentLoader)
+    }
+
+    private fun resolveApiLevel(): Int = runCatching { Build.VERSION.SDK_INT }.getOrDefault(0)
 
     private fun resolveParentClassLoader(stubClass: Class<*>): ClassLoader? {
         val bridgeLoader = StubMethodBridge::class.java.classLoader

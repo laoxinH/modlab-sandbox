@@ -198,6 +198,7 @@ data class GuestLaunchBundle(
     val realInstallSourceDir: String = "",
     val realInstallSplitDirs: List<String> = emptyList(),
     val realInstallNativeLibDir: String = "",
+    val realInstallNativeLibDirSafe: Boolean? = null,
     val hostInstallSourceDir: String = "",
     val hostInstallSplitDirs: List<String> = emptyList(),
     val hostInstallNativeLibDir: String = "",

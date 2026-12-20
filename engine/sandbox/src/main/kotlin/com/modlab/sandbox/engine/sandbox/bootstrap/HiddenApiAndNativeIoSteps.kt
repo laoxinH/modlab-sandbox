@@ -164,7 +164,54 @@ class DefaultNativeIoBootstrapStep(private val nativeIoClient: NativeIoEngineCli
         request: GuestBootstrapRequest,
     ): AppResult<NativeIoStatus> = when (val snapshotResult = SandboxIoRuleBuilder.forGuestApp(config)) {
         is AppResult.Failure -> snapshotResult
-        is AppResult.Success -> activateNativeIo(snapshotResult.data, layout, request)
+
+        is AppResult.Success -> {
+            val denyPrefixes = buildIsolatedDenyPrefixes(layout, request)
+            val isolatedUid = computeIsolatedUid(request)
+            activateNativeIo(
+                snapshotResult.data.copy(isolatedDenyPrefixes = denyPrefixes, isolatedUid = isolatedUid),
+                layout,
+                request,
+            )
+        }
+    }
+
+    internal fun computeIsolatedUid(request: GuestBootstrapRequest): Int = if (request.isIsolatedProcess) {
+        FIRST_ISOLATED_UID + (
+            request.slotIndex.coerceAtLeast(
+                0,
+            ) % ISOLATED_UID_SPAN
+            )
+    } else {
+        -1
+    }
+
+    internal fun buildIsolatedDenyPrefixes(layout: SandboxPathLayout, request: GuestBootstrapRequest): Set<String> {
+        if (!request.isIsolatedProcess) return emptySet()
+        val pkg = request.packageRecord.packageName
+        val userId = request.packageRecord.userId
+        val physicalDirs = listOf(
+            layout.dataDir(userId, pkg),
+            layout.deDataDir(userId, pkg),
+            layout.cacheDir(userId, pkg),
+            layout.externalDataDir(userId, pkg),
+            "${layout.externalStorageDir(userId)}/Android/obb/$pkg",
+        )
+        return buildSet {
+            add("/data/user/$userId/$pkg")
+            add("/data/data/$pkg")
+            add("/data/user_de/$userId/$pkg")
+            add("/storage/emulated/$userId/Android/data/$pkg")
+            add("/storage/emulated/$userId/Android/obb/$pkg")
+            add("/sdcard/Android/data/$pkg")
+            add("/sdcard/Android/obb/$pkg")
+            for (dir in physicalDirs) {
+                add(dir)
+                if (dir.startsWith("/data/user/0/")) {
+                    add("/data/data/${dir.removePrefix("/data/user/0/")}")
+                }
+            }
+        }
     }
 
     private fun activateNativeIo(
@@ -272,6 +319,8 @@ class DefaultNativeIoBootstrapStep(private val nativeIoClient: NativeIoEngineCli
     }
 
     companion object {
+        private const val FIRST_ISOLATED_UID = 99000
+        private const val ISOLATED_UID_SPAN = 1000
         private const val SDCARD_PREFIX = "/sdcard/"
         private const val EMULATED_ZERO_PREFIX = "/storage/emulated/0/"
     }

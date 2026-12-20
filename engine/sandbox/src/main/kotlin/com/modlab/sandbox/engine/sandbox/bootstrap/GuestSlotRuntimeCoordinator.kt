@@ -17,11 +17,9 @@ import com.modlab.sandbox.engine.binder.LaunchActivityResolution
 import com.modlab.sandbox.engine.binder.proxies.ActivityThreadHandlerProxy
 import com.modlab.sandbox.engine.sandbox.ipc.CrashLoopCircuitBreaker
 import com.modlab.sandbox.engine.sandbox.ipc.CrashLoopDecision
-import com.modlab.sandbox.engine.sandbox.ipc.CrashLoopPayload
 import com.modlab.sandbox.engine.sandbox.ipc.GuestControlChannel
 import com.modlab.sandbox.engine.sandbox.ipc.GuestLaunchBundle
 import com.modlab.sandbox.engine.sandbox.ipc.GuestXposedLogForwarder
-import com.modlab.sandbox.engine.sandbox.ipc.SlotHeartbeatPayload
 import com.modlab.sandbox.engine.sandbox.ipc.toDomain
 import com.modlab.sandbox.engine.sandbox.path.SandboxPathLayout
 import com.modlab.sandbox.engine.sandbox.pkg.SandboxVirtualPackageDelegate
@@ -72,7 +70,7 @@ class GuestSlotRuntimeCoordinator(
     private val bootstrapOwnerThread = AtomicReference<Thread?>(null)
     private val prewarmRunner = GuestPrewarmRunner(hostPackageName = hostPackageName, logger = logger)
     private val stageReportExecutor = Executors.newSingleThreadExecutor { runnable ->
-        Thread(runnable, "modlab-stage-report").apply { isDaemon = true }
+        Thread(runnable, "lifecycle-stage-worker").apply { isDaemon = true }
     }
 
     @Volatile
@@ -399,46 +397,28 @@ class GuestSlotRuntimeCoordinator(
 
     private fun resolveSlot(slotIndex: Int): Int = if (slotIndex >= 0) slotIndex else activeSlotIndex
 
-    private fun reportSlotExitedSafe(slotIndex: Int) {
-        val result = controlChannel.reportSlotExited(slotIndex)
-        if (result is AppResult.Failure) {
-            logger.w(
-                TAG,
-                "Failed to report slot exit",
-                mapOf(
-                    "slot" to slotIndex.toString(),
-                    "code" to result.error.code,
-                ),
-            )
-        }
-    }
+    private fun reportSlotExitedSafe(slotIndex: Int) =
+        GuestBootstrapTelemetryReporter.reportSlotExitedSafe(slotIndex, controlChannel, logger)
 
     private fun reportLaunchStageAsync(slotIndex: Int, packageName: String, userId: Int, stage: LaunchStage) {
         if (packageName.isBlank()) return
         runCatching {
-            stageReportExecutor.execute {
-                controlChannel.reportLaunchStage(slotIndex, packageName, userId, stage)
-            }
+            stageReportExecutor.execute { controlChannel.reportLaunchStage(slotIndex, packageName, userId, stage) }
         }
     }
 
-    private fun reportHeartbeatSafe(slotIndex: Int, packageName: String, userId: Int) {
-        val result = controlChannel.reportSlotHeartbeat(
-            SlotHeartbeatPayload(
-                slotIndex = slotIndex,
-                packageName = packageName,
-                userId = userId,
-                pid = pidProvider(),
-            ),
+    private fun reportHeartbeatSafe(slotIndex: Int, packageName: String, userId: Int) =
+        GuestBootstrapTelemetryReporter.reportHeartbeatSafe(
+            slotIndex,
+            packageName,
+            userId,
+            pidProvider(),
+            controlChannel,
+            logger,
         )
-        if (result is AppResult.Failure) {
-            logger.w(TAG, "Failed to report slot PID heartbeat", mapOf("code" to result.error.code))
-        }
-    }
 
-    private fun reportTelemetrySafe(report: GuestBootstrapReport) {
+    private fun reportTelemetrySafe(report: GuestBootstrapReport) =
         GuestBootstrapTelemetryReporter.reportTelemetrySafe(report, controlChannel, logger)
-    }
 
     private fun evaluateCrashLoopGuard(slotIndex: Int, packageName: String): CrashLoopDecision.Trip? {
         if (bootstrappedReport != null) return null
@@ -450,35 +430,18 @@ class GuestSlotRuntimeCoordinator(
         packageName: String,
         userId: Int,
         trip: CrashLoopDecision.Trip,
-    ) {
-        val message = "客体进程连续异常退出（${trip.windowMs / MS_PER_SECOND}s 内重启 ${trip.attemptCount} 次），" +
-            "可能触发应用加固/反虚拟化保护"
-        logger.e(
-            TAG,
-            message,
-            mapOf(
-                "slot" to slotIndex.toString(),
-                "packageName" to packageName,
-                "code" to CrashLoopCircuitBreaker.CODE_CRASH_LOOP_TRIPPED,
-            ),
-        )
-        val payload = CrashLoopPayload(
-            slotIndex = slotIndex,
-            packageName = packageName,
-            userId = userId,
-            attemptCount = trip.attemptCount,
-            windowMs = trip.windowMs,
-            message = message,
-        )
-        StubRuntimeHooks.markCircuitBreakerTripped(slotIndex) {
-            controlChannel.reportCrashLoop(payload)
-        }
-    }
+    ) = GuestBootstrapTelemetryReporter.handleCrashLoopTripped(
+        slotIndex,
+        packageName,
+        userId,
+        trip,
+        controlChannel,
+        logger,
+    )
 
     companion object {
         private const val TAG = "GuestSlotRuntime"
         private const val KIND_PROVIDER = "provider"
         private const val UNASSIGNED_SLOT = -1
-        private const val MS_PER_SECOND = 1000L
     }
 }

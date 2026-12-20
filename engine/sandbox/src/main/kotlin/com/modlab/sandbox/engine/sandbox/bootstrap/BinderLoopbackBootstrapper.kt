@@ -13,6 +13,7 @@ import com.modlab.sandbox.engine.binder.loopback.BinderLoopbackPlan
 import com.modlab.sandbox.engine.binder.loopback.NativePassthroughGuard
 import com.modlab.sandbox.engine.nativeio.BinderTransactHookBridge
 import com.modlab.sandbox.engine.xposed.XposedInternalBypass
+import java.io.File
 
 /**
  * Coordinates `engine:native-io`'s `RegisterNatives(BinderProxy.transactNative)` hook with
@@ -53,6 +54,7 @@ internal object BinderLoopbackBootstrapper {
         mode: BinderLoopbackMode,
         registry: BinderProxyRegistry,
         binderContext: BinderContext,
+        dexCacheDir: File? = null,
         logger: ModLabLogger = NoOpModLabLogger,
     ): BinderLoopbackPlan {
         if (mode == BinderLoopbackMode.DISABLED) {
@@ -66,6 +68,7 @@ internal object BinderLoopbackBootstrapper {
             registry = registry,
             binderContext = binderContext,
             passthroughGuard = nativePassthroughGuard,
+            dexCacheDir = dexCacheDir,
         )
         val hasTarget = plan.boundServices.isNotEmpty() || plan.interceptAllExceptDenylist
         return if (!hasTarget) {

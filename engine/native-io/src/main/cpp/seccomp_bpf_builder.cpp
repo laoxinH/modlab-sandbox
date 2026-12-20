@@ -146,20 +146,22 @@ std::vector<SeccompPcRange> CollectSeccompAllowlistRanges() {
     return ranges;
 }
 
-std::vector<sock_filter> BuildArm64SeccompProgram(const std::vector<SeccompPcRange>& allow_ranges) {
-    static constexpr std::uint32_t kWatchedSyscalls[] = {
-        __NR_openat,
-        __NR_openat2,
-        __NR_faccessat,
-        __NR_faccessat2,
-        __NR_newfstatat,
-        __NR_readlinkat,
-        __NR_statx,
+std::vector<sock_filter> BuildArm64SeccompProgram(
+    const std::vector<SeccompPcRange>& allow_ranges,
+    bool trap_isolated_uid) {
+    std::vector<std::uint32_t> watched = {
+        __NR_openat, __NR_openat2, __NR_faccessat, __NR_faccessat2,
+        __NR_newfstatat, __NR_readlinkat, __NR_statx,
     };
-    constexpr std::size_t kSyscallCount = sizeof(kWatchedSyscalls) / sizeof(kWatchedSyscalls[0]);
+    if (trap_isolated_uid) {
+        watched.push_back(__NR_getuid);
+        watched.push_back(__NR_geteuid);
+        watched.push_back(__NR_getresuid);
+    }
+    const std::size_t kSyscallCount = watched.size();
 
     std::vector<sock_filter> prog;
-    prog.reserve(16 + allow_ranges.size() * 11);
+    prog.reserve(20 + allow_ranges.size() * 11);
 
     prog.push_back(BPF_STMT(BPF_LD | BPF_W | BPF_ABS, static_cast<std::uint32_t>(offsetof(struct seccomp_data, arch))));
     prog.push_back(BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, AUDIT_ARCH_AARCH64, 1, 0));
@@ -168,7 +170,7 @@ std::vector<sock_filter> BuildArm64SeccompProgram(const std::vector<SeccompPcRan
     prog.push_back(BPF_STMT(BPF_LD | BPF_W | BPF_ABS, static_cast<std::uint32_t>(offsetof(struct seccomp_data, nr))));
     for (std::size_t i = 0; i < kSyscallCount; ++i) {
         const auto jump_to_pc_checks = static_cast<std::uint8_t>(kSyscallCount - i);
-        prog.push_back(BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, kWatchedSyscalls[i], jump_to_pc_checks, 0));
+        prog.push_back(BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, watched[i], jump_to_pc_checks, 0));
     }
     prog.push_back(BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW));
 

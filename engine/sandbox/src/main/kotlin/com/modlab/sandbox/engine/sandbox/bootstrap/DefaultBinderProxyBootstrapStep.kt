@@ -86,10 +86,12 @@ class DefaultBinderProxyBootstrapStep(
             guestClassLoader?.let { handlerProxy.guestClassLoader = it }
         }
         val loopbackMode = BinderLoopbackBootstrapper.resolveMode(request.stealthPolicy)
+        val stubDexCacheDir = resolveStubDexCacheDir(request.sandboxRoot)
         val loopbackPlan = BinderLoopbackBootstrapper.prepareAndInstall(
             mode = loopbackMode,
             registry = registry,
             binderContext = binderContext,
+            dexCacheDir = stubDexCacheDir,
             logger = logger,
         )
         val report = registry.installAll(loopbackHandledServices = loopbackPlan.boundServices)
@@ -329,6 +331,12 @@ class DefaultBinderProxyBootstrapStep(
             .forEach { authority ->
                 intentRewriter.registerProviderAuthority(authority, request.slotIndex)
             }
+    }
+
+    private fun resolveStubDexCacheDir(sandboxRoot: String): java.io.File? {
+        val root = java.io.File(sandboxRoot)
+        val appDataRoot = root.parentFile?.takeIf { it.name == "files" }?.parentFile
+        return java.io.File(appDataRoot ?: root, "code_cache")
     }
 
     companion object {

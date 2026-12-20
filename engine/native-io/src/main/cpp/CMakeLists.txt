@@ -11,6 +11,7 @@ set(MODLAB_IO_SOURCES
     binder_runtime_lookup.cpp
     binder_transact_hook.cpp
     guest_mount_identity.cpp
+    isolated_deny_policy.cpp
     native_crash_dump.cpp
     native_crash_recorder.cpp
     native_io_bridge.cpp

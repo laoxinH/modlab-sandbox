@@ -2,13 +2,12 @@
 
 #include <atomic>
 #include <cstddef>
+#include <cstdint>
 #include <cstdio>
 #include <memory>
-#include <mutex>
 #include <string>
 #include <string_view>
 #include <sys/types.h>
-#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -21,6 +20,7 @@ enum class ProcFileKind {
     kMountInfo,
     kStatus,
     kCmdline,
+    kMounts,
 };
 
 struct ProcLineIdentityRewrite {
@@ -67,15 +67,16 @@ public:
     std::shared_ptr<const ProcStealthSnapshot> LoadSnapshot() const noexcept;
 
 private:
+    static constexpr std::size_t kVirtualFdSlots = 128;
+
     int CreateVirtualFdWithContent(std::string_view content, const ProcStealthSnapshot& snap) noexcept;
     void TrackVirtualFd(int fd, ProcFileKind kind, const char* orig_path) noexcept;
+    ProcFileKind LookupVirtualFd(int fd) const noexcept;
 
     std::shared_ptr<const ProcStealthSnapshot> snapshot_;
     std::atomic<bool> stealth_enabled_{false};
-    mutable std::mutex fd_mutex_;
-    std::unordered_map<int, ProcFileKind> virtual_fds_;
-    std::unordered_map<int, std::string> virtual_fd_paths_;
-    std::atomic<bool> has_tracked_fds_{false};
+    std::atomic<std::uint64_t> virtual_fds_[kVirtualFdSlots]{};
+    std::atomic<std::uint32_t> tracked_fd_count_{0};
     std::atomic<std::uint64_t> temp_seq_{0};
 };
 

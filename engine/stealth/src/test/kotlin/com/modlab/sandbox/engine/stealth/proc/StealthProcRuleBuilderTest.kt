@@ -124,12 +124,12 @@ class StealthProcRuleBuilderTest {
         val hostNative = "/data/app/~~host==/com.modlab.sandbox-host/lib/arm64"
         val guestSource = "/data/app/~~guest==/com.coolapk.market-guest/base.apk"
         val guestNative = "/data/app/~~guest==/com.coolapk.market-guest/lib/arm64"
-
+        val sandboxRoot = "/data/user/0/com.modlab.sandbox/files/modlab_sandbox"
         val spec = StealthProcRuleBuilder.build(
             policy = StealthPolicy(enabled = true, hideProcMapsAndMountInfo = true),
             guestPackageName = "com.coolapk.market",
             hostPackageName = "com.modlab.sandbox",
-            sandboxRoot = "/data/user/0/com.modlab.sandbox/files/modlab_sandbox",
+            sandboxRoot = sandboxRoot,
             userId = 0,
             hostSourceDir = hostSource,
             hostNativeLibDir = hostNative,
@@ -139,30 +139,15 @@ class StealthProcRuleBuilderTest {
 
         assertTrue(spec.pathRewrites.contains(hostSource to guestSource))
         assertTrue(spec.pathRewrites.contains(hostNative to guestNative))
-        assertTrue(
-            spec.pathRewrites.contains(
-                "/data/user/0/com.modlab.sandbox/files/modlab_sandbox/users/0/lib/arm64-v8a/com.coolapk.market" to
-                    guestNative,
-            ),
-        )
+        assertTrue(spec.pathRewrites.contains("$sandboxRoot/users/0/lib/arm64-v8a/com.coolapk.market" to guestNative))
         assertTrue(
             spec.pathRewrites.contains(
                 "/data/data/com.modlab.sandbox/files/modlab_sandbox/users/0/lib/arm64-v8a/com.coolapk.market" to
                     guestNative,
             ),
         )
-        assertTrue(
-            spec.pathRewrites.contains(
-                "/data/user/0/com.modlab.sandbox" to "/data/user/0/com.coolapk.market",
-            ),
-        )
-        assertTrue(
-            spec.pathRewrites.contains(
-                "/data/data/com.modlab.sandbox" to "/data/user/0/com.coolapk.market",
-            ),
-        )
-        // Open host engine APK fds keep their real backing path: relocating them onto the guest
-        // APK makes certificate checks read the host signature under the guest file name.
+        assertTrue(spec.pathRewrites.contains("/data/user/0/com.modlab.sandbox" to "/data/user/0/com.coolapk.market"))
+        assertTrue(spec.pathRewrites.contains("/data/data/com.modlab.sandbox" to "/data/user/0/com.coolapk.market"))
         assertFalse(spec.reverseReadlinkRewrites.contains(hostSource to guestSource))
         assertFalse(spec.reverseReadlinkRewrites.contains(hostNative to guestNative))
         assertTrue(

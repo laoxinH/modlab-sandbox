@@ -177,8 +177,6 @@ class SandboxHostIpcBridge(
     ): GuestLaunchBundle {
         val allModules = loadAllKnownModules()
         val modules = filterEnabledModulesForTarget(allModules, pkgRecord.packageName, userId)
-        val scopes = loadScopesForTarget(pkgRecord.packageName, userId)
-        val exemptPrefixes = loadSharedPublicDirectories().toAllExemptPrefixes(userId).sorted()
         val stealthPolicy = loadStealthPolicy(pkgRecord.packageName, userId)
         val badgePolicy = loadIconBadgePolicy()
         val persistedApp = loadPersistedApp(pkgRecord.packageName, userId)
@@ -187,11 +185,10 @@ class SandboxHostIpcBridge(
         } else {
             emptyList()
         }
-        val packageSignature = resolveSignatureIfEnabled(stealthPolicy, pkgRecord, userId)
-        val realInstallPaths = runCatching {
-            realInstallPathResolver(pkgRecord.packageName, userId)
-        }.getOrNull()
-        val hostInstallPaths = runCatching { hostInstallPathResolver() }.getOrNull()
+        val realPaths = runCatching { realInstallPathResolver(pkgRecord.packageName, userId) }.getOrNull()
+        val hostPaths = runCatching { hostInstallPathResolver() }.getOrNull()
+        val effectiveDebug = debugLogging ||
+            runCatching { stealthPolicyProvider.isNativeIoDebugLogEnabled() }.getOrDefault(false)
         return GuestLaunchBundle(
             slotIndex = slotIndex,
             sandboxRoot = pathLayout.sandboxRoot,
@@ -199,12 +196,11 @@ class SandboxHostIpcBridge(
             hostUid = hostUid,
             packageRecord = pkgRecord.toDto(),
             moduleCandidates = modules.map { it.toDto() },
-            explicitScopes = scopes.map { it.toDto() },
-            exemptIoPrefixes = exemptPrefixes,
-            debugLogging =
-            debugLogging || runCatching { stealthPolicyProvider.isNativeIoDebugLogEnabled() }.getOrDefault(false),
+            explicitScopes = loadScopesForTarget(pkgRecord.packageName, userId).map { it.toDto() },
+            exemptIoPrefixes = loadSharedPublicDirectories().toAllExemptPrefixes(userId).sorted(),
+            debugLogging = effectiveDebug,
             stealthPolicy = stealthPolicy.toDto(),
-            packageSignature = packageSignature?.toDto(),
+            packageSignature = resolveSignatureIfEnabled(stealthPolicy, pkgRecord, userId)?.toDto(),
             hiddenPackageNames = hiddenPackages,
             activeModulePackages = modules.map { it.packageName }.distinct().sorted(),
             sandboxPackageNames = SandboxVirtualProviderResolverHost.loadPersistedPackageNames {
@@ -216,12 +212,15 @@ class SandboxHostIpcBridge(
             iconPath = resolveIconPath(persistedApp, pkgRecord, userId),
             iconBadgeEnabled = badgePolicy.enabled,
             iconBadgePosition = badgePolicy.position.name,
-            realInstallSourceDir = realInstallPaths?.sourceDir.orEmpty(),
-            realInstallSplitDirs = realInstallPaths?.splitSourceDirs.orEmpty(),
-            realInstallNativeLibDir = realInstallPaths?.nativeLibraryDir.orEmpty(),
-            hostInstallSourceDir = hostInstallPaths?.sourceDir.orEmpty(),
-            hostInstallSplitDirs = hostInstallPaths?.splitSourceDirs.orEmpty(),
-            hostInstallNativeLibDir = hostInstallPaths?.nativeLibraryDir.orEmpty(),
+            realInstallSourceDir = realPaths?.sourceDir.orEmpty(),
+            realInstallSplitDirs = realPaths?.splitSourceDirs.orEmpty(),
+            realInstallNativeLibDir = realPaths?.nativeLibraryDir.orEmpty(),
+            realInstallNativeLibDirSafe = realPaths?.nativeLibraryDir?.let {
+                com.modlab.sandbox.engine.sandbox.pkg.NativeLibExtractor.isSafeRealNativeLibDir(it)
+            },
+            hostInstallSourceDir = hostPaths?.sourceDir.orEmpty(),
+            hostInstallSplitDirs = hostPaths?.splitSourceDirs.orEmpty(),
+            hostInstallNativeLibDir = hostPaths?.nativeLibraryDir.orEmpty(),
         )
     }
 
@@ -380,26 +379,8 @@ class SandboxHostIpcBridge(
 
     fun handleXposedLogs(payload: XposedLogBatchPayload): AppResult<Unit> = extension.handleXposedLogBatch(payload)
 
-    fun handleLaunchStageReport(slotIndex: Int, packageName: String, userId: Int, stageName: String): AppResult<Unit> {
-        val stage = com.modlab.sandbox.engine.api.LaunchStage.entries.firstOrNull { it.name == stageName }
-            ?: return AppResult.Failure(
-                EngineError.Binder(
-                    serviceName = "SandboxIpcProvider",
-                    methodName = SandboxIpcContract.METHOD_REPORT_LAUNCH_STAGE,
-                    code = CODE_IPC_PAYLOAD_INVALID,
-                    message = "Unknown launch stage '$stageName'",
-                ),
-            )
-        launchProgressBus.publish(
-            GuestLaunchProgressEvent(
-                packageName = packageName,
-                userId = userId,
-                slotIndex = slotIndex,
-                stage = stage,
-            ),
-        )
-        return AppResult.Success(Unit)
-    }
+    fun handleLaunchStageReport(slotIndex: Int, packageName: String, userId: Int, stageName: String): AppResult<Unit> =
+        extension.handleLaunchStageReport(launchProgressBus, slotIndex, packageName, userId, stageName)
 
     suspend fun handleResolveComponentSlot(
         packageName: String,

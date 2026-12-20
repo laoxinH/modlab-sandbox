@@ -1,5 +1,6 @@
 #include "seccomp_snapshot.h"
 
+#include "isolated_deny_policy.h"
 #include "path_redirector.h"
 #include "proc_virtualizer.h"
 #include "seccomp_raw_syscall.h"
@@ -139,6 +140,7 @@ SeccompProcKind ClassifyProcLeaf(const char* leaf, std::size_t len) noexcept {
     if (len == 4 && std::memcmp(leaf, "maps", 4) == 0) return SeccompProcKind::kMaps;
     if (len == 5 && std::memcmp(leaf, "smaps", 5) == 0) return SeccompProcKind::kSmaps;
     if (len == 9 && std::memcmp(leaf, "mountinfo", 9) == 0) return SeccompProcKind::kMountInfo;
+    if (len == 6 && std::memcmp(leaf, "mounts", 6) == 0) return SeccompProcKind::kMounts;
     if (len == 6 && std::memcmp(leaf, "status", 6) == 0) return SeccompProcKind::kStatus;
     if (len == 7 && std::memcmp(leaf, "cmdline", 7) == 0) return SeccompProcKind::kCmdline;
     return SeccompProcKind::kNone;
@@ -178,6 +180,7 @@ const SeccompFlatSnapshot* PublishSeccompSnapshot(std::string_view guest_cmdline
     SeccompFlatSnapshot& dst = g_snapshot_slots[next_idx];
     dst = SeccompFlatSnapshot{};
     dst.self_pid = static_cast<std::int32_t>(getpid());
+    dst.isolated_uid = GetIsolatedUid();
 
     auto& redirector = GetPathRedirector();
     dst.path_redirect_enabled = redirector.IsEnabled();
@@ -198,6 +201,13 @@ const SeccompFlatSnapshot* PublishSeccompSnapshot(std::string_view guest_cmdline
             if (dst.exempt_count >= SeccompFlatSnapshot::kMaxExempts) break;
             if (exempt.empty()) continue;
             CopyFlatPath(dst.exempt_prefixes[dst.exempt_count++], exempt);
+        }
+    }
+    if (auto deny_snap = LoadIsolatedDenyPrefixes()) {
+        for (const auto& deny : *deny_snap) {
+            if (dst.isolated_deny_count >= SeccompFlatSnapshot::kMaxDenyPrefixes) break;
+            if (deny.empty()) continue;
+            CopyFlatPath(dst.isolated_deny_prefixes[dst.isolated_deny_count++], deny);
         }
     }
 
@@ -289,6 +299,24 @@ bool RedirectPathAsyncSafe(
         }
         out_buf[rule.dst.len + suffix_len] = '\0';
         return true;
+    }
+    return false;
+}
+
+bool IsIsolatedDeniedAsyncSafe(const SeccompFlatSnapshot& snap, const char* raw_path) noexcept {
+    if (snap.isolated_deny_count == 0 || raw_path == nullptr || raw_path[0] != '/') {
+        return false;
+    }
+    char normalized[1024];
+    std::size_t norm_len = 0;
+    if (!NormalizeAbsPathOnStack(raw_path, normalized, sizeof(normalized), norm_len)) {
+        return false;
+    }
+    for (std::uint16_t i = 0; i < snap.isolated_deny_count; ++i) {
+        if (HasBoundaryPrefix(
+                normalized, norm_len, snap.isolated_deny_prefixes[i].data, snap.isolated_deny_prefixes[i].len)) {
+            return true;
+        }
     }
     return false;
 }

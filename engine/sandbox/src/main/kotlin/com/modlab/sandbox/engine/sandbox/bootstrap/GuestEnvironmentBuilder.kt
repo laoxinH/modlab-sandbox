@@ -114,18 +114,14 @@ class DefaultGuestEnvironmentBuilder(
             appInfo.splitSourceDirs = splits.toTypedArray()
             appInfo.splitPublicSourceDirs = splits.toTypedArray()
         }
-        request.realInstallNativeLibDir
-            .takeIf { it.isNotBlank() && File(it).isDirectory }
-            ?.takeIf(::isSafeRealNativeLibDir)
-            ?.let { dir -> appInfo.nativeLibraryDir = dir }
-        val realNativeLibDir = request.realInstallNativeLibDir
-            .takeIf { it.isNotBlank() && File(it).isDirectory }
-        if (realNativeLibDir != null && !containsNativeLibraries(realNativeLibDir) &&
-            containsNativeLibraries(appInfo.nativeLibraryDir.orEmpty())
-        ) {
+        val realNativeLibDir = request.realInstallNativeLibDir.takeIf { it.isNotBlank() }
+        val realDirSafe = realNativeLibDir != null && isSafeRealNativeLibDir(request, realNativeLibDir)
+        if (realDirSafe) {
+            appInfo.nativeLibraryDir = realNativeLibDir
+        } else if (realNativeLibDir != null && containsNativeLibraries(appInfo.nativeLibraryDir.orEmpty())) {
             logger.i(
                 TAG,
-                "Real install native lib dir has no .so; keeping guest lib dir",
+                "Real install native lib dir unavailable or unsafe; keeping guest lib dir",
                 mapOf(
                     "packageName" to appInfo.packageName,
                     "realNativeLibDir" to realNativeLibDir,
@@ -308,17 +304,16 @@ class DefaultGuestEnvironmentBuilder(
      */
     private fun resolveRuntimeNativeLibDir(request: GuestBootstrapRequest, appInfo: ApplicationInfo): String {
         val realNativeLibDir = request.realInstallNativeLibDir
-            .takeIf { it.isNotBlank() && File(it).isDirectory }
-            ?.takeIf(::isSafeRealNativeLibDir)
+            .takeIf { it.isNotBlank() && isSafeRealNativeLibDir(request, it) }
         if (realNativeLibDir != null) return realNativeLibDir
         val recordNativeLibDir = request.packageRecord.nativeLibDir.takeIf { it.isNotBlank() }
         if (recordNativeLibDir != null) return recordNativeLibDir
         return appInfo.nativeLibraryDir?.takeIf { it.isNotBlank() } ?: request.packageRecord.nativeLibDir
     }
 
-    private fun isSafeRealNativeLibDir(dirPath: String): Boolean = containsNativeLibraries(dirPath) &&
-        !com.modlab.sandbox.engine.sandbox.pkg.NativeLibExtractor
-            .containsAlwaysForbiddenHookLibrary(File(dirPath))
+    private fun isSafeRealNativeLibDir(request: GuestBootstrapRequest, dirPath: String): Boolean =
+        request.realInstallNativeLibDirSafe ?: com.modlab.sandbox.engine.sandbox.pkg.NativeLibExtractor
+            .isSafeRealNativeLibDir(dirPath)
 
     private fun containsNativeLibraries(dirPath: String): Boolean = runCatching {
         File(dirPath).listFiles()?.any { file -> file.isFile && file.name.endsWith(".so") } == true

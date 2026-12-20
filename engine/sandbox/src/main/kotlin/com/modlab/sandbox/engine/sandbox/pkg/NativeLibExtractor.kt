@@ -420,6 +420,15 @@ class NativeLibExtractor {
         fun containsAlwaysForbiddenHookLibrary(libDir: File): Boolean =
             libDir.isDirectory && ALWAYS_FORBIDDEN_HOOK_LIBS.any { File(libDir, it).isFile }
 
+        fun isSafeRealNativeLibDir(dirPath: String): Boolean {
+            if (dirPath.isBlank()) return false
+            val dir = File(dirPath)
+            if (!dir.isDirectory || containsAlwaysForbiddenHookLibrary(dir)) return false
+            return runCatching {
+                dir.listFiles()?.any { file -> file.isFile && file.name.endsWith(".so") } == true
+            }.getOrDefault(false)
+        }
+
         fun purgeAlwaysForbiddenHookLibraries(libDir: File): List<String> {
             if (!libDir.isDirectory) return emptyList()
             return ALWAYS_FORBIDDEN_HOOK_LIBS.mapNotNull { soName ->

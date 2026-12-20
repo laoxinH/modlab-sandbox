@@ -1,11 +1,16 @@
 package com.modlab.sandbox.engine.binder.loopback
 
+import android.os.Binder
+import android.os.IBinder
 import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.engine.binder.BinderContext
 import com.modlab.sandbox.engine.binder.BinderProxyRegistry
+import com.modlab.sandbox.engine.binder.ServiceManagerHook
 import com.modlab.sandbox.engine.binder.proxies.AppOpsManagerProxy
 import com.modlab.sandbox.engine.binder.proxies.PackageManagerProxy
 import com.modlab.sandbox.engine.binder.proxies.PermissionManagerProxy
+import java.io.File
+import java.lang.reflect.Modifier
 
 /**
  * Result of binding eligible [BinderProxyRegistry] services to local `IXxx$Stub` loopback endpoints.
@@ -57,7 +62,20 @@ object BinderLoopbackInstaller {
         "android.media.IAudioFlinger",
         "android.media.IMediaPlayerService",
         "android.media.IMediaLogService",
+        "android.media.IMediaCodecService",
+        "android.media.IMediaExtractorService",
         "android.media.IResourceManagerService",
+        "android.net.INetd",
+        "android.os.IBatteryPropertiesRegistrar",
+        "android.os.IIncidentCompanion",
+        "android.os.IIncidentManager",
+        "android.os.IProcessInfoService",
+        "android.os.IStatsCompanionService",
+        "android.os.IStoraged",
+        "android.os.ISystemUpdateManager",
+        "android.os.IThermalService",
+        "android.os.IUpdateEngine",
+        "android.os.IVold",
         "android.view.IWindowSession",
         "android.view.IWindow",
         "android.view.IRemoteAnimationRunner",
@@ -73,14 +91,56 @@ object BinderLoopbackInstaller {
         "vendor.",
     )
 
+    private val EXCLUDED_SERVICE_NAME_PREFIXES: List<String> = listOf(
+        "android.hardware.",
+        "android.frameworks.",
+        "android.system.",
+        "android.security.",
+        "vendor.",
+        "SurfaceFlinger",
+        "gpu",
+        "drm.",
+        "media.audio_flinger",
+        "media.camera",
+        "media.codec",
+        "media.extractor",
+        "media.log",
+        "media.metrics",
+        "media.player",
+        "media.resource_manager",
+        "media.swcodec",
+        "sensorservice",
+        "vold",
+        "installd",
+        "storaged",
+        "netd",
+        "dnsresolver",
+        "apexservice",
+        "keystore",
+        "gatekeeper",
+        "incident",
+        "perfetto",
+        "tombstoned",
+        "stats",
+        "meminfo",
+        "cpuinfo",
+        "gfxinfo",
+        "dbinfo",
+        "procstats",
+        "batterystats",
+        "binder_calls_stats",
+        "thermalservice",
+    )
+
     /**
-     * Standard Android secondary system services pre-bound with [GenericPackageRewriteProxy] in
-     * exact-allowlist `FULL_SYSTEM_SERVICES` mode (avoiding unbounded runtime auto-DEX compilation
-     * on arbitrary third-party/app-private Binders while still covering secondary framework services).
+     * Fallback standard Android secondary system services used when `ServiceManager.listServices()`
+     * is unavailable or restricted, and merged with dynamically discovered services so standard
+     * framework services are never missed.
      */
     val SECONDARY_SYSTEM_SERVICES: List<String> = listOf(
         "account",
         "audio",
+        "backup",
         "bluetooth_manager",
         "clipboard",
         "companiondevice",
@@ -90,7 +150,10 @@ object BinderLoopbackInstaller {
         "display",
         "dropbox",
         "grammatical_inflection",
+        "imms",
+        "iphonesubinfo",
         "isms",
+        "isub",
         "location",
         "media_projection",
         "media_router",
@@ -99,6 +162,7 @@ object BinderLoopbackInstaller {
         "network_stats",
         "phone",
         "power",
+        "restrictions",
         "role",
         "safety_center",
         "search",
@@ -117,6 +181,8 @@ object BinderLoopbackInstaller {
         registry: BinderProxyRegistry,
         binderContext: BinderContext,
         passthroughGuard: NativePassthroughGuard,
+        dexCacheDir: File? = null,
+        serviceManagerHook: ServiceManagerHook = ServiceManagerHook.Default,
     ): BinderLoopbackPlan {
         if (mode == BinderLoopbackMode.DISABLED) {
             BinderLoopbackDispatcher.clear()
@@ -124,16 +190,20 @@ object BinderLoopbackInstaller {
         }
         BinderLoopbackDispatcher.clear()
         BinderLoopbackDispatcher.configureDiagnostics(binderContext.onDiagnostic)
+        StubSubclassFactory.configureDexCacheDir(dexCacheDir)
 
         val fullMode = mode == BinderLoopbackMode.FULL_SYSTEM_SERVICES
         val resolvedCore = resolveCoreCandidates(selectCandidateServices(mode, registry), registry)
         val secondarySpecs = if (fullMode) {
-            discoverSecondaryServices(resolvedCore.map { it.stubClassName }.toSet())
+            discoverSecondaryServices(
+                coreStubClasses = resolvedCore.map { it.stubClassName }.toSet(),
+                serviceManagerHook = serviceManagerHook,
+            )
         } else {
             emptyList()
         }
 
-        // Pre-compile all allowlisted core + secondary Stub subclasses into ONE merged DEX image.
+        // Pre-compile all allowlisted core + secondary Stub subclasses into ONE merged read-only DEX.
         StubSubclassFactory.precompileBatch(resolvedCore.map { it.stubClass } + secondarySpecs.map { it.stubClass })
 
         val boundServices = LinkedHashSet<String>()
@@ -150,6 +220,22 @@ object BinderLoopbackInstaller {
             skipServiceManagerFallback = fullMode,
         )
     }
+
+    internal fun isDescriptorDenied(descriptor: String): Boolean = DEFAULT_DENYLIST_DESCRIPTORS.any { entry ->
+        if (entry.endsWith(".")) descriptor.startsWith(entry) else descriptor == entry
+    }
+
+    internal fun isServiceNameCandidate(serviceName: String): Boolean = serviceName.isNotBlank() &&
+        '/' !in serviceName &&
+        EXCLUDED_SERVICE_NAME_PREFIXES.none { prefix -> serviceName.startsWith(prefix) }
+
+    internal fun collectCandidateSecondaryNames(listedServices: List<String>): List<String> =
+        (listedServices + SECONDARY_SYSTEM_SERVICES)
+            .asSequence()
+            .filter(::isServiceNameCandidate)
+            .distinct()
+            .sorted()
+            .toList()
 
     private data class CoreServiceSpec(
         val proxy: com.modlab.sandbox.engine.binder.AbstractBinderProxy,
@@ -214,28 +300,27 @@ object BinderLoopbackInstaller {
         }
     }
 
-    private fun discoverSecondaryServices(coreStubClasses: Set<String>): List<SecondaryServiceSpec> {
+    private fun discoverSecondaryServices(
+        coreStubClasses: Set<String>,
+        serviceManagerHook: ServiceManagerHook,
+    ): List<SecondaryServiceSpec> {
         val seenDescriptors = HashSet<String>(coreStubClasses.map { it.removeSuffix("\$Stub") })
-        return SECONDARY_SYSTEM_SERVICES.mapNotNull { serviceName ->
-            resolveSecondaryServiceSpec(serviceName, seenDescriptors)
-        }
+        val candidateNames = collectCandidateSecondaryNames(serviceManagerHook.listServices())
+        return candidateNames
+            .mapNotNull { serviceName -> resolveSecondaryServiceSpec(serviceName, seenDescriptors, serviceManagerHook) }
+            .sortedBy { it.descriptor }
     }
 
     private fun resolveSecondaryServiceSpec(
         serviceName: String,
         seenDescriptors: MutableSet<String>,
+        serviceManagerHook: ServiceManagerHook,
     ): SecondaryServiceSpec? {
-        val binder = (
-            com.modlab.sandbox.engine.binder.ServiceManagerHook.Default.getServiceBinder(serviceName)
-                as? AppResult.Success
-            )?.data
+        val binder = (serviceManagerHook.checkServiceBinder(serviceName) as? AppResult.Success)?.data
         val descriptor = binder?.let { runCatching { it.interfaceDescriptor }.getOrNull() }
-            ?.takeIf { it.isNotBlank() && it !in DEFAULT_DENYLIST_DESCRIPTORS }
+            ?.takeIf { it.isNotBlank() && !isDescriptorDenied(it) }
         val stubClass = if (descriptor != null && seenDescriptors.add(descriptor)) {
-            (
-                com.modlab.sandbox.engine.binder.BinderReflection.findClass("$descriptor\$Stub", serviceName)
-                    as? AppResult.Success
-                )?.data
+            findBootclasspathStubClass(descriptor)
         } else {
             null
         }
@@ -245,6 +330,11 @@ object BinderLoopbackInstaller {
             null
         }
     }
+
+    private fun findBootclasspathStubClass(descriptor: String): Class<*>? = runCatching {
+        val clazz = Class.forName("$descriptor\$Stub", false, null)
+        clazz.takeIf { Modifier.isAbstract(it.modifiers) && Binder::class.java.isAssignableFrom(it) }
+    }.getOrNull()
 
     private fun selectCandidateServices(mode: BinderLoopbackMode, registry: BinderProxyRegistry): List<String> =
         when (mode) {

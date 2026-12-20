@@ -33,7 +33,7 @@ import java.util.concurrent.atomic.AtomicReference
 object GuestTaskDescriptionPatcher {
     const val TASK_ICON_SIZE_PX = SandboxIconBadgeRenderer.DEFAULT_OUTPUT_SIZE_PX
     internal const val LAST_ACTIVITY_EXIT_DEBOUNCE_MS = 500L
-    private const val ICON_DECODE_THREAD_NAME = "modlab-task-icon-decode"
+    private const val ICON_DECODE_THREAD_NAME = "task-icon-worker"
     private val reflector = HiddenApiReflector()
 
     @Volatile

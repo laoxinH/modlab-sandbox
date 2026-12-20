@@ -2,6 +2,7 @@
 
 #include "guest_mount_identity.h"
 #include "hook_errno_guard.h"
+#include "isolated_deny_policy.h"
 #include "path_redirector.h"
 #include "plt_hook_backend.h"
 #include "proc_virtualizer.h"
@@ -89,6 +90,10 @@ long HandleSyscallOpenat(long dirfd_arg, long path_arg, long flags_arg, long mod
     const int flags = static_cast<int>(flags_arg);
     char abs_buf[1024];
     const char* lookup_path = ResolveRelativeDirFdPath(dirfd, raw_path, abs_buf, sizeof(abs_buf));
+    if (IsIsolatedDeniedPath(lookup_path)) {
+        errno = EACCES;
+        return -1;
+    }
     const long match_dirfd = (lookup_path != raw_path) ? static_cast<long>(AT_FDCWD) : dirfd_arg;
 
     ProcFileKind proc_kind = ProcFileKind::kNone;
@@ -112,6 +117,10 @@ long HandleSyscallReadlinkat(long dirfd_arg, long path_arg, long buf_arg, long b
     const std::size_t bufsiz = static_cast<std::size_t>(bufsiz_arg);
     char abs_buf[1024];
     const char* lookup_path = ResolveRelativeDirFdPath(dirfd, raw_path, abs_buf, sizeof(abs_buf));
+    if (IsIsolatedDeniedPath(lookup_path)) {
+        errno = EACCES;
+        return -1;
+    }
     const long match_dirfd = (lookup_path != raw_path) ? static_cast<long>(AT_FDCWD) : dirfd_arg;
 
     ResolvedPath resolved;
@@ -130,6 +139,10 @@ long HandleSyscallSinglePathAt(long nr, long dirfd_arg, long path_arg, long a2, 
     const char* raw_path = reinterpret_cast<const char*>(path_arg);
     char abs_buf[1024];
     const char* lookup_path = ResolveRelativeDirFdPath(dirfd, raw_path, abs_buf, sizeof(abs_buf));
+    if (IsIsolatedDeniedPath(lookup_path)) {
+        errno = EACCES;
+        return -1;
+    }
     const long match_dirfd = (lookup_path != raw_path) ? static_cast<long>(AT_FDCWD) : dirfd_arg;
 
     ResolvedPath resolved;
@@ -153,6 +166,10 @@ long HandleSyscallRenameat(long nr, long olddirfd, long oldpath_arg, long newdir
     char abs_new[1024];
     const char* lookup_old = ResolveRelativeDirFdPath(static_cast<int>(olddirfd), raw_old, abs_old, sizeof(abs_old));
     const char* lookup_new = ResolveRelativeDirFdPath(static_cast<int>(newdirfd), raw_new, abs_new, sizeof(abs_new));
+    if (IsIsolatedDeniedPath(lookup_old) || IsIsolatedDeniedPath(lookup_new)) {
+        errno = EACCES;
+        return -1;
+    }
 
     ResolvedPath resolved_old;
     ResolvedPath resolved_new;
@@ -171,6 +188,10 @@ int HookOpenat2Fortify(int dirfd, const char* path, int flags) {
     PltCallScope scope(__builtin_return_address(0));
     char abs_buf[1024];
     const char* lookup_path = ResolveRelativeDirFdPath(dirfd, path, abs_buf, sizeof(abs_buf));
+    if (IsIsolatedDeniedPath(lookup_path)) {
+        errno = EACCES;
+        return -1;
+    }
     const int match_dirfd = (lookup_path != path) ? AT_FDCWD : dirfd;
 
     SuccessErrnoGuard errno_guard;
@@ -191,6 +212,10 @@ int HookOpenat2Fortify(int dirfd, const char* path, int flags) {
 
 FILE* HookFopen64(const char* path, const char* mode) {
     PltCallScope scope(__builtin_return_address(0));
+    if (IsIsolatedDeniedPath(path)) {
+        errno = EACCES;
+        return nullptr;
+    }
     SuccessErrnoGuard errno_guard;
     ProcFileKind proc_kind = ProcFileKind::kNone;
     FILE* result = nullptr;
@@ -208,6 +233,10 @@ FILE* HookFopen64(const char* path, const char* mode) {
 
 int HookStatfs(const char* path, struct statfs* buf) {
     PltCallScope scope(__builtin_return_address(0));
+    if (IsIsolatedDeniedPath(path)) {
+        errno = EACCES;
+        return -1;
+    }
     SuccessErrnoGuard errno_guard;
     ResolvedPath resolved;
     const char* target = GetPathRedirector().Redirect(path, resolved);
@@ -218,6 +247,10 @@ int HookStatfs(const char* path, struct statfs* buf) {
 
 int HookStatfs64(const char* path, struct statfs64* buf) {
     PltCallScope scope(__builtin_return_address(0));
+    if (IsIsolatedDeniedPath(path)) {
+        errno = EACCES;
+        return -1;
+    }
     SuccessErrnoGuard errno_guard;
     ResolvedPath resolved;
     const char* target = GetPathRedirector().Redirect(path, resolved);
@@ -251,6 +284,25 @@ long HookSyscall(long number, long a0, long a1, long a2, long a3, long a4, long 
         case __NR_renameat2:
             result = HandleSyscallRenameat(number, a0, a1, a2, a3, a4);
             break;
+        case __NR_getuid:
+        case __NR_geteuid: {
+            const int iso_uid = GetIsolatedUid();
+            result = iso_uid > 0 ? static_cast<long>(iso_uid) : CallOriginal(&HookSyscall, number, a0, a1, a2, a3, a4, a5);
+            break;
+        }
+        case __NR_getresuid: {
+            const int iso_uid = GetIsolatedUid();
+            if (iso_uid > 0) {
+                const auto v = static_cast<uid_t>(iso_uid);
+                if (a0 != 0) *reinterpret_cast<uid_t*>(a0) = v;
+                if (a1 != 0) *reinterpret_cast<uid_t*>(a1) = v;
+                if (a2 != 0) *reinterpret_cast<uid_t*>(a2) = v;
+                result = 0;
+            } else {
+                result = CallOriginal(&HookSyscall, number, a0, a1, a2, a3, a4, a5);
+            }
+            break;
+        }
         default:
             result = CallOriginal(&HookSyscall, number, a0, a1, a2, a3, a4, a5);
             break;
