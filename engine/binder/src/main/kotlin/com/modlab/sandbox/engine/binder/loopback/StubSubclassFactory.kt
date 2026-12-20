@@ -2,6 +2,7 @@ package com.modlab.sandbox.engine.binder.loopback
 
 import android.os.Binder
 import android.os.IInterface
+import com.modlab.sandbox.core.common.reflection.HiddenApiBypassAccessor
 import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.core.error.EngineError
 import com.modlab.sandbox.engine.binder.BinderErrorCodes
@@ -110,9 +111,16 @@ internal object StubSubclassFactory {
         val signatures = LinkedHashMap<String, Method>()
         val aidlInterfaces = stubClass.interfaces.filter { IInterface::class.java.isAssignableFrom(it) }
         val targets = aidlInterfaces.ifEmpty { stubClass.interfaces.toList() }
-        targets.forEach { iface ->
-            iface.methods.forEach { method ->
+        val visited = LinkedHashSet<Class<*>>()
+        val queue = ArrayDeque<Class<*>>(targets)
+        while (queue.isNotEmpty()) {
+            val iface = queue.removeFirst()
+            if (!visited.add(iface)) continue
+            val allMethods = HiddenApiBypassAccessor.getDeclaredMethods(iface) +
+                runCatching { iface.methods.toList() }.getOrDefault(emptyList())
+            allMethods.forEach { method ->
                 if (!Modifier.isStatic(method.modifiers) &&
+                    !Modifier.isPrivate(method.modifiers) &&
                     method.declaringClass != Any::class.java &&
                     method.name != "asBinder"
                 ) {
@@ -120,29 +128,32 @@ internal object StubSubclassFactory {
                     signatures.putIfAbsent(key, method)
                 }
             }
+            iface.interfaces.forEach { queue.addLast(it) }
         }
         return signatures.entries.sortedBy { it.key }.map { it.value }
     }
 
-    private fun collectEnforcePermissionMethods(stubClass: Class<*>): List<String> = stubClass.declaredMethods
-        .asSequence()
-        .filter { method ->
-            method.name.endsWith(ENFORCE_PERMISSION_SUFFIX) &&
-                method.parameterCount == 0 &&
-                method.returnType == Void.TYPE &&
-                !Modifier.isFinal(method.modifiers) &&
-                !Modifier.isStatic(method.modifiers) &&
-                !Modifier.isPrivate(method.modifiers)
-        }
-        .map { it.name }
-        .distinct()
-        .sorted()
-        .toList()
+    private fun collectEnforcePermissionMethods(stubClass: Class<*>): List<String> =
+        HiddenApiBypassAccessor.getDeclaredMethods(stubClass)
+            .asSequence()
+            .filter { method ->
+                method.name.endsWith(ENFORCE_PERMISSION_SUFFIX) &&
+                    method.parameterCount == 0 &&
+                    method.returnType == Void.TYPE &&
+                    !Modifier.isFinal(method.modifiers) &&
+                    !Modifier.isStatic(method.modifiers) &&
+                    !Modifier.isPrivate(method.modifiers)
+            }
+            .map { it.name }
+            .distinct()
+            .sorted()
+            .toList()
 
     private fun resolveSuperInitParam(stubClass: Class<*>): String? {
-        val hasZeroArg = stubClass.declaredConstructors.any { it.parameterCount == 0 }
+        val ctors = HiddenApiBypassAccessor.getDeclaredConstructors(stubClass)
+        val hasZeroArg = ctors.any { it.parameterCount == 0 }
         if (hasZeroArg) return null
-        val enforcerCtor = stubClass.declaredConstructors.firstOrNull { ctor ->
+        val enforcerCtor = ctors.firstOrNull { ctor ->
             ctor.parameterCount == 1 && ctor.parameterTypes[0].name == PERMISSION_ENFORCER_CLASS
         }
         return enforcerCtor?.let { toTypeDescriptor(it.parameterTypes[0]) }

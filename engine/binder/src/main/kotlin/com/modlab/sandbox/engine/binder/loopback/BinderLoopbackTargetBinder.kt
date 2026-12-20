@@ -5,6 +5,7 @@ import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.engine.binder.AbstractBinderProxy
 import com.modlab.sandbox.engine.binder.BinderReflection
 import com.modlab.sandbox.engine.binder.proxies.ActivityClientProxy
+import com.modlab.sandbox.engine.binder.proxies.WindowManagerProxy
 import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Proxy
 import java.util.WeakHashMap
@@ -38,6 +39,9 @@ internal fun AbstractBinderProxy.bindLoopbackTargetForBinder(
 
         is AppResult.Success -> {
             attachLoopbackTarget(wrapInterfaceWithPassthrough(ifaceResult.data, passthroughGuard))
+            if (this is WindowManagerProxy) {
+                clearCachedWindowSession()
+            }
             AppResult.Success(Unit)
         }
     }

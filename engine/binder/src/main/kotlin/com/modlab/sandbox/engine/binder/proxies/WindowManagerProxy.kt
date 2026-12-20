@@ -13,6 +13,8 @@ import com.modlab.sandbox.engine.binder.MethodInterceptor
 import com.modlab.sandbox.engine.binder.RewriteArgsInterceptor
 import com.modlab.sandbox.engine.binder.ServiceManagerHook
 import com.modlab.sandbox.engine.binder.TypeBasedArgRewriter
+import com.modlab.sandbox.engine.binder.loopback.BinderLoopbackDispatcher
+import com.modlab.sandbox.engine.binder.loopback.LocalInterfaceBinder
 import java.lang.reflect.InvocationHandler
 import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Method
@@ -92,6 +94,23 @@ class WindowManagerProxy(
         }
     }
 
+    /**
+     * Clears any pre-cached raw `IWindowSession` on `WindowManagerGlobal` without touching
+     * `sWindowManagerService`, so Stub loopback mode forces fresh `openSession()` calls through
+     * `IWindowManager$Stub` -> [WindowSessionHandler].
+     */
+    internal fun clearCachedWindowSession() {
+        val wmgClass = (BinderReflection.findClass(WINDOW_MANAGER_GLOBAL_CLASS, SERVICE_NAME) as? AppResult.Success)
+            ?.data ?: return
+        BinderReflection.setFieldValue(
+            target = null,
+            clazz = wmgClass,
+            fieldName = "sWindowSession",
+            value = null,
+            serviceName = SERVICE_NAME,
+        )
+    }
+
     override fun onPostInstall(proxyInterface: Any, proxyBinder: IBinder): EngineError.Binder? {
         val wmgClassResult = BinderReflection.findClass(WINDOW_MANAGER_GLOBAL_CLASS, SERVICE_NAME)
         if (wmgClassResult is AppResult.Failure) return null
@@ -125,16 +144,32 @@ class WindowManagerProxy(
 
     private class WindowSessionHandler(private val target: Any, private val binderContext: BinderContext) :
         InvocationHandler {
+        private var localBinder: IBinder? = null
+
         override fun invoke(proxy: Any, method: Method, args: Array<Any?>?): Any? {
             if (method.declaringClass == Any::class.java) {
-                return when (method.name) {
-                    "equals" -> proxy === args?.firstOrNull()
-                    "hashCode" -> System.identityHashCode(proxy)
-                    "toString" -> "WindowSessionProxy($target)"
-                    else -> null
-                }
+                return handleObjectMethod(proxy, method, args)
             }
-            val safeArgs = args ?: emptyArray()
+            if (method.name == "asBinder" && BinderLoopbackDispatcher.isActive()) {
+                resolveLoopbackBinder(proxy)?.let { return it }
+            }
+            return invokeSessionTarget(method, args ?: emptyArray())
+        }
+
+        private fun handleObjectMethod(proxy: Any, method: Method, args: Array<Any?>?): Any? = when (method.name) {
+            "equals" -> proxy === args?.firstOrNull()
+            "hashCode" -> System.identityHashCode(proxy)
+            "toString" -> "WindowSessionProxy($target)"
+            else -> null
+        }
+
+        private fun resolveLoopbackBinder(proxy: Any): IBinder? = localBinder ?: LocalInterfaceBinder.wrapOrFallback(
+            rawTarget = target,
+            wrappedProxy = proxy,
+            descriptor = WINDOW_SESSION_INTERFACE,
+        ).also { localBinder = it }
+
+        private fun invokeSessionTarget(method: Method, safeArgs: Array<Any?>): Any? {
             rewriteWindowSessionArgs(safeArgs)
             return try {
                 method.isAccessible = true
@@ -161,6 +196,7 @@ class WindowManagerProxy(
     companion object {
         const val SERVICE_NAME = "window"
         private const val STUB_CLASS = "android.view.IWindowManager\$Stub"
+        private const val WINDOW_SESSION_INTERFACE = "android.view.IWindowSession"
         private const val WINDOW_MANAGER_GLOBAL_CLASS = "android.view.WindowManagerGlobal"
     }
 }
