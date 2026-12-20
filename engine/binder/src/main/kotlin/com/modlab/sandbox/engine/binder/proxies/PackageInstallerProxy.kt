@@ -9,6 +9,8 @@ import com.modlab.sandbox.engine.binder.BinderContext
 import com.modlab.sandbox.engine.binder.BinderErrorCodes
 import com.modlab.sandbox.engine.binder.BinderReflection
 import com.modlab.sandbox.engine.binder.TypeBasedArgRewriter
+import com.modlab.sandbox.engine.binder.loopback.BinderLoopbackDispatcher
+import com.modlab.sandbox.engine.binder.loopback.LocalInterfaceBinder
 import java.lang.reflect.InvocationHandler
 import java.lang.reflect.Method
 import java.lang.reflect.Proxy
@@ -64,8 +66,17 @@ class PackageInstallerProxy(
     }
 
     private fun createInstallerProxy(rawInstaller: Any, interfaces: Array<Class<*>>): Any {
-        val handler = InvocationHandler { _, method, rawArgs ->
-            handleInstallerCall(rawInstaller, method, rawArgs ?: emptyArray())
+        var localBinder: android.os.IBinder? = null
+        val handler = InvocationHandler { proxy, method, rawArgs ->
+            if (method.name == "asBinder" && BinderLoopbackDispatcher.isActive()) {
+                localBinder ?: LocalInterfaceBinder.wrapOrFallback(
+                    rawTarget = rawInstaller,
+                    wrappedProxy = proxy,
+                    descriptor = INSTALLER_INTERFACE,
+                ).also { localBinder = it } ?: handleInstallerCall(rawInstaller, method, rawArgs ?: emptyArray())
+            } else {
+                handleInstallerCall(rawInstaller, method, rawArgs ?: emptyArray())
+            }
         }
         return try {
             Proxy.newProxyInstance(rawInstaller.javaClass.classLoader ?: javaClass.classLoader, interfaces, handler)
@@ -230,6 +241,7 @@ class PackageInstallerProxy(
 
     companion object {
         const val SERVICE_NAME = "package_installer"
+        private const val INSTALLER_INTERFACE = "android.content.pm.IPackageInstaller"
         private const val SESSION_INTERFACE = "android.content.pm.IPackageInstallerSession"
     }
 }

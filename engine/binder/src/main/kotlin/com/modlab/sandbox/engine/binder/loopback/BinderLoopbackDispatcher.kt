@@ -12,7 +12,6 @@ import com.modlab.sandbox.engine.binder.BinderContext
 import com.modlab.sandbox.engine.binder.BinderErrorCodes
 import com.modlab.sandbox.engine.binder.BinderReflection
 import java.lang.reflect.InvocationTargetException
-import java.lang.reflect.Proxy
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 
@@ -28,6 +27,7 @@ import java.util.concurrent.atomic.AtomicLong
 object BinderLoopbackDispatcher {
     private val endpoints = ConcurrentHashMap<String, LoopbackEndpoint>()
     private val autoEndpoints = ConcurrentHashMap<String, LoopbackEndpoint>()
+    private val unhandledDescriptors = ConcurrentHashMap.newKeySet<String>()
     private val interceptedCalls = AtomicLong(0L)
     private val fallbackCalls = AtomicLong(0L)
     private val parcelableExceptions = AtomicLong(0L)
@@ -41,6 +41,8 @@ object BinderLoopbackDispatcher {
     private val enteredFlag = object : ThreadLocal<BooleanArray>() {
         override fun initialValue(): BooleanArray = booleanArrayOf(false)
     }
+
+    private val currentIncomingBinder = ThreadLocal<IBinder?>()
 
     private fun currentEnteredFlag(): BooleanArray =
         enteredFlag.get() ?: booleanArrayOf(false).also { enteredFlag.set(it) }
@@ -63,6 +65,7 @@ object BinderLoopbackDispatcher {
     fun setAutoEndpointFactory(factory: AutoLoopbackEndpointFactory?) {
         autoEndpointFactory = factory
         autoEndpoints.clear()
+        unhandledDescriptors.clear()
     }
 
     fun registerEndpoint(endpoint: LoopbackEndpoint) {
@@ -120,9 +123,12 @@ object BinderLoopbackDispatcher {
 
     fun registeredDescriptors(): Set<String> = endpoints.keys.toSet()
 
+    fun isActive(): Boolean = endpoints.isNotEmpty() || autoEndpointFactory != null
+
     fun clear() {
         endpoints.clear()
         autoEndpoints.clear()
+        unhandledDescriptors.clear()
         autoEndpointFactory = null
         diagnosticReporter = null
         interceptedCalls.set(0L)
@@ -158,7 +164,17 @@ object BinderLoopbackDispatcher {
             fallbackCalls.incrementAndGet()
             return false
         }
-        return invokeEndpoint(endpoint, code, data, reply, flags)
+        val previousBinder = currentIncomingBinder.get()
+        currentIncomingBinder.set(binder)
+        return try {
+            invokeEndpoint(endpoint, code, data, reply, flags)
+        } finally {
+            if (previousBinder != null) {
+                currentIncomingBinder.set(previousBinder)
+            } else {
+                currentIncomingBinder.remove()
+            }
+        }
     }
 
     @Suppress("TooGenericExceptionCaught")
@@ -197,9 +213,13 @@ object BinderLoopbackDispatcher {
 
     private fun resolveEndpoint(descriptor: String, binder: IBinder): LoopbackEndpoint? {
         val existing = endpoints[descriptor] ?: autoEndpoints[descriptor]
-        if (existing != null) return existing
+        if (existing != null || descriptor in unhandledDescriptors) return existing
         val created = autoEndpointFactory?.create(descriptor, binder)
-        return created?.let { autoEndpoints.putIfAbsent(descriptor, it) ?: it }
+        if (created == null) {
+            unhandledDescriptors.add(descriptor)
+            return null
+        }
+        return autoEndpoints.putIfAbsent(descriptor, created) ?: created
     }
 
     private val onTransactMethod: java.lang.reflect.Method by lazy {
@@ -294,8 +314,12 @@ object BinderLoopbackDispatcher {
                 binderContext = binderContext,
             )
         }
-        val bound = proxy != null &&
-            proxy.bindLoopbackTargetForBinder(stubClassName, binder, passthroughGuard) is AppResult.Success
+        val bound = proxy != null && proxy.bindPerInstanceAutoTarget(
+            stubClass = stubClassName,
+            initialBinder = binder,
+            passthroughGuard = passthroughGuard,
+            currentBinderProvider = { currentIncomingBinder.get() ?: binder },
+        ) is AppResult.Success
         val stub = if (bound) {
             (
                 StubSubclassFactory.instantiate(
@@ -309,44 +333,5 @@ object BinderLoopbackDispatcher {
             null
         }
         return stub?.let { LoopbackEndpoint(descriptor, descriptor, it) }
-    }
-}
-
-internal fun AbstractBinderProxy.bindLoopbackTarget(
-    stubClass: String,
-    passthroughGuard: NativePassthroughGuard,
-): AppResult<Unit> = when (val binderResult = loopbackServiceManagerHook.getServiceBinder(serviceName)) {
-    is AppResult.Failure -> binderResult
-    is AppResult.Success -> bindLoopbackTargetForBinder(stubClass, binderResult.data, passthroughGuard)
-}
-
-internal fun AbstractBinderProxy.bindLoopbackTargetForBinder(
-    stubClass: String,
-    originalBinder: IBinder,
-    passthroughGuard: NativePassthroughGuard,
-): AppResult<Unit> =
-    when (val ifaceResult = loopbackServiceManagerHook.asInterface(serviceName, stubClass, originalBinder)) {
-        is AppResult.Failure -> ifaceResult
-
-        is AppResult.Success -> {
-            attachLoopbackTarget(wrapInterfaceWithPassthrough(ifaceResult.data, passthroughGuard))
-            AppResult.Success(Unit)
-        }
-    }
-
-private fun wrapInterfaceWithPassthrough(originalInterface: Any, passthroughGuard: NativePassthroughGuard): Any {
-    val interfaces = BinderReflection.collectAllInterfaces(originalInterface.javaClass)
-    if (interfaces.isEmpty()) return originalInterface
-    return Proxy.newProxyInstance(
-        originalInterface.javaClass.classLoader ?: BinderLoopbackDispatcher::class.java.classLoader,
-        interfaces,
-    ) { _, method, args ->
-        passthroughGuard.runPassthrough {
-            try {
-                method.invoke(originalInterface, *(args ?: emptyArray()))
-            } catch (ex: InvocationTargetException) {
-                throw ex.targetException ?: ex
-            }
-        }
     }
 }

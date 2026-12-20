@@ -179,4 +179,77 @@ class BinderLoopbackDispatcherTest {
         verify(exactly = 1) { reply.writeException(match { it is SecurityException }) }
         assertEquals(1L, BinderLoopbackDispatcher.stats().parcelableExceptions)
     }
+
+    @Test
+    fun `negative cache avoids repeated auto endpoint lookups for unknown descriptors`() {
+        val factoryCalls = AtomicInteger(0)
+        BinderLoopbackDispatcher.setAutoEndpointFactory { _, _ ->
+            factoryCalls.incrementAndGet()
+            null
+        }
+
+        val binder = mockk<IBinder>(relaxed = true)
+        val data = mockk<Parcel>(relaxed = true)
+        val reply = mockk<Parcel>(relaxed = true)
+
+        assertFalse(BinderLoopbackDispatcher.dispatchTransact(binder, "com.vendor.IPrivate", 1, data, reply, 0))
+        assertFalse(BinderLoopbackDispatcher.dispatchTransact(binder, "com.vendor.IPrivate", 2, data, reply, 0))
+        assertEquals(1, factoryCalls.get(), "Unknown descriptors should be cached after first lookup")
+        assertEquals(2L, BinderLoopbackDispatcher.stats().fallbackCalls)
+    }
+
+    @Test
+    fun `full mode plan skips ServiceManager fallback and populates denylist`() {
+        val context = BinderContext(hostPackageName = "com.modlab.sandbox", guestPackageName = "com.guest.app")
+        val registry = BinderProxyRegistry(context)
+        val guard = object : NativePassthroughGuard {
+            override fun <T> runPassthrough(block: () -> T): T = block()
+        }
+
+        val plan = BinderLoopbackInstaller.bindForMode(
+            mode = BinderLoopbackMode.FULL_SYSTEM_SERVICES,
+            registry = registry,
+            binderContext = context,
+            passthroughGuard = guard,
+        )
+
+        assertEquals(BinderLoopbackMode.FULL_SYSTEM_SERVICES, plan.mode)
+        assertTrue(plan.interceptAllExceptDenylist)
+        assertTrue(plan.skipServiceManagerFallback)
+        assertTrue(BinderLoopbackDispatcher.isActive())
+        assertTrue("android.os.IMessenger" in plan.denylistDescriptors)
+        assertTrue("android.content.IContentProvider" in plan.denylistDescriptors)
+        assertTrue("com.modlab.sandbox." in plan.denylistDescriptors)
+    }
+
+    @Test
+    fun `ActivityClientProxy binds via singleton controller without touching ServiceManager`() {
+        val realBinder = mockk<IBinder>(relaxed = true)
+        val controller = SampleTarget(AtomicInteger(0), realBinder)
+        var replaced = false
+        val adapter = object : com.modlab.sandbox.engine.binder.proxies.ActivityClientSingletonAdapter {
+            override fun getController(): AppResult<Any> = AppResult.Success(controller)
+
+            override fun replaceController(proxyController: Any): AppResult<Unit> {
+                replaced = true
+                return AppResult.Success(Unit)
+            }
+        }
+        val context = BinderContext(hostPackageName = "com.modlab.sandbox", guestPackageName = "com.guest.app")
+        val proxy = com.modlab.sandbox.engine.binder.proxies.ActivityClientProxy(
+            binderContext = context,
+            singletonAdapter = adapter,
+        )
+        val guard = object : NativePassthroughGuard {
+            override fun <T> runPassthrough(block: () -> T): T = block()
+        }
+
+        val result = proxy.bindLoopbackTarget(
+            com.modlab.sandbox.engine.binder.proxies.ActivityClientProxy.STUB_CLASS,
+            guard,
+        )
+        assertTrue(result is AppResult.Success)
+        assertTrue(proxy.isInstalled)
+        assertFalse(replaced, "Stub loopback must not replace ActivityClient.INTERFACE_SINGLETON")
+    }
 }

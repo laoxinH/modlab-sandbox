@@ -48,7 +48,11 @@ object BinderLoopbackInstaller {
      */
     val DEFAULT_DENYLIST_DESCRIPTORS: Set<String> = setOf(
         "android.os.IServiceManager",
+        "android.os.IMessenger",
+        "android.app.IApplicationThread",
+        "android.app.IServiceConnection",
         "android.content.IContentProvider",
+        "android.content.IIntentReceiver",
         "android.ui.ISurfaceComposer",
         "android.media.IAudioFlinger",
         "android.media.IMediaPlayerService",
@@ -56,12 +60,15 @@ object BinderLoopbackInstaller {
         "android.media.IResourceManagerService",
         "android.view.IWindowSession",
         "android.view.IWindow",
+        "android.view.IRemoteAnimationRunner",
+        "android.view.accessibility.IAccessibilityInteractionConnection",
         "android.gui.",
         "android.hardware.",
         "android.frameworks.",
         "android.graphics.",
         "android.hidl.",
         "android.system.",
+        "com.modlab.sandbox.",
         "com.google.android.gms.common.internal.IGmsServiceBroker",
         "vendor.",
     )

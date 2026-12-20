@@ -85,7 +85,7 @@ class DefaultBinderProxyBootstrapStep(
             handlerHolder.rememberIfAbsent(handlerProxy)
             guestClassLoader?.let { handlerProxy.guestClassLoader = it }
         }
-        val loopbackMode = BinderLoopbackBootstrapper.resolveMode()
+        val loopbackMode = BinderLoopbackBootstrapper.resolveMode(request.stealthPolicy)
         val loopbackPlan = BinderLoopbackBootstrapper.prepareAndInstall(
             mode = loopbackMode,
             registry = registry,

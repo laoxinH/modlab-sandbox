@@ -1,13 +1,11 @@
 #include "binder_transact_hook.h"
+#include "binder_runtime_lookup.h"
 #include "native_io_status.h"
 
 #include <android/log.h>
-#include <elf.h>
-#include <link.h>
 
 #include <atomic>
 #include <cstdint>
-#include <cstring>
 #include <mutex>
 #include <string>
 #include <string_view>
@@ -18,27 +16,14 @@ namespace modlab::nativeio {
 namespace {
 
 constexpr const char* kTag = "ModLabBinderHook";
-constexpr const char* kRuntimeLibSuffix = "libandroid_runtime.so";
 constexpr const char* kMethodName = "transactNative";
 constexpr const char* kMethodSignature = "(ILandroid/os/Parcel;Landroid/os/Parcel;I)Z";
 constexpr const char* kDispatchMethodName = "dispatchTransact";
 constexpr const char* kDispatchMethodSig =
     "(Landroid/os/IBinder;Ljava/lang/String;ILandroid/os/Parcel;Landroid/os/Parcel;I)Z";
-constexpr std::size_t kMaxSigLen = 128;
 constexpr jint kMaxTokenChars = 256;
 constexpr int kMaxLoopbackDepth = 8;
 constexpr jint kBinderHeaderMagicTsys = static_cast<jint>(0x53595354u);
-
-struct Segment {
-    std::uintptr_t start = 0;
-    std::uintptr_t end = 0;
-    int flags = 0;
-};
-
-struct ModuleInfo {
-    bool found = false;
-    std::vector<Segment> segments;
-};
 
 struct DescriptorFilter {
     bool intercept_all_except_denylist = false;
@@ -87,80 +72,8 @@ bool ClearException(JNIEnv* env) noexcept {
     return false;
 }
 
-int CollectRuntimeSegments(dl_phdr_info* info, std::size_t /*size*/, void* data) {
-    auto* out = static_cast<ModuleInfo*>(data);
-    if (info->dlpi_name == nullptr || std::strstr(info->dlpi_name, kRuntimeLibSuffix) == nullptr) {
-        return 0;
-    }
-    out->found = true;
-    out->segments.clear();
-    const auto bias = static_cast<std::uintptr_t>(info->dlpi_addr);
-    for (ElfW(Half) i = 0; i < info->dlpi_phnum; ++i) {
-        const ElfW(Phdr)& ph = info->dlpi_phdr[i];
-        if (ph.p_type != PT_LOAD) continue;
-        const std::uintptr_t start = bias + static_cast<std::uintptr_t>(ph.p_vaddr);
-        out->segments.push_back(Segment{start, start + static_cast<std::uintptr_t>(ph.p_memsz),
-                                        static_cast<int>(ph.p_flags)});
-    }
-    return 1;
-}
-
-bool HasSegmentFlag(const ModuleInfo& mod, std::uintptr_t addr, int flag) noexcept {
-    for (const auto& seg : mod.segments) {
-        if ((seg.flags & flag) != 0 && addr >= seg.start && addr < seg.end) return true;
-    }
-    return false;
-}
-
-bool ReadModuleCString(const ModuleInfo& mod, std::uintptr_t addr, std::string& out) noexcept {
-    out.clear();
-    if (!HasSegmentFlag(mod, addr, PF_R)) return false;
-    const auto* ptr = reinterpret_cast<const char*>(addr);
-    for (std::size_t i = 0; i < kMaxSigLen; ++i) {
-        if (!HasSegmentFlag(mod, addr + i, PF_R)) return false;
-        if (ptr[i] == '\0') return !out.empty();
-        out.push_back(ptr[i]);
-    }
-    return false;
-}
-
-std::uintptr_t FindOriginalTransactNative() noexcept {
-    ModuleInfo mod;
-    dl_iterate_phdr(CollectRuntimeSegments, &mod);
-    if (!mod.found) return 0;
-
-    const std::string_view needle(kMethodName);
-    std::vector<std::uintptr_t> name_addrs;
-    for (const auto& seg : mod.segments) {
-        if ((seg.flags & PF_R) == 0) continue;
-        const auto* base = reinterpret_cast<const char*>(seg.start);
-        const std::size_t len = seg.end - seg.start;
-        for (std::size_t i = 0; i + needle.size() < len; ++i) {
-            if (std::memcmp(base + i, needle.data(), needle.size()) == 0 &&
-                base[i + needle.size()] == '\0') {
-                name_addrs.push_back(seg.start + i);
-            }
-        }
-    }
-    for (const auto name_addr : name_addrs) {
-        for (const auto& seg : mod.segments) {
-            if ((seg.flags & PF_R) == 0) continue;
-            std::uintptr_t cursor = (seg.start + sizeof(void*) - 1) & ~(sizeof(void*) - 1);
-            while (cursor + 2 * sizeof(void*) < seg.end) {
-                const auto* entry = reinterpret_cast<const std::uintptr_t*>(cursor);
-                if (entry[0] == name_addr && HasSegmentFlag(mod, entry[1], PF_R) &&
-                    HasSegmentFlag(mod, entry[2], PF_X)) {
-                    std::string sig;
-                    if (ReadModuleCString(mod, entry[1], sig) &&
-                        sig.find("Landroid/os/Parcel;") != std::string::npos && sig.rfind("(I", 0) == 0) {
-                        return entry[2];
-                    }
-                }
-                cursor += sizeof(void*);
-            }
-        }
-    }
-    return 0;
+bool IsInBinderLoopbackUnparcel() noexcept {
+    return g_loopback_depth > 0 && g_passthrough_depth == 0;
 }
 
 bool MatchesEntry(std::string_view token, const std::string& pattern) noexcept {
@@ -388,7 +301,8 @@ int InstallBinderTransactHook(
         return kStatusHookInstallFailed;
     }
 
-    const std::uintptr_t orig_addr = FindOriginalTransactNative();
+    const std::uintptr_t orig_addr =
+        FindAndroidRuntimeJniMethod(kMethodName, "(I", "Landroid/os/Parcel;");
     if (orig_addr == 0) {
         __android_log_print(ANDROID_LOG_WARN, kTag, "transactNative symbol table entry not found");
         return kStatusHookInstallFailed;
@@ -410,25 +324,17 @@ int InstallBinderTransactHook(
         return kStatusHookInstallFailed;
     }
 
+    (void)InstallBinderHandlingTransactionHook(env, &IsInBinderLoopbackUnparcel);
     g_installed.store(true, std::memory_order_release);
     g_enabled.store(true, std::memory_order_release);
     __android_log_print(ANDROID_LOG_INFO, kTag, "BinderProxy.transactNative loopback hook installed");
     return kStatusOk;
 }
 
-void SetBinderLoopbackEnabled(bool enabled) noexcept {
-    g_enabled.store(enabled, std::memory_order_release);
-}
-
-bool IsBinderTransactHookInstalled() noexcept {
-    return g_installed.load(std::memory_order_acquire);
-}
-
+void SetBinderLoopbackEnabled(bool enabled) noexcept { g_enabled.store(enabled, std::memory_order_release); }
+bool IsBinderTransactHookInstalled() noexcept { return g_installed.load(std::memory_order_acquire); }
 void EnterBinderPassthrough() noexcept { ++g_passthrough_depth; }
-
-void ExitBinderPassthrough() noexcept {
-    if (g_passthrough_depth > 0) --g_passthrough_depth;
-}
+void ExitBinderPassthrough() noexcept { if (g_passthrough_depth > 0) --g_passthrough_depth; }
 
 void GetBinderLoopbackStats(int64_t out[4]) noexcept {
     out[0] = g_total_calls.load(std::memory_order_relaxed);
@@ -439,49 +345,44 @@ void GetBinderLoopbackStats(int64_t out[4]) noexcept {
 
 }  // namespace modlab::nativeio
 
-extern "C" JNIEXPORT jint JNICALL
-Java_com_modlab_sandbox_engine_nativeio_BinderTransactHookBridge_nativeInstallHook(
-    JNIEnv* env, jobject /*thiz*/, jclass dispatcher_class, jobjectArray allowlist,
-    jobjectArray denylist, jboolean intercept_all_except_denylist) {
+extern "C" {
+
+JNIEXPORT jint JNICALL Java_com_modlab_sandbox_engine_nativeio_BinderTransactHookBridge_nativeInstallHook(
+    JNIEnv* env, jobject, jclass dispatcher_class, jobjectArray allowlist, jobjectArray denylist,
+    jboolean intercept_all_except_denylist) {
     return modlab::nativeio::InstallBinderTransactHook(
         env, dispatcher_class, allowlist, denylist, intercept_all_except_denylist == JNI_TRUE);
 }
 
-extern "C" JNIEXPORT jint JNICALL
-Java_com_modlab_sandbox_engine_nativeio_BinderTransactHookBridge_nativeUpdateFilter(
-    JNIEnv* env, jobject /*thiz*/, jobjectArray allowlist, jobjectArray denylist,
+JNIEXPORT jint JNICALL Java_com_modlab_sandbox_engine_nativeio_BinderTransactHookBridge_nativeUpdateFilter(
+    JNIEnv* env, jobject, jobjectArray allowlist, jobjectArray denylist,
     jboolean intercept_all_except_denylist) {
     return modlab::nativeio::UpdateBinderLoopbackFilter(
         env, allowlist, denylist, intercept_all_except_denylist == JNI_TRUE);
 }
 
-extern "C" JNIEXPORT void JNICALL
-Java_com_modlab_sandbox_engine_nativeio_BinderTransactHookBridge_nativeSetEnabled(
-    JNIEnv* /*env*/, jobject /*thiz*/, jboolean enabled) {
+JNIEXPORT void JNICALL Java_com_modlab_sandbox_engine_nativeio_BinderTransactHookBridge_nativeSetEnabled(
+    JNIEnv*, jobject, jboolean enabled) {
     modlab::nativeio::SetBinderLoopbackEnabled(enabled == JNI_TRUE);
 }
 
-extern "C" JNIEXPORT jboolean JNICALL
-Java_com_modlab_sandbox_engine_nativeio_BinderTransactHookBridge_nativeIsInstalled(
-    JNIEnv* /*env*/, jobject /*thiz*/) {
+JNIEXPORT jboolean JNICALL Java_com_modlab_sandbox_engine_nativeio_BinderTransactHookBridge_nativeIsInstalled(
+    JNIEnv*, jobject) {
     return modlab::nativeio::IsBinderTransactHookInstalled() ? JNI_TRUE : JNI_FALSE;
 }
 
-extern "C" JNIEXPORT void JNICALL
-Java_com_modlab_sandbox_engine_nativeio_BinderTransactHookBridge_nativeEnterPassthrough(
-    JNIEnv* /*env*/, jobject /*thiz*/) {
+JNIEXPORT void JNICALL Java_com_modlab_sandbox_engine_nativeio_BinderTransactHookBridge_nativeEnterPassthrough(
+    JNIEnv*, jobject) {
     modlab::nativeio::EnterBinderPassthrough();
 }
 
-extern "C" JNIEXPORT void JNICALL
-Java_com_modlab_sandbox_engine_nativeio_BinderTransactHookBridge_nativeExitPassthrough(
-    JNIEnv* /*env*/, jobject /*thiz*/) {
+JNIEXPORT void JNICALL Java_com_modlab_sandbox_engine_nativeio_BinderTransactHookBridge_nativeExitPassthrough(
+    JNIEnv*, jobject) {
     modlab::nativeio::ExitBinderPassthrough();
 }
 
-extern "C" JNIEXPORT jlongArray JNICALL
-Java_com_modlab_sandbox_engine_nativeio_BinderTransactHookBridge_nativeGetStats(
-    JNIEnv* env, jobject /*thiz*/) {
+JNIEXPORT jlongArray JNICALL Java_com_modlab_sandbox_engine_nativeio_BinderTransactHookBridge_nativeGetStats(
+    JNIEnv* env, jobject) {
     int64_t values[4] = {};
     modlab::nativeio::GetBinderLoopbackStats(values);
     jlongArray arr = env->NewLongArray(4);
@@ -490,3 +391,5 @@ Java_com_modlab_sandbox_engine_nativeio_BinderTransactHookBridge_nativeGetStats(
     env->SetLongArrayRegion(arr, 0, 4, jvals);
     return arr;
 }
+
+}  // extern "C"

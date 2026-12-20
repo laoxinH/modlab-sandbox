@@ -14,6 +14,8 @@ import com.modlab.sandbox.engine.binder.InvocationContext
 import com.modlab.sandbox.engine.binder.MethodInterceptor
 import com.modlab.sandbox.engine.binder.RewriteOptions
 import com.modlab.sandbox.engine.binder.ServiceManagerHook
+import com.modlab.sandbox.engine.binder.loopback.BinderLoopbackDispatcher
+import com.modlab.sandbox.engine.binder.loopback.LocalInterfaceBinder
 import java.lang.reflect.InvocationHandler
 import java.lang.reflect.Proxy
 
@@ -82,8 +84,23 @@ class ContentProviderProxy(
             return AppResult.Failure(error)
         }
         return try {
+            var localBinder: android.os.IBinder? = null
             val handler = InvocationHandler { proxy, method, args ->
-                invokeWithTargetAuthority(provider, proxy, method, args, targetGuestAuthority)
+                if (method.name == "asBinder" && BinderLoopbackDispatcher.isActive()) {
+                    localBinder ?: LocalInterfaceBinder.wrapOrFallback(
+                        rawTarget = provider,
+                        wrappedProxy = proxy,
+                        descriptor = PROVIDER_INTERFACE,
+                    ).also { localBinder = it } ?: invokeWithTargetAuthority(
+                        provider,
+                        proxy,
+                        method,
+                        args,
+                        targetGuestAuthority,
+                    )
+                } else {
+                    invokeWithTargetAuthority(provider, proxy, method, args, targetGuestAuthority)
+                }
             }
             val wrapped = Proxy.newProxyInstance(
                 provider.javaClass.classLoader ?: javaClass.classLoader,
@@ -284,6 +301,7 @@ class ContentProviderProxy(
 
     companion object {
         const val SERVICE_NAME = "content_provider"
+        private const val PROVIDER_INTERFACE = "android.content.IContentProvider"
         private const val SETTINGS_AUTHORITY = "settings"
         private val READ_ONLY_SETTINGS_CALL_METHODS: Set<String> = setOf("GET_secure", "GET_global", "GET_system")
         private val CALL_ARG_REWRITE_METHODS: Set<String> = setOf("call", "applyBatch")

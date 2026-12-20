@@ -133,6 +133,10 @@ class ActivityClientProxy(
     binderContext = binderContext,
     serviceManagerHook = serviceManagerHook,
 ) {
+    override val stubClassName: String = STUB_CLASS
+
+    internal fun resolveOriginalController(): AppResult<Any> = singletonAdapter.getController()
+
     init {
         registerInterceptor("activityResumed") {
             interceptLifecycle(it) { listener, token -> listener.onActivityResumed(token) }
@@ -207,5 +211,6 @@ class ActivityClientProxy(
 
     companion object {
         const val SERVICE_NAME = "activity_client"
+        const val STUB_CLASS = "android.app.IActivityClientController\$Stub"
     }
 }

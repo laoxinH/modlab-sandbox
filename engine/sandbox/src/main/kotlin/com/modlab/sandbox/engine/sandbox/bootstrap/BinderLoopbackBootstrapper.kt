@@ -3,6 +3,7 @@ package com.modlab.sandbox.engine.sandbox.bootstrap
 import com.modlab.sandbox.core.common.logging.ModLabLogger
 import com.modlab.sandbox.core.common.logging.NoOpModLabLogger
 import com.modlab.sandbox.core.error.AppResult
+import com.modlab.sandbox.core.model.StealthPolicy
 import com.modlab.sandbox.engine.binder.BinderContext
 import com.modlab.sandbox.engine.binder.BinderProxyRegistry
 import com.modlab.sandbox.engine.binder.loopback.BinderLoopbackDispatcher
@@ -31,12 +32,22 @@ internal object BinderLoopbackBootstrapper {
         }
     }
 
-    fun resolveMode(): BinderLoopbackMode = when (readSystemProperty(PROP_LOOPBACK_MODE).lowercase()) {
-        "off", "0", "false", "disabled" -> BinderLoopbackMode.DISABLED
-        "phase1", "1" -> BinderLoopbackMode.PHASE1_CORE_SUBSET
-        "full", "2", "all" -> BinderLoopbackMode.FULL_SYSTEM_SERVICES
-        else -> BinderLoopbackMode.DISABLED
-    }
+    fun resolveMode(stealthPolicy: StealthPolicy, propertyOverride: String? = null): BinderLoopbackMode =
+        when ((propertyOverride ?: readSystemProperty(PROP_LOOPBACK_MODE)).trim().lowercase()) {
+            "off", "0", "false", "disabled" -> BinderLoopbackMode.DISABLED
+
+            "phase1", "1" -> BinderLoopbackMode.PHASE1_CORE_SUBSET
+
+            "full", "2", "all" -> BinderLoopbackMode.FULL_SYSTEM_SERVICES
+
+            "stealth" -> if (stealthPolicy.enabled) {
+                BinderLoopbackMode.FULL_SYSTEM_SERVICES
+            } else {
+                BinderLoopbackMode.DISABLED
+            }
+
+            else -> BinderLoopbackMode.FULL_SYSTEM_SERVICES
+        }
 
     fun prepareAndInstall(
         mode: BinderLoopbackMode,
