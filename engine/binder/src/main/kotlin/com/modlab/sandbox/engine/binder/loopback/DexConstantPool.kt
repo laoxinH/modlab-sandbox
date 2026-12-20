@@ -43,7 +43,17 @@ internal class DexConstantPool : DexIndexLookup {
     private lateinit var fieldIdxMap: Map<DexFieldKey, Int>
     private lateinit var methodIdxMap: Map<DexMethodKey, Int>
 
+    fun collectForSpecs(specs: List<StubClassSpec>) {
+        specs.forEach(::collectSpecInternal)
+        finalizeTables()
+    }
+
     fun collectForSpec(spec: StubClassSpec) {
+        collectSpecInternal(spec)
+        finalizeTables()
+    }
+
+    private fun collectSpecInternal(spec: StubClassSpec) {
         addType(spec.classDescriptor)
         addType(spec.superDescriptor)
         addType(StubClassSpec.BRIDGE_TYPE_DESCRIPTOR)
@@ -76,7 +86,6 @@ internal class DexConstantPool : DexIndexLookup {
         spec.enforcePermissionMethods.forEach { name ->
             addMethod(spec.classDescriptor, name, emptyList(), "V")
         }
-        finalizeTables()
     }
 
     private fun addType(desc: String) {

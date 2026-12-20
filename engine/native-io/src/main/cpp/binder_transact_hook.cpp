@@ -44,6 +44,7 @@ std::vector<DescriptorFilter*> g_retired_filters;
 jclass g_dispatcher_class = nullptr;
 jmethodID g_dispatch_method = nullptr;
 jmethodID g_parcel_data_size = nullptr;
+jmethodID g_parcel_set_data_size = nullptr;
 jmethodID g_parcel_data_position = nullptr;
 jmethodID g_parcel_set_data_position = nullptr;
 jmethodID g_parcel_read_int = nullptr;
@@ -175,17 +176,19 @@ void RestoreParcels(JNIEnv* env, jobject data, jint saved_pos, jobject reply) no
         ClearException(env);
     }
     if (reply != nullptr && g_parcel_set_data_position != nullptr) {
+        if (g_parcel_set_data_size != nullptr) {
+            env->CallVoidMethod(reply, g_parcel_set_data_size, 0);
+            ClearException(env);
+        }
         env->CallVoidMethod(reply, g_parcel_set_data_position, 0);
         ClearException(env);
     }
 }
 
-jboolean HookTransactNative(
-    JNIEnv* env, jobject binder, jint code, jobject data, jobject reply, jint flags) {
+jboolean HookTransactNative(JNIEnv* env, jobject binder, jint code, jobject data, jobject reply, jint flags) {
     g_total_calls.fetch_add(1, std::memory_order_relaxed);
     auto* original = reinterpret_cast<TransactFn>(g_original_transact.load(std::memory_order_acquire));
     if (original == nullptr) return JNI_FALSE;
-
     if (g_passthrough_depth > 0) {
         g_passthrough_calls.fetch_add(1, std::memory_order_relaxed);
         return original(env, binder, code, data, reply, flags);
@@ -194,11 +197,8 @@ jboolean HookTransactNative(
         g_dispatcher_class == nullptr || g_dispatch_method == nullptr) {
         return original(env, binder, code, data, reply, flags);
     }
-
     const DescriptorFilter* filter = g_filter.load(std::memory_order_acquire);
-    if (filter == nullptr) {
-        return original(env, binder, code, data, reply, flags);
-    }
+    if (filter == nullptr) return original(env, binder, code, data, reply, flags);
 
     std::string token;
     jint saved_pos = 0;
@@ -239,6 +239,7 @@ bool CacheParcelMethodIds(JNIEnv* env) noexcept {
     jclass parcel = env->FindClass("android/os/Parcel");
     if (ClearException(env) || parcel == nullptr) return false;
     g_parcel_data_size = env->GetMethodID(parcel, "dataSize", "()I");
+    g_parcel_set_data_size = env->GetMethodID(parcel, "setDataSize", "(I)V");
     g_parcel_data_position = env->GetMethodID(parcel, "dataPosition", "()I");
     g_parcel_set_data_position = env->GetMethodID(parcel, "setDataPosition", "(I)V");
     g_parcel_read_int = env->GetMethodID(parcel, "readInt", "()I");

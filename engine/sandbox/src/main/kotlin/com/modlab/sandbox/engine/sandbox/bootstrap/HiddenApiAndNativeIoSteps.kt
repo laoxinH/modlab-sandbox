@@ -88,6 +88,7 @@ class DefaultNativeIoBootstrapStep(private val nativeIoClient: NativeIoEngineCli
             layout = layout,
             userId = request.packageRecord.userId,
             packageName = request.packageRecord.packageName,
+            resolvedProcessName = request.resolvedProcessName,
             exemptPrefixes = request.exemptIoPrefixes,
         )
         val configResult = layout.toSandboxIoConfig(
@@ -110,12 +111,19 @@ class DefaultNativeIoBootstrapStep(private val nativeIoClient: NativeIoEngineCli
         layout: SandboxPathLayout,
         userId: Int,
         packageName: String,
-        exemptPrefixes: Set<String>,
+        resolvedProcessName: String = packageName,
+        exemptPrefixes: Set<String> = emptySet(),
     ) {
         runCatching {
             layout.guestDirectoriesToProvision(userId, packageName).forEach { dir ->
                 File(dir).mkdirs()
             }
+            val cmdlineFile = File(layout.procCmdlineFile(userId, packageName))
+            cmdlineFile.parentFile?.mkdirs()
+            val processLabel = resolvedProcessName.ifBlank { packageName }
+            cmdlineFile.writeBytes(processLabel.toByteArray(Charsets.UTF_8) + 0.toByte())
+            com.modlab.sandbox.engine.sandbox.pkg.NativeLibExtractor
+                .purgeAlwaysForbiddenHookLibraries(File(layout.nativeLibDir(userId, packageName)))
             val externalRoot = File(layout.externalStorageDir(userId))
             exemptPrefixes
                 .mapNotNull { prefix ->

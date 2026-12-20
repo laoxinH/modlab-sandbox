@@ -199,7 +199,7 @@ class BinderLoopbackDispatcherTest {
     }
 
     @Test
-    fun `full mode plan skips ServiceManager fallback and populates denylist`() {
+    fun `full mode plan uses exact allowlist and skips ServiceManager fallback`() {
         val context = BinderContext(hostPackageName = "com.modlab.sandbox", guestPackageName = "com.guest.app")
         val registry = BinderProxyRegistry(context)
         val guard = object : NativePassthroughGuard {
@@ -214,12 +214,11 @@ class BinderLoopbackDispatcherTest {
         )
 
         assertEquals(BinderLoopbackMode.FULL_SYSTEM_SERVICES, plan.mode)
-        assertTrue(plan.interceptAllExceptDenylist)
+        assertFalse(plan.interceptAllExceptDenylist, "Full mode must use exact allowlist to avoid main-thread DEX jank")
         assertTrue(plan.skipServiceManagerFallback)
-        assertTrue(BinderLoopbackDispatcher.isActive())
-        assertTrue("android.os.IMessenger" in plan.denylistDescriptors)
-        assertTrue("android.content.IContentProvider" in plan.denylistDescriptors)
-        assertTrue("com.modlab.sandbox." in plan.denylistDescriptors)
+        assertTrue("location" in BinderLoopbackInstaller.SECONDARY_SYSTEM_SERVICES)
+        assertTrue("telephony.registry" in BinderLoopbackInstaller.SECONDARY_SYSTEM_SERVICES)
+        assertTrue("grammatical_inflection" in BinderLoopbackInstaller.SECONDARY_SYSTEM_SERVICES)
     }
 
     @Test

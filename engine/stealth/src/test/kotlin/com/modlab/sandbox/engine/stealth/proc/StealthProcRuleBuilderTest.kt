@@ -141,6 +141,18 @@ class StealthProcRuleBuilderTest {
         assertTrue(spec.pathRewrites.contains(hostNative to guestNative))
         assertTrue(
             spec.pathRewrites.contains(
+                "/data/user/0/com.modlab.sandbox/files/modlab_sandbox/users/0/lib/arm64-v8a/com.coolapk.market" to
+                    guestNative,
+            ),
+        )
+        assertTrue(
+            spec.pathRewrites.contains(
+                "/data/data/com.modlab.sandbox/files/modlab_sandbox/users/0/lib/arm64-v8a/com.coolapk.market" to
+                    guestNative,
+            ),
+        )
+        assertTrue(
+            spec.pathRewrites.contains(
                 "/data/user/0/com.modlab.sandbox" to "/data/user/0/com.coolapk.market",
             ),
         )

@@ -66,7 +66,7 @@ internal data class StubClassSpec(
     val enforcePermissionMethods: List<String> = emptyList(),
 ) {
     companion object {
-        const val DEFAULT_BRIDGE_FIELD = "modlabBridge"
+        const val DEFAULT_BRIDGE_FIELD = "mBridge"
         const val BRIDGE_TYPE_DESCRIPTOR = "Lcom/modlab/sandbox/engine/binder/loopback/StubMethodBridge;"
     }
 }

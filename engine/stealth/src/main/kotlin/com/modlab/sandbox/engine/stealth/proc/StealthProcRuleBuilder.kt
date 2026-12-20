@@ -73,7 +73,9 @@ object StealthProcRuleBuilder {
         val externalObbDir = "$userRoot/external/Android/obb/$guestPackageName"
         val cacheDir = "$userRoot/cache/$guestPackageName"
 
-        val virtualLibDir = "$effectiveVirtualCodeDir/lib/arm64"
+        val virtualLibDir = guestNativeLibDir
+            .takeIf { it.isNotBlank() && !it.startsWith(normalizedRoot) }
+            ?: "$effectiveVirtualCodeDir/lib/arm64"
         val guestStandardDataDir = "/data/user/0/$guestPackageName"
         val guestStandardDeDataDir = "/data/user_de/0/$guestPackageName"
         val guestStandardExternalDataDir = "/storage/emulated/0/Android/data/$guestPackageName"

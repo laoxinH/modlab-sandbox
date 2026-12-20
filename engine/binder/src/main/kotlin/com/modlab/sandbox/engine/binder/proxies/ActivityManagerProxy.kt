@@ -129,7 +129,10 @@ class ActivityManagerProxy(
                 onDiagnostic = binderContext.onDiagnostic,
             )
         }
-        val options = if (anyIntentRewrittenByDelegate) {
+        val preserveUnmappedIntent = anyIntentRewrittenByDelegate ||
+            invocation.method.name.contains("Service") ||
+            invocation.method.name.startsWith("getIntentSender")
+        val options = if (preserveUnmappedIntent) {
             RewriteOptions.PACKAGE_AND_ATTRIBUTION_ONLY
         } else {
             RewriteOptions.DEFAULT

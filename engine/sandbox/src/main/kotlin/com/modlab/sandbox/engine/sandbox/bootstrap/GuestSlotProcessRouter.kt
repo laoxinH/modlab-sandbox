@@ -336,7 +336,10 @@ internal class GuestSlotProcessRouter(
                 packageStore.contains(component.packageName, userId) -> component.packageName
 
                 component.packageName == request.hostPackageName &&
-                    componentResolver.resolveComponent(guestPkg, component.className, kind, userId) != null -> guestPkg
+                    (
+                        !component.className.startsWith("${request.hostPackageName}.") ||
+                            componentResolver.resolveComponent(guestPkg, component.className, kind, userId) != null
+                        ) -> guestPkg
 
                 else -> null
             }

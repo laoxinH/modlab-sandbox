@@ -36,6 +36,7 @@ elseif(MODLAB_PLT_BACKEND STREQUAL "LSPLT")
         dl_stealth_hooks.cpp
         elf_android_rela.cpp
         elf_got_patcher.cpp
+        nativeloader_ns_hook.cpp
         proc_maps_protector.cpp
         dlopen_plt_monitor.cpp
     )

@@ -116,7 +116,7 @@ class DefaultGuestEnvironmentBuilder(
         }
         request.realInstallNativeLibDir
             .takeIf { it.isNotBlank() && File(it).isDirectory }
-            ?.takeIf(::containsNativeLibraries)
+            ?.takeIf(::isSafeRealNativeLibDir)
             ?.let { dir -> appInfo.nativeLibraryDir = dir }
         val realNativeLibDir = request.realInstallNativeLibDir
             .takeIf { it.isNotBlank() && File(it).isDirectory }
@@ -307,17 +307,18 @@ class DefaultGuestEnvironmentBuilder(
      * extraction directory, and only then the visible path.
      */
     private fun resolveRuntimeNativeLibDir(request: GuestBootstrapRequest, appInfo: ApplicationInfo): String {
-        // The package record's `nativeLibDir` is the sandbox extraction directory populated at
-        // install time (fresh install extraction or clone hardlinking). Trust it directly: the
-        // stealth view may redirect `File.exists/listFiles` for `/data/app/...` and host-data
-        // paths, so filesystem probing here can report a virtual path as valid.
+        val realNativeLibDir = request.realInstallNativeLibDir
+            .takeIf { it.isNotBlank() && File(it).isDirectory }
+            ?.takeIf(::isSafeRealNativeLibDir)
+        if (realNativeLibDir != null) return realNativeLibDir
         val recordNativeLibDir = request.packageRecord.nativeLibDir.takeIf { it.isNotBlank() }
         if (recordNativeLibDir != null) return recordNativeLibDir
-        val realNativeLibDir = request.realInstallNativeLibDir
-            .takeIf { it.isNotBlank() && File(it).isDirectory && containsNativeLibraries(it) }
-        if (realNativeLibDir != null) return realNativeLibDir
         return appInfo.nativeLibraryDir?.takeIf { it.isNotBlank() } ?: request.packageRecord.nativeLibDir
     }
+
+    private fun isSafeRealNativeLibDir(dirPath: String): Boolean = containsNativeLibraries(dirPath) &&
+        !com.modlab.sandbox.engine.sandbox.pkg.NativeLibExtractor
+            .containsAlwaysForbiddenHookLibrary(File(dirPath))
 
     private fun containsNativeLibraries(dirPath: String): Boolean = runCatching {
         File(dirPath).listFiles()?.any { file -> file.isFile && file.name.endsWith(".so") } == true

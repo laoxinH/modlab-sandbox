@@ -3,6 +3,7 @@
 #include <android/log.h>
 #include <elf.h>
 #include <link.h>
+#include <sys/system_properties.h>
 
 #include <atomic>
 #include <cstddef>
@@ -166,6 +167,12 @@ bool InstallBinderHandlingTransactionHook(
     JNIEnv* env,
     LoopbackUnparcelPredicate is_loopback_unparcel) noexcept {
     if (env == nullptr || is_loopback_unparcel == nullptr) return false;
+    char prop[PROP_VALUE_MAX] = {};
+    if (__system_property_get("debug.modlab.binder_attr_guard", prop) > 0 &&
+        (std::strcmp(prop, "off") == 0 || std::strcmp(prop, "0") == 0 || std::strcmp(prop, "false") == 0)) {
+        __android_log_print(ANDROID_LOG_INFO, kTag, "Binder.isDirectlyHandlingTransactionNative guard skipped by prop");
+        return false;
+    }
     g_unparcel_predicate.store(is_loopback_unparcel, std::memory_order_release);
     if (g_is_handling_installed.load(std::memory_order_acquire)) return true;
 

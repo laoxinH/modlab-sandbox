@@ -23,7 +23,8 @@ import java.util.concurrent.atomic.AtomicInteger
  * registration and Android 14+ `Stub(PermissionEnforcer)` constructor side effects.
  */
 internal object StubSubclassFactory {
-    private const val GENERATED_PKG = "com/modlab/sandbox/engine/binder/loopback/gen"
+    // Neutral package/class naming without sandbox/loopback tokens.
+    private const val GENERATED_PKG = "androidx/os/internal/b"
     private const val ENFORCE_PERMISSION_SUFFIX = "_enforcePermission"
     private const val PERMISSION_ENFORCER_CLASS = "android.os.PermissionEnforcer"
 
@@ -43,9 +44,8 @@ internal object StubSubclassFactory {
     internal fun buildSpec(stubClass: Class<*>): Pair<StubClassSpec, List<Method>> {
         val methods = collectInterfaceMethods(stubClass)
         val enforceMethods = collectEnforcePermissionMethods(stubClass)
-        val safeName = stubClass.name.replace('.', '_').replace('$', '_')
         val id = sequence.incrementAndGet()
-        val classDescriptor = "L$GENERATED_PKG/Stub_${safeName}_$id;"
+        val classDescriptor = "L$GENERATED_PKG/S$id;"
         val superDescriptor = toTypeDescriptor(stubClass)
         val superInitParam = resolveSuperInitParam(stubClass)
 
@@ -93,18 +93,60 @@ internal object StubSubclassFactory {
         )
     }
 
+    /**
+     * Pre-compiles a batch of `IXxx$Stub` classes into a single merged DEX 035 image loaded by one
+     * `InMemoryDexClassLoader`, avoiding per-service ClassLoader sprawl and main-thread jank.
+     */
+    @Suppress("TooGenericExceptionCaught")
+    fun precompileBatch(stubClasses: List<Class<*>>) {
+        val pending = stubClasses.distinct().filter { !cache.containsKey(it) }
+        if (pending.isEmpty()) return
+        val built = pending.map { clazz -> clazz to buildSpec(clazz) }
+        val dexBytes = runCatching {
+            DexBytecodeWriter.buildMultiClassDex(built.map { it.second.first })
+        }.getOrNull() ?: return
+        val parentLoader = StubMethodBridge::class.java.classLoader
+        val loader = runCatching {
+            InMemoryDexClassLoader(ByteBuffer.wrap(dexBytes), parentLoader)
+        }.getOrNull() ?: return
+        built.forEach { (stubClass, pair) ->
+            val (spec, methods) = pair
+            runCatching {
+                val binaryName = spec.classDescriptor.removePrefix("L").removeSuffix(";").replace('/', '.')
+                val generatedClass = loader.loadClass(binaryName)
+                val bridgeField = generatedClass.getDeclaredField(spec.bridgeFieldName).apply { isAccessible = true }
+                cache.putIfAbsent(stubClass, GeneratedStubTemplate(generatedClass, methods, bridgeField))
+            }
+        }
+    }
+
     private fun compileAndLoad(stubClass: Class<*>): GeneratedStubTemplate {
         val (spec, methods) = buildSpec(stubClass)
         val dexBytes = DexBytecodeWriter.buildDex(spec)
-        val parentLoader = CompositeParentClassLoader(
-            primary = stubClass.classLoader,
-            secondary = StubMethodBridge::class.java.classLoader,
-        )
+        val parentLoader = resolveParentClassLoader(stubClass)
         val loader = InMemoryDexClassLoader(ByteBuffer.wrap(dexBytes), parentLoader)
         val binaryName = spec.classDescriptor.removePrefix("L").removeSuffix(";").replace('/', '.')
         val generatedClass = loader.loadClass(binaryName)
         val bridgeField = generatedClass.getDeclaredField(spec.bridgeFieldName).apply { isAccessible = true }
         return GeneratedStubTemplate(generatedClass, methods, bridgeField)
+    }
+
+    private fun resolveParentClassLoader(stubClass: Class<*>): ClassLoader? {
+        val bridgeLoader = StubMethodBridge::class.java.classLoader
+        val stubLoader = stubClass.classLoader
+        if (stubLoader == null || stubLoader === bridgeLoader || isAncestorClassLoader(stubLoader, bridgeLoader)) {
+            return bridgeLoader
+        }
+        return CompositeParentClassLoader(primary = stubLoader, secondary = bridgeLoader)
+    }
+
+    private fun isAncestorClassLoader(candidate: ClassLoader, child: ClassLoader?): Boolean {
+        var cur = child?.parent
+        while (cur != null) {
+            if (cur === candidate) return true
+            cur = cur.parent
+        }
+        return false
     }
 
     private fun collectInterfaceMethods(stubClass: Class<*>): List<Method> {

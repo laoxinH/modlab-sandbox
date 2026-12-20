@@ -45,11 +45,26 @@ class DexBytecodeWriterTest {
         }
         assertTrue("getInfo_enforcePermission" in strings)
         assertTrue("manyArgs" in strings)
-        assertTrue("modlabBridge" in strings)
+        assertTrue("mBridge" in strings)
     }
 
-    private fun buildSampleSpec(): StubClassSpec = StubClassSpec(
-        classDescriptor = "Lcom/modlab/sandbox/engine/binder/loopback/gen/Stub_Sample_1;",
+    @Test
+    fun `emits valid multi-class DEX 035 with neutral class descriptors`() {
+        val spec1 = buildSampleSpec("Landroidx/os/internal/b/S1;")
+        val spec2 = buildSampleSpec("Landroidx/os/internal/b/S2;")
+        val dex = DexBytecodeWriter.buildMultiClassDex(listOf(spec1, spec2))
+        val buf = ByteBuffer.wrap(dex).order(ByteOrder.LITTLE_ENDIAN)
+
+        val expectedChecksum = Adler32().apply { update(dex, 12, dex.size - 12) }.value.toInt()
+        assertEquals(expectedChecksum, buf.getInt(8))
+        assertEquals(2, buf.getInt(96), "class_defs_size should equal 2")
+        assertTrue("modlab" !in spec1.classDescriptor.lowercase())
+        assertTrue("sandbox" !in spec1.classDescriptor.lowercase())
+        assertTrue("loopback" !in spec1.classDescriptor.lowercase())
+    }
+
+    private fun buildSampleSpec(classDescriptor: String = "Landroidx/os/internal/b/S1;"): StubClassSpec = StubClassSpec(
+        classDescriptor = classDescriptor,
         superDescriptor = "Landroid/content/pm/IPackageManager\$Stub;",
         superInitParamDescriptor = "Landroid/os/PermissionEnforcer;",
         methods = listOf(

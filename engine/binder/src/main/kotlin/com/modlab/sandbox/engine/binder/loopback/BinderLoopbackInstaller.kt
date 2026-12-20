@@ -73,6 +73,45 @@ object BinderLoopbackInstaller {
         "vendor.",
     )
 
+    /**
+     * Standard Android secondary system services pre-bound with [GenericPackageRewriteProxy] in
+     * exact-allowlist `FULL_SYSTEM_SERVICES` mode (avoiding unbounded runtime auto-DEX compilation
+     * on arbitrary third-party/app-private Binders while still covering secondary framework services).
+     */
+    val SECONDARY_SYSTEM_SERVICES: List<String> = listOf(
+        "account",
+        "audio",
+        "bluetooth_manager",
+        "clipboard",
+        "companiondevice",
+        "credential",
+        "device_identifiers",
+        "device_policy",
+        "display",
+        "dropbox",
+        "grammatical_inflection",
+        "isms",
+        "location",
+        "media_projection",
+        "media_router",
+        "media_session",
+        "network_management",
+        "network_stats",
+        "phone",
+        "power",
+        "role",
+        "safety_center",
+        "search",
+        "sensor_privacy",
+        "statusbar",
+        "telecom",
+        "telephony.registry",
+        "trust",
+        "usagestats",
+        "vibrator_manager",
+        "webviewupdate",
+    )
+
     fun bindForMode(
         mode: BinderLoopbackMode,
         registry: BinderProxyRegistry,
@@ -86,42 +125,125 @@ object BinderLoopbackInstaller {
         BinderLoopbackDispatcher.clear()
         BinderLoopbackDispatcher.configureDiagnostics(binderContext.onDiagnostic)
 
-        val candidates = selectCandidateServices(mode, registry)
+        val fullMode = mode == BinderLoopbackMode.FULL_SYSTEM_SERVICES
+        val resolvedCore = resolveCoreCandidates(selectCandidateServices(mode, registry), registry)
+        val secondarySpecs = if (fullMode) {
+            discoverSecondaryServices(resolvedCore.map { it.stubClassName }.toSet())
+        } else {
+            emptyList()
+        }
+
+        // Pre-compile all allowlisted core + secondary Stub subclasses into ONE merged DEX image.
+        StubSubclassFactory.precompileBatch(resolvedCore.map { it.stubClass } + secondarySpecs.map { it.stubClass })
+
         val boundServices = LinkedHashSet<String>()
         val descriptors = LinkedHashSet<String>()
-
-        candidates.forEach { serviceName ->
-            val proxy = registry.getProxy(serviceName)
-            val stubClass = proxy?.loopbackStubClassName
-            if (proxy != null && stubClass != null) {
-                val registered = BinderLoopbackDispatcher.registerProxy(proxy, stubClass, passthroughGuard)
-                if (registered is AppResult.Success) {
-                    boundServices.add(serviceName)
-                    descriptors.add(registered.data)
-                }
-            }
-        }
-
-        val fullMode = mode == BinderLoopbackMode.FULL_SYSTEM_SERVICES
-        if (fullMode) {
-            BinderLoopbackDispatcher.setAutoEndpointFactory { descriptor, binder ->
-                BinderLoopbackDispatcher.createAutoEndpoint(
-                    descriptor = descriptor,
-                    binder = binder,
-                    binderContext = binderContext,
-                    passthroughGuard = passthroughGuard,
-                )
-            }
-        }
+        registerCoreEndpoints(resolvedCore, passthroughGuard, boundServices, descriptors)
+        registerSecondaryEndpoints(secondarySpecs, binderContext, passthroughGuard, descriptors)
 
         return BinderLoopbackPlan(
             mode = mode,
             boundServices = boundServices,
             allowlistDescriptors = descriptors,
-            denylistDescriptors = if (fullMode) DEFAULT_DENYLIST_DESCRIPTORS else emptySet(),
-            interceptAllExceptDenylist = fullMode,
+            denylistDescriptors = emptySet(),
+            interceptAllExceptDenylist = false,
             skipServiceManagerFallback = fullMode,
         )
+    }
+
+    private data class CoreServiceSpec(
+        val proxy: com.modlab.sandbox.engine.binder.AbstractBinderProxy,
+        val stubClassName: String,
+        val stubClass: Class<*>,
+    )
+
+    private data class SecondaryServiceSpec(
+        val serviceName: String,
+        val descriptor: String,
+        val binder: android.os.IBinder,
+        val stubClass: Class<*>,
+    )
+
+    private fun resolveCoreCandidates(candidates: List<String>, registry: BinderProxyRegistry): List<CoreServiceSpec> =
+        candidates.mapNotNull { serviceName ->
+            val proxy = registry.getProxy(serviceName) ?: return@mapNotNull null
+            val stubClassName = proxy.loopbackStubClassName ?: return@mapNotNull null
+            val stubClass = (
+                com.modlab.sandbox.engine.binder.BinderReflection.findClass(stubClassName, serviceName)
+                    as? AppResult.Success
+                )?.data ?: return@mapNotNull null
+            CoreServiceSpec(proxy, stubClassName, stubClass)
+        }
+
+    private fun registerCoreEndpoints(
+        resolvedCore: List<CoreServiceSpec>,
+        passthroughGuard: NativePassthroughGuard,
+        boundServices: MutableSet<String>,
+        descriptors: MutableSet<String>,
+    ) {
+        resolvedCore.forEach { spec ->
+            val registered = BinderLoopbackDispatcher.registerProxy(
+                spec.proxy,
+                spec.stubClassName,
+                passthroughGuard,
+            )
+            if (registered is AppResult.Success) {
+                boundServices.add(spec.proxy.serviceName)
+                descriptors.add(registered.data)
+            }
+        }
+    }
+
+    private fun registerSecondaryEndpoints(
+        secondarySpecs: List<SecondaryServiceSpec>,
+        binderContext: BinderContext,
+        passthroughGuard: NativePassthroughGuard,
+        descriptors: MutableSet<String>,
+    ) {
+        secondarySpecs.forEach { spec ->
+            val endpoint = BinderLoopbackDispatcher.createAutoEndpoint(
+                descriptor = spec.descriptor,
+                binder = spec.binder,
+                binderContext = binderContext,
+                passthroughGuard = passthroughGuard,
+            )
+            if (endpoint != null) {
+                BinderLoopbackDispatcher.registerEndpoint(endpoint)
+                descriptors.add(spec.descriptor)
+            }
+        }
+    }
+
+    private fun discoverSecondaryServices(coreStubClasses: Set<String>): List<SecondaryServiceSpec> {
+        val seenDescriptors = HashSet<String>(coreStubClasses.map { it.removeSuffix("\$Stub") })
+        return SECONDARY_SYSTEM_SERVICES.mapNotNull { serviceName ->
+            resolveSecondaryServiceSpec(serviceName, seenDescriptors)
+        }
+    }
+
+    private fun resolveSecondaryServiceSpec(
+        serviceName: String,
+        seenDescriptors: MutableSet<String>,
+    ): SecondaryServiceSpec? {
+        val binder = (
+            com.modlab.sandbox.engine.binder.ServiceManagerHook.Default.getServiceBinder(serviceName)
+                as? AppResult.Success
+            )?.data
+        val descriptor = binder?.let { runCatching { it.interfaceDescriptor }.getOrNull() }
+            ?.takeIf { it.isNotBlank() && it !in DEFAULT_DENYLIST_DESCRIPTORS }
+        val stubClass = if (descriptor != null && seenDescriptors.add(descriptor)) {
+            (
+                com.modlab.sandbox.engine.binder.BinderReflection.findClass("$descriptor\$Stub", serviceName)
+                    as? AppResult.Success
+                )?.data
+        } else {
+            null
+        }
+        return if (binder != null && descriptor != null && stubClass != null) {
+            SecondaryServiceSpec(serviceName, descriptor, binder, stubClass)
+        } else {
+            null
+        }
     }
 
     private fun selectCandidateServices(mode: BinderLoopbackMode, registry: BinderProxyRegistry): List<String> =

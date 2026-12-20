@@ -233,23 +233,31 @@ class NativeLibExtractorTest {
     }
 
     @Test
-    fun `hydrate repair follows transitive hook dependencies`(@TempDir tempDir: File) {
+    fun `never extracts, retains, or restores libshadowhook even when declared in DT_NEEDED`(@TempDir tempDir: File) {
         val libDir = File(tempDir, "lib/arm64-v8a").apply { mkdirs() }
-        File(libDir, "libbili_core.so").writeBytes(buildElfNeedingLibrary("libbytehook.so"))
-        val apk = File(tempDir, "bili.apk")
+        File(libDir, "libguest_core.so").writeBytes(buildElfNeedingLibrary("libbytehook.so"))
+        File(libDir, "libshadowhook.so").writeBytes(buildMinimalArm64Elf(pageAlign = 16_384L))
+        File(libDir, "libshadowhook_nothing.so").writeBytes(buildMinimalArm64Elf(pageAlign = 16_384L))
+        val apk = File(tempDir, "guest.apk")
         createZip(
             apk,
             mapOf(
                 "lib/arm64-v8a/libbytehook.so" to buildElfNeedingLibrary("libshadowhook.so"),
                 "lib/arm64-v8a/libshadowhook.so" to buildMinimalArm64Elf(pageAlign = 16_384L),
+                "lib/arm64-v8a/libshadowhook_nothing.so" to buildMinimalArm64Elf(pageAlign = 16_384L),
             ),
         )
 
-        val restored = extractor.ensureRequiredConflictingLibraries(listOf(apk), libDir)
+        val purged = extractor.purgeConflictingLibraries(libDir)
+        assertEquals(listOf("libshadowhook.so", "libshadowhook_nothing.so"), purged)
+        assertFalse(File(libDir, "libshadowhook.so").exists())
+        assertFalse(File(libDir, "libshadowhook_nothing.so").exists())
 
-        assertEquals(listOf("libbytehook.so", "libshadowhook.so"), restored)
+        val restored = extractor.ensureRequiredConflictingLibraries(listOf(apk), libDir)
+        assertEquals(listOf("libbytehook.so"), restored)
         assertTrue(File(libDir, "libbytehook.so").isFile)
-        assertTrue(File(libDir, "libshadowhook.so").isFile)
+        assertFalse(File(libDir, "libshadowhook.so").exists())
+        assertFalse(File(libDir, "libshadowhook_nothing.so").exists())
     }
 
     @Test

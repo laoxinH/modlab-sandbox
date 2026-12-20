@@ -34,10 +34,13 @@ internal object DexBytecodeWriter {
     private const val TYPE_CODE_ITEM = 0x2001
     private const val TYPE_STRING_DATA_ITEM = 0x2002
 
-    fun buildDex(spec: StubClassSpec): ByteArray {
-        val pool = DexConstantPool().apply { collectForSpec(spec) }
-        val compiledMethods = compileMethods(spec, pool)
-        return serializeDex(spec, pool, compiledMethods)
+    fun buildDex(spec: StubClassSpec): ByteArray = buildMultiClassDex(listOf(spec))
+
+    fun buildMultiClassDex(specs: List<StubClassSpec>): ByteArray {
+        require(specs.isNotEmpty()) { "At least one StubClassSpec is required" }
+        val pool = DexConstantPool().apply { collectForSpecs(specs) }
+        val compiledBySpec = specs.map { spec -> compileMethods(spec, pool) }
+        return serializeDex(specs, pool, compiledBySpec)
     }
 
     private fun compileMethods(spec: StubClassSpec, pool: DexConstantPool): CompiledClassMethods {
@@ -72,20 +75,24 @@ internal object DexBytecodeWriter {
         return CompiledClassMethods(directMethods, virtuals)
     }
 
-    private fun serializeDex(spec: StubClassSpec, pool: DexConstantPool, compiled: CompiledClassMethods): ByteArray {
+    private fun serializeDex(
+        specs: List<StubClassSpec>,
+        pool: DexConstantPool,
+        compiledBySpec: List<CompiledClassMethods>,
+    ): ByteArray {
         val stringIdsOff = HEADER_SIZE
         val typeIdsOff = stringIdsOff + pool.strings.size * 4
         val protoIdsOff = typeIdsOff + pool.types.size * 4
         val fieldIdsOff = protoIdsOff + pool.protos.size * 12
         val methodIdsOff = fieldIdsOff + pool.fields.size * 8
         val classDefsOff = methodIdsOff + pool.methods.size * 8
-        val dataStart = align4(classDefsOff + 32)
+        val dataStart = align4(classDefsOff + specs.size * 32)
 
         val data = DexDataWriter(baseOffset = dataStart)
         val typeListOffsets = writeTypeLists(data, pool)
-        val codeOffsets = writeCodeItems(data, compiled)
+        val codeOffsets = writeCodeItems(data, compiledBySpec)
         val stringDataOffsets = writeStringDataItems(data, pool)
-        val classDataOff = writeClassDataItem(data, spec, pool, compiled, codeOffsets)
+        val classDataLayout = writeClassDataItems(data, specs, pool, compiledBySpec, codeOffsets)
         val layout = SectionOffsets(
             stringIdsOff = stringIdsOff,
             typeIdsOff = typeIdsOff,
@@ -93,19 +100,20 @@ internal object DexBytecodeWriter {
             fieldIdsOff = fieldIdsOff,
             methodIdsOff = methodIdsOff,
             classDefsOff = classDefsOff,
+            classCount = specs.size,
             typeListStart = typeListOffsets.firstOffset,
             typeListCount = typeListOffsets.count,
             codeStart = codeOffsets.firstOffset,
             codeCount = codeOffsets.count,
             stringDataStart = stringDataOffsets.firstOffset,
-            classDataOff = classDataOff,
+            classDataStart = classDataLayout.firstOffset,
         )
         val mapOff = writeMapList(data = data, layout = layout, pool = pool)
 
         val fileSize = data.currentOffset()
         val buf = ByteBuffer.allocate(fileSize).order(ByteOrder.LITTLE_ENDIAN)
         writeHeader(buf, fileSize, dataStart, mapOff, layout, pool)
-        writeIdTables(buf, spec, pool, stringDataOffsets.offsets, typeListOffsets.byProto, classDataOff)
+        writeIdTables(buf, specs, pool, stringDataOffsets.offsets, typeListOffsets.byProto, classDataLayout.offsets)
         buf.position(dataStart)
         buf.put(data.toByteArray())
 
@@ -134,8 +142,8 @@ internal object DexBytecodeWriter {
         return TypeListLayout(firstOff, count, byProto)
     }
 
-    private fun writeCodeItems(data: DexDataWriter, compiled: CompiledClassMethods): CodeItemLayout {
-        val allMethods = compiled.directMethods + compiled.virtualMethods
+    private fun writeCodeItems(data: DexDataWriter, compiledBySpec: List<CompiledClassMethods>): CodeItemLayout {
+        val allMethods = compiledBySpec.flatMap { it.directMethods + it.virtualMethods }
         val offsets = HashMap<EncodedMethod, Int>(allMethods.size)
         var firstOff = 0
         allMethods.forEach { method ->
@@ -166,6 +174,21 @@ internal object DexBytecodeWriter {
             data.writeByte(0)
         }
         return StringDataLayout(firstOff, offsets)
+    }
+
+    private fun writeClassDataItems(
+        data: DexDataWriter,
+        specs: List<StubClassSpec>,
+        pool: DexConstantPool,
+        compiledBySpec: List<CompiledClassMethods>,
+        codeLayout: CodeItemLayout,
+    ): ClassDataLayout {
+        val offsets = IntArray(specs.size)
+        val firstOff = data.currentOffset()
+        specs.forEachIndexed { idx, spec ->
+            offsets[idx] = writeClassDataItem(data, spec, pool, compiledBySpec[idx], codeLayout)
+        }
+        return ClassDataLayout(firstOff, offsets)
     }
 
     private fun writeClassDataItem(
@@ -218,12 +241,12 @@ internal object DexBytecodeWriter {
             MapEntry(TYPE_PROTO_ID_ITEM, pool.protos.size, layout.protoIdsOff),
             MapEntry(TYPE_FIELD_ID_ITEM, pool.fields.size, layout.fieldIdsOff),
             MapEntry(TYPE_METHOD_ID_ITEM, pool.methods.size, layout.methodIdsOff),
-            MapEntry(TYPE_CLASS_DEF_ITEM, 1, layout.classDefsOff),
+            MapEntry(TYPE_CLASS_DEF_ITEM, layout.classCount, layout.classDefsOff),
         )
         if (layout.typeListCount > 0) entries.add(MapEntry(TYPE_TYPE_LIST, layout.typeListCount, layout.typeListStart))
         if (layout.codeCount > 0) entries.add(MapEntry(TYPE_CODE_ITEM, layout.codeCount, layout.codeStart))
         entries.add(MapEntry(TYPE_STRING_DATA_ITEM, pool.strings.size, layout.stringDataStart))
-        entries.add(MapEntry(TYPE_CLASS_DATA_ITEM, 1, layout.classDataOff))
+        entries.add(MapEntry(TYPE_CLASS_DATA_ITEM, layout.classCount, layout.classDataStart))
         entries.add(MapEntry(TYPE_MAP_LIST, 1, mapOff))
 
         data.writeInt(entries.size)
@@ -258,17 +281,17 @@ internal object DexBytecodeWriter {
         buf.putInt(pool.protos.size).putInt(layout.protoIdsOff)
         buf.putInt(pool.fields.size).putInt(layout.fieldIdsOff)
         buf.putInt(pool.methods.size).putInt(layout.methodIdsOff)
-        buf.putInt(1).putInt(layout.classDefsOff)
+        buf.putInt(layout.classCount).putInt(layout.classDefsOff)
         buf.putInt(fileSize - dataStart).putInt(dataStart)
     }
 
     private fun writeIdTables(
         buf: ByteBuffer,
-        spec: StubClassSpec,
+        specs: List<StubClassSpec>,
         pool: DexConstantPool,
         stringDataOffsets: IntArray,
         protoTypeListOffsets: IntArray,
-        classDataOff: Int,
+        classDataOffsets: IntArray,
     ) {
         stringDataOffsets.forEach { buf.putInt(it) }
         pool.types.forEach { desc -> buf.putInt(pool.stringIndex(desc)) }
@@ -287,15 +310,16 @@ internal object DexBytecodeWriter {
             buf.putShort(pool.protoIndex(method.paramDescriptors, method.returnDescriptor).toShort())
             buf.putInt(pool.stringIndex(method.name))
         }
-        // Single class_def_item (32 bytes)
-        buf.putInt(pool.typeIndex(spec.classDescriptor))
-        buf.putInt(ACC_PUBLIC)
-        buf.putInt(pool.typeIndex(spec.superDescriptor))
-        buf.putInt(0) // interfaces_off
-        buf.putInt(NO_INDEX) // source_file_idx
-        buf.putInt(0) // annotations_off
-        buf.putInt(classDataOff)
-        buf.putInt(0) // static_values_off
+        specs.forEachIndexed { idx, spec ->
+            buf.putInt(pool.typeIndex(spec.classDescriptor))
+            buf.putInt(ACC_PUBLIC)
+            buf.putInt(pool.typeIndex(spec.superDescriptor))
+            buf.putInt(0) // interfaces_off
+            buf.putInt(NO_INDEX) // source_file_idx
+            buf.putInt(0) // annotations_off
+            buf.putInt(classDataOffsets[idx])
+            buf.putInt(0) // static_values_off
+        }
     }
 
     private fun patchSignatureAndChecksum(bytes: ByteArray) {
@@ -318,6 +342,7 @@ internal object DexBytecodeWriter {
     private data class TypeListLayout(val firstOffset: Int, val count: Int, val byProto: IntArray)
     private data class CodeItemLayout(val firstOffset: Int, val count: Int, val offsets: Map<EncodedMethod, Int>)
     private data class StringDataLayout(val firstOffset: Int, val offsets: IntArray)
+    private data class ClassDataLayout(val firstOffset: Int, val offsets: IntArray)
     private data class MapEntry(val type: Int, val size: Int, val offset: Int)
     private data class SectionOffsets(
         val stringIdsOff: Int,
@@ -326,12 +351,13 @@ internal object DexBytecodeWriter {
         val fieldIdsOff: Int,
         val methodIdsOff: Int,
         val classDefsOff: Int,
+        val classCount: Int,
         val typeListStart: Int,
         val typeListCount: Int,
         val codeStart: Int,
         val codeCount: Int,
         val stringDataStart: Int,
-        val classDataOff: Int,
+        val classDataStart: Int,
     )
 
     private class DexDataWriter(private val baseOffset: Int) {
