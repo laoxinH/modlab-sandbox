@@ -105,14 +105,7 @@ class DefaultBinderProxyBootstrapStep(
     private fun buildBinderDelegates(request: GuestBootstrapRequest): BinderProxyDelegates {
         val virtualDelegate = createVirtualPackageDelegate(request)
         val pathLayout = SandboxPathLayout(request.sandboxRoot)
-        val installInterceptor = GuestPackageInstallInterceptor(
-            hostPackageName = request.hostPackageName,
-            guestPackageName = request.packageRecord.packageName,
-            userId = request.packageRecord.userId,
-            pathLayout = pathLayout,
-            contextProvider = guestContextProvider,
-            logger = logger,
-        )
+        val installInterceptor = createInstallInterceptor(request, pathLayout)
         val packageInstallerDelegate = GuestPackageInstallerDelegate(
             hostPackageName = request.hostPackageName,
             guestPackageName = request.packageRecord.packageName,
@@ -150,6 +143,23 @@ class DefaultBinderProxyBootstrapStep(
             packageInstallerDelegate = packageInstallerDelegate,
         )
     }
+
+    private fun createInstallInterceptor(
+        request: GuestBootstrapRequest,
+        pathLayout: SandboxPathLayout,
+    ): GuestPackageInstallInterceptor = GuestPackageInstallInterceptor(
+        hostPackageName = request.hostPackageName,
+        guestPackageName = request.packageRecord.packageName,
+        userId = request.packageRecord.userId,
+        pathLayout = pathLayout,
+        contextProvider = guestContextProvider,
+        isInstalledGuestPackage = { pkg ->
+            pkg == request.packageRecord.packageName ||
+                pkg in request.sandboxPackageNames ||
+                packageStore.contains(pkg, request.packageRecord.userId)
+        },
+        logger = logger,
+    )
 
     private fun createVirtualPackageDelegate(request: GuestBootstrapRequest): SandboxVirtualPackageDelegate =
         SandboxVirtualPackageDelegate(
@@ -252,17 +262,38 @@ class DefaultBinderProxyBootstrapStep(
         return target
     }
 
-    private fun createGuardedStartActivityDelegate(
+    internal fun createGuardedStartActivityDelegate(
         router: GuestSlotProcessRouter,
     ): com.modlab.sandbox.engine.binder.proxies.ActivityStartIntentDelegate {
         val inner = router.createStartActivityDelegate()
-        return com.modlab.sandbox.engine.binder.proxies.ActivityStartIntentDelegate { methodName, intent ->
-            val rewritten = inner.rewriteStartIntent(methodName, intent)
-            if (rewritten != null && handlerHolder.current()?.ensureFrontmostCallback() == true) {
-                logger.i(TAG, "Re-seated displaced ActivityThread.mH.mCallback before $methodName")
-            }
-            rewritten
+        return object : com.modlab.sandbox.engine.binder.proxies.ActivityStartIntentDelegate {
+            override fun rewriteStartIntent(
+                methodName: String,
+                intent: android.content.Intent,
+            ): android.content.Intent? = guardRewrite(methodName, inner.rewriteStartIntent(methodName, intent))
+
+            override fun rewriteStartIntent(
+                methodName: String,
+                intent: android.content.Intent,
+                hasResultTo: Boolean,
+            ): android.content.Intent? =
+                guardRewrite(methodName, inner.rewriteStartIntent(methodName, intent, hasResultTo))
+
+            override fun rewriteStartIntent(
+                methodName: String,
+                intent: android.content.Intent,
+                hasResultTo: Boolean,
+                resolvedType: String?,
+            ): android.content.Intent? =
+                guardRewrite(methodName, inner.rewriteStartIntent(methodName, intent, hasResultTo, resolvedType))
         }
+    }
+
+    private fun guardRewrite(methodName: String, rewritten: android.content.Intent?): android.content.Intent? {
+        if (rewritten != null && handlerHolder.current()?.ensureFrontmostCallback() == true) {
+            logger.i(TAG, "Re-seated displaced ActivityThread.mH.mCallback before $methodName")
+        }
+        return rewritten
     }
 
     private fun createLaunchCallback(virtualDelegate: SandboxVirtualPackageDelegate): ActivityLaunchCallback =

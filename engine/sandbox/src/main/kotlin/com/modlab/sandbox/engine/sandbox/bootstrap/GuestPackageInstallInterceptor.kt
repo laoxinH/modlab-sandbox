@@ -1,5 +1,6 @@
 package com.modlab.sandbox.engine.sandbox.bootstrap
 
+import android.content.ComponentName
 import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
@@ -32,10 +33,16 @@ internal class GuestPackageInstallInterceptor(
     private val userId: Int,
     private val pathLayout: SandboxPathLayout,
     private val contextProvider: () -> Context? = { null },
+    private val isInstalledGuestPackage: (String) -> Boolean = { it == guestPackageName },
     private val logger: ModLabLogger = NoOpModLabLogger,
 ) {
-    fun interceptIfPackageInstall(intent: Intent): Intent? {
-        val apkUri = unwrapChooserIfInstallIntent(intent)?.let(::extractApkUri)
+    fun interceptIfPackageInstall(intent: Intent, resolvedType: String? = null): Intent? {
+        val apkUri = unwrapChooserIfInstallIntent(
+            intent = intent,
+            resolvedType = resolvedType,
+            isExcludedComponent = ::isExcludedComponent,
+            contentTypeResolver = ::resolveContentMimeType,
+        )?.let(::extractApkUri)
         val stagedFile = apkUri?.let(::stageApkFromUri) ?: return null
         logger.i(
             TAG,
@@ -54,6 +61,24 @@ internal class GuestPackageInstallInterceptor(
             callingPackageName = guestPackageName,
             cleanupPath = stagedFile.absolutePath,
         )
+    }
+
+    internal fun matchesPackageInstall(intent: Intent, resolvedType: String? = null): Boolean =
+        unwrapChooserIfInstallIntent(
+            intent = intent,
+            resolvedType = resolvedType,
+            isExcludedComponent = ::isExcludedComponent,
+            contentTypeResolver = ::resolveContentMimeType,
+        ) != null
+
+    private fun isExcludedComponent(component: ComponentName): Boolean =
+        component.className == SandboxInstallContract.INSTALLER_ACTIVITY_CLASS ||
+            component.packageName == hostPackageName ||
+            isInstalledGuestPackage(component.packageName)
+
+    private fun resolveContentMimeType(uri: Uri): String? {
+        if (!ContentResolver.SCHEME_CONTENT.equals(uri.scheme, ignoreCase = true)) return null
+        return runCatching { contextProvider()?.contentResolver?.getType(uri) }.getOrNull()
     }
 
     internal fun stageApkFromUri(uri: Uri): File? {
@@ -157,52 +182,76 @@ internal class GuestPackageInstallInterceptor(
         private const val ZIP_MAGIC_2: Byte = 0x03
         private const val ZIP_MAGIC_3: Byte = 0x04
         private const val STAGING_TTL_MS = 24L * 60L * 60L * 1000L
-        private val SYSTEM_INSTALLER_PACKAGES = setOf(
-            "com.android.packageinstaller",
-            "com.google.android.packageinstaller",
-            "com.miui.packageinstaller",
-            "com.samsung.android.packageinstaller",
-            "com.oplus.appdetail",
-            "com.vivo.appinstaller",
-            "com.huawei.appmarket",
-            "com.hihonor.appmarket",
-        )
 
         @Suppress("DEPRECATION")
-        fun isPackageInstallIntent(intent: Intent): Boolean = unwrapChooserIfInstallIntent(intent) != null
+        fun isPackageInstallIntent(
+            intent: Intent,
+            resolvedType: String? = null,
+            isExcludedComponent: (ComponentName) -> Boolean = ::isSelfInstallerComponent,
+            contentTypeResolver: (Uri) -> String? = { null },
+        ): Boolean = unwrapChooserIfInstallIntent(
+            intent = intent,
+            resolvedType = resolvedType,
+            isExcludedComponent = isExcludedComponent,
+            contentTypeResolver = contentTypeResolver,
+        ) != null
 
         @Suppress("DEPRECATION")
-        internal fun unwrapChooserIfInstallIntent(intent: Intent): Intent? {
-            if (isDirectPackageInstallIntent(intent)) return intent
+        internal fun unwrapChooserIfInstallIntent(
+            intent: Intent,
+            resolvedType: String? = null,
+            isExcludedComponent: (ComponentName) -> Boolean = ::isSelfInstallerComponent,
+            contentTypeResolver: (Uri) -> String? = { null },
+        ): Intent? {
+            if (isDirectPackageInstallIntent(intent, resolvedType, isExcludedComponent, contentTypeResolver)) {
+                return intent
+            }
             if (intent.action == Intent.ACTION_CHOOSER) {
                 val inner = runCatching {
                     intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
                 }.getOrNull()
-                if (inner != null && isDirectPackageInstallIntent(inner)) {
+                if (inner != null &&
+                    isDirectPackageInstallIntent(inner, null, isExcludedComponent, contentTypeResolver)
+                ) {
                     return inner
                 }
             }
             return null
         }
 
+        private fun isSelfInstallerComponent(component: ComponentName): Boolean =
+            component.className == SandboxInstallContract.INSTALLER_ACTIVITY_CLASS
+
         @Suppress("DEPRECATION")
-        private fun isDirectPackageInstallIntent(intent: Intent): Boolean {
+        private fun isDirectPackageInstallIntent(
+            intent: Intent,
+            resolvedType: String?,
+            isExcludedComponent: (ComponentName) -> Boolean,
+            contentTypeResolver: (Uri) -> String?,
+        ): Boolean {
             val component = intent.component
-            if (component != null && component.packageName !in SYSTEM_INSTALLER_PACKAGES) return false
-            val action = intent.action ?: return false
-            return when (action) {
-                Intent.ACTION_INSTALL_PACKAGE -> extractApkUri(intent) != null
-
-                Intent.ACTION_VIEW -> {
-                    val hasApkMime = intent.type.equals(SandboxInstallContract.APK_MIME_TYPE, ignoreCase = true)
-                    val uri = extractApkUri(intent)
-                    val hasApkSuffix = uri?.lastPathSegment?.endsWith(".apk", ignoreCase = true) == true ||
-                        uri?.path?.endsWith(".apk", ignoreCase = true) == true
-                    uri != null && (hasApkMime || hasApkSuffix)
-                }
-
+            val action = intent.action
+            return when {
+                component != null && isExcludedComponent(component) -> false
+                action == Intent.ACTION_INSTALL_PACKAGE -> extractApkUri(intent) != null
+                action == Intent.ACTION_VIEW -> isApkViewIntent(intent, resolvedType, contentTypeResolver)
                 else -> false
             }
+        }
+
+        private fun isApkViewIntent(
+            intent: Intent,
+            resolvedType: String?,
+            contentTypeResolver: (Uri) -> String?,
+        ): Boolean {
+            val uri = extractApkUri(intent) ?: return false
+            val effectiveMime = intent.type?.takeIf { it.isNotBlank() }
+                ?: resolvedType?.takeIf { it.isNotBlank() }
+                ?: contentTypeResolver(uri)?.takeIf { it.isNotBlank() }
+            val hasApkMime = effectiveMime.equals(SandboxInstallContract.APK_MIME_TYPE, ignoreCase = true)
+            val hasApkSuffix = uri.lastPathSegment?.endsWith(".apk", ignoreCase = true) == true ||
+                uri.path?.endsWith(".apk", ignoreCase = true) == true
+            return hasApkMime || hasApkSuffix
         }
 
         internal fun extractApkUri(intent: Intent): Uri? {

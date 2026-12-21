@@ -25,6 +25,17 @@ import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 
 /**
+ * Real package install locations resolved in the host main process, before guest binder
+ * virtualization rewrites `PackageManager` results to sandbox paths.
+ */
+data class RealInstallPaths(
+    val sourceDir: String,
+    val splitSourceDirs: List<String> = emptyList(),
+    val nativeLibraryDir: String = "",
+    val versionCode: Long = -1L,
+)
+
+/**
  * Collaborator extracted from [SandboxHostIpcBridge] handling Phase 3A host-side IPC endpoints:
  * - [SandboxIpcContract.METHOD_REPORT_XPOSED_LOGS] -> appends guest Xposed log batches into [XposedLogRingBuffer]
  * - [SandboxIpcContract.METHOD_RESOLVE_COMPONENT_SLOT] -> allocates/reuses a `(pkg, processName, userId)` slot
@@ -379,6 +390,31 @@ internal class SandboxHostIpcExtension(
             ),
         )
         return AppResult.Success(Unit)
+    }
+
+    fun matchesRealInstall(paths: RealInstallPaths, pkgRecord: VirtualPackageRecord): Boolean {
+        val hostBase = File(paths.sourceDir)
+        val sandboxBase = File(pkgRecord.baseApkPath)
+        val versionMatches = paths.versionCode == pkgRecord.versionCode
+        val sizeMatches = hostBase.isFile && sandboxBase.isFile && hostBase.length() == sandboxBase.length()
+        val splitsMatch = paths.splitSourceDirs.size == pkgRecord.splitApkPaths.size
+        val matched = versionMatches && sizeMatches && splitsMatch
+        if (!matched) {
+            logger.i(
+                TAG,
+                "Host install differs from sandbox package; using sandbox APK",
+                mapOf(
+                    "packageName" to pkgRecord.packageName,
+                    "hostVersionCode" to paths.versionCode.toString(),
+                    "sandboxVersionCode" to pkgRecord.versionCode.toString(),
+                    "hostBaseBytes" to hostBase.length().toString(),
+                    "sandboxBaseBytes" to sandboxBase.length().toString(),
+                    "hostSplits" to paths.splitSourceDirs.size.toString(),
+                    "sandboxSplits" to pkgRecord.splitApkPaths.size.toString(),
+                ),
+            )
+        }
+        return matched
     }
 
     companion object {

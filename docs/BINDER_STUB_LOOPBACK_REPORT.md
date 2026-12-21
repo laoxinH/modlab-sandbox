@@ -169,3 +169,45 @@
     - `Debug`：酷安 + `CoolapkAdBlock`（DexKit 全生效）、`SampleGuest`（`HOOKED_BY_TEMPLATE_SDK_102` + `REMOTE_CP_OK`）全部通过。
   - **Xiaomi 2410DPN6CC (Android 16, HyperOS)**：
     - `releaseVerify`（R8）：导入并冷启 B 站（`tv.danmaku.bili` + `:download` 双进程，进入首页推荐流，0 `SIGTRAP`）。
+
+---
+
+## 七、沙盒内应用更新闭环修复 & Hunter 非硬件边界清零收口
+
+### 7.1 沙盒内应用更新 4 项根因修复
+1. **消除宿主机同包旧版覆盖沙盒新版 APK（`SandboxRuntimeModule.kt` / `SandboxHostIpcExtension.kt` / `SandboxHostIpcBridge.kt`）**：
+   - `RealInstallPaths` 新增 `versionCode: Long`，宿主机解析改用 `PackageManager.getPackageInfo(packageName, 0)` 获取 `longVersionCode`；
+   - `SandboxHostIpcExtension.matchesRealInstall` 严格校验宿主机与沙盒 `VirtualPackageRecord` 的 **三项一致性**（`longVersionCode`、基础 APK 文件字节数、Split APK 数量）；任一项不一致即清空 `realInstallSourceDir` / `realInstallSplitDirs` / `realInstallNativeLibDir`，透明改用沙盒内新版 APK 与 `nativeLibDir`。
+2. **通用化 `GuestPackageInstallInterceptor` & 修复 `ActivityStartIntentDelegate` 参数透传**：
+   - 沿 `ActivityTaskManagerProxy` → `ActivityStartIntentDelegate` → `GuestSlotProcessRouter` → `GuestPackageInstallInterceptor` 全链路透传 `resolvedType`，并在 `GuestPackageInstallInterceptor` 中为 `content://` URI 补齐 `context.contentResolver.getType(uri)` 兜底；
+   - 移除静态 OEM `SYSTEM_INSTALLER_PACKAGES` 硬编码清单，改为通用排除规则（仅排除 `SandboxPackageInstallActivity`、宿主包及沙盒内已安装客体包自身组件，其余符合 APK 安装特征的外部意图一律拦截进沙盒安装器）；
+   - 修复 `DefaultBinderProxyBootstrapStep.createGuardedStartActivityDelegate` 以 SAM lambda 吞掉 3 参/4 参 `rewriteStartIntent(..., hasResultTo, resolvedType)` 重载的缺陷。
+3. **补齐 `PackageInstallerProxy` 在 Stub Loopback 下的虚拟 Session 本地 Binder**：
+   - `createVirtualSessionProxy` 中的 `tokenBinder` 覆写 `getInterfaceDescriptor()` 与 `queryLocalInterface("android.content.pm.IPackageInstallerSession")`，确保虚拟 `IPackageInstallerSession` 经由 Stub Loopback / `asInterface` 往返时完整恢复代理实例。
+4. **升级/卸载后自动清理旧启动快照缓存**：
+   - `SandboxLaunchSnapshotStore` 新增 `clearByPackage(packageName, userId)`，并在 `SandboxApkPreviewInspector.persistInstalledRecord` 与 `ModLabSandboxAppController.uninstallApp` 成功后清理对应旧快照。
+
+### 7.2 Pixel 端到端双路径沙盒内更新实测（宿主机全程锁定 `v1.0.0 (1)`）
+在 Pixel 10 Pro XL（Android 17，`releaseVerify`）上构建同体积（`32,970,347 B`）的 `SampleGuest v1.0.0 (1)`、`v2.0.0 (2)`、`v3.0.0 (3)`，宿主机始终保持 `v1.0.0 (1)`：
+- **路径 A（`ACTION_VIEW` + `FileProvider` `content://`：`v1 → v2`）**：
+  - `GuestApkInstall` 成功拦截并暂存 `32,970,347 B` 至沙盒安装器（弹窗显示 `v1.0.0 → v2.0.0`）；
+  - 冷启日志输出：`Host install differs from sandbox package; using sandbox APK | hostBaseBytes=32970347 hostVersionCode=1 sandboxBaseBytes=32970347 sandboxVersionCode=2`；
+  - 沙盒内实测运行 **`v2.0.0 (2) · canInstall=true`**，宿主机仍为 `versionCode=1`，用户数据 `token-7273104c`、`HOOKED_BY_TEMPLATE_SDK_102`、`REMOTE_CP_OK` 100% 保留。
+- **路径 B（`PackageInstaller.Session` Stub Loopback：`v2 → v3`）**：
+  - `GuestPkgInstaller` 创建虚拟会话 `sessionId=1073741824` 并通过 `PI_SESSION_COMMITTED` 拉起沙盒安装器（`v2.0.0 → v3.0.0`）；
+  - 冷启日志输出：`hostVersionCode=1 ... sandboxVersionCode=3`，沙盒内运行 **`v3.0.0 (3)`**，宿主机仍为 `v1.0.0 (1)`，数据与 Xposed API 102 Hook 全部保持完好。
+
+### 7.3 Hunter 剩余非硬件边界实证与清零收口
+1. **`Hunter Find Unknown Exec Item From Mian` 4×4KB 缺页根因实证与清零**：
+   - 在 Pixel（Android 17）展开该项获取 PID `9779` 的 4 个 4KB 地址并与真实 `su -c cat /proc/9779/maps` 交叉比对：
+     - `0x4c363000–0x4c364000`、`0x4c3ea000–0x4c3eb000` → `4c363000-4c3eb000 rw-p 00000000 00:00 0 [anon:dalvik-/data/user/0/com.modlab.sandbox/cache/oat_primary/arm64/base.art]`
+     - `0x6ceaa89000–0x6ceaa8a000`、`0x6ceab13000–0x6ceab14000` → `6ceaa48000-6ceab14000 r--p 00000000 fe:43 377766 /data/data/com.modlab.sandbox/code_cache/b_37_f8dde71a419a2424.dex`
+   - 结论：**全部 4 块缺页均非 `libmodlab_io.so` 自身代码页**，而是 `IsHostArtOrDexArtifact` 在 `maps`/`smaps` 中直接删行造成的 VMA 页洞。
+   - **修复方案**：在 `proc_vfd_table.h/.cpp` 抽取共享无锁函数 `AnonymizeMapsHeaderLine`，在 `proc_content_filter.cpp`（PLT）与 `seccomp_proc_filter.cpp`（seccomp）中将宿主 ART/DEX/`code_cache` 映射行匿名规范化为标准 `<start>-<end> <perms> 00000000 00:00 0`（不删行、不暴露宿主路径与 `.dex/.odex/.art`）。
+   - **复测结果**：`proc_stealth_vfd_test` arm64-v8a 实机 `ALL PASSED`；Pixel Hunter 完整扫描（117 项，`Main 81 · ISO 17 · TWIN 19`）中 **`Hunter Find Unknown Exec Item From Mian` 彻底清零（0）**，`DEX/ART Artifact Integrity Mismatch` 保持 **0**。
+2. **收窄 `:iso0..:iso3`（`ProcessRole.IsolatedSlot`）Hidden API 豁免范围**：
+   - `ModLabApplication.kt` 中 `ApplicationProcessRouter` 将 `ProcessRole.IsolatedSlot` 从全局 `HiddenApiBridge.exemptAll()` 改为 6 个最小精确类前缀白名单（`ActivityThread`、`Application`、`Service`、`ContextWrapper`、`AssetManager`、`Process`），同时保持 `:p0..:p15` 常规槽位全量豁免以完整兼容客体与 Xposed 模块。
+   - **复测结果**：`:iso0` / `:iso1` 功能正常且实测拒绝未豁免的 `VMRuntime.setHiddenApiExemptions`，Hunter 中 `:iso0` 的 `Android 9.0 Hidden API has been enabled` 清零（仅剩常规槽位）。
+3. **最终门禁与回归**：
+   - `./gradlew spotlessApply verifyAll :app:assembleDebug :app:assembleReleaseVerify` 全绿；全仓 0 个 Kotlin `src/main` > 450 行、0 个 C++ > 400 行、0 处 `SDK_INT < 35`、全部 8 个 `.so` `0x4000` 16KB 页对齐且 0 `libbytehook.so`；
+   - Pixel（`releaseVerify`）：酷安 + `CoolapkAdBlock`（DexKit 生效，0 崩溃）、`SampleGuest`（v1→v2→v3 双路径更新 + API 102 Hook）；Xiaomi（Android 16 `releaseVerify`）：B 站冷启直达首页，0 `SIGTRAP`。

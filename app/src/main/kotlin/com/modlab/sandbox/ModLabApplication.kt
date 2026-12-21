@@ -18,10 +18,26 @@ import javax.inject.Inject
  * early hook installation.
  */
 object ApplicationProcessRouter {
-    fun onAttachBaseContext(processName: String?, hostPackageName: String, exemptHiddenApis: () -> Unit): ProcessRole {
+    internal val ISOLATED_HIDDEN_API_PREFIXES = arrayOf(
+        "Landroid/app/ActivityThread",
+        "Landroid/app/Application;",
+        "Landroid/app/Service;",
+        "Landroid/content/ContextWrapper;",
+        "Landroid/content/res/AssetManager;",
+        "Landroid/os/Process;",
+    )
+
+    fun onAttachBaseContext(
+        processName: String?,
+        hostPackageName: String,
+        exemptHiddenApis: () -> Unit,
+        exemptIsolatedHiddenApis: () -> Unit = exemptHiddenApis,
+    ): ProcessRole {
         val role = ProcessRole.resolve(processName, hostPackageName)
-        if (role is ProcessRole.GuestSlot || role is ProcessRole.IsolatedSlot) {
-            exemptHiddenApis()
+        when (role) {
+            is ProcessRole.GuestSlot -> exemptHiddenApis()
+            is ProcessRole.IsolatedSlot -> exemptIsolatedHiddenApis()
+            ProcessRole.HostMain, is ProcessRole.Auxiliary -> Unit
         }
         return role
     }
@@ -55,6 +71,9 @@ class ModLabApplication : Application() {
             processName = getProcessName(),
             hostPackageName = base.packageName,
             exemptHiddenApis = { HiddenApiBridge.exemptAll() },
+            exemptIsolatedHiddenApis = {
+                HiddenApiBridge.addExemptions(*ApplicationProcessRouter.ISOLATED_HIDDEN_API_PREFIXES)
+            },
         )
     }
 

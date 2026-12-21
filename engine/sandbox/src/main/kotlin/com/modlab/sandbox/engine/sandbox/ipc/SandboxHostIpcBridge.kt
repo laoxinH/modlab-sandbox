@@ -48,16 +48,6 @@ fun interface ApkSignatureExtractor {
 }
 
 /**
- * Real package install locations resolved in the host main process, before guest binder
- * virtualization rewrites `PackageManager` results to sandbox paths.
- */
-data class RealInstallPaths(
-    val sourceDir: String,
-    val splitSourceDirs: List<String> = emptyList(),
-    val nativeLibraryDir: String = "",
-)
-
-/**
  * Host-process IPC service handler backing [SandboxIpcProvider].
  *
  * Pure Kotlin + injected dependencies so all cross-process sync paths are 100% JVM unit-testable.
@@ -185,10 +175,13 @@ class SandboxHostIpcBridge(
         } else {
             emptyList()
         }
-        val realPaths = runCatching { realInstallPathResolver(pkgRecord.packageName, userId) }.getOrNull()
+        val realPaths = resolveMatchingRealInstall(pkgRecord, userId)
         val hostPaths = runCatching { hostInstallPathResolver() }.getOrNull()
         val effectiveDebug = debugLogging ||
             runCatching { stealthPolicyProvider.isNativeIoDebugLogEnabled() }.getOrDefault(false)
+        val safeRealLib = realPaths?.nativeLibraryDir?.let(
+            com.modlab.sandbox.engine.sandbox.pkg.NativeLibExtractor::isSafeRealNativeLibDir,
+        )
         return GuestLaunchBundle(
             slotIndex = slotIndex,
             sandboxRoot = pathLayout.sandboxRoot,
@@ -215,14 +208,17 @@ class SandboxHostIpcBridge(
             realInstallSourceDir = realPaths?.sourceDir.orEmpty(),
             realInstallSplitDirs = realPaths?.splitSourceDirs.orEmpty(),
             realInstallNativeLibDir = realPaths?.nativeLibraryDir.orEmpty(),
-            realInstallNativeLibDirSafe = realPaths?.nativeLibraryDir?.let {
-                com.modlab.sandbox.engine.sandbox.pkg.NativeLibExtractor.isSafeRealNativeLibDir(it)
-            },
+            realInstallNativeLibDirSafe = safeRealLib,
             hostInstallSourceDir = hostPaths?.sourceDir.orEmpty(),
             hostInstallSplitDirs = hostPaths?.splitSourceDirs.orEmpty(),
             hostInstallNativeLibDir = hostPaths?.nativeLibraryDir.orEmpty(),
         )
     }
+
+    private fun resolveMatchingRealInstall(pkgRecord: VirtualPackageRecord, userId: Int): RealInstallPaths? =
+        runCatching { realInstallPathResolver(pkgRecord.packageName, userId) }
+            .getOrNull()
+            ?.takeIf { extension.matchesRealInstall(it, pkgRecord) }
 
     suspend fun handleFetchLaunchConfigJson(
         targetPackageName: String,

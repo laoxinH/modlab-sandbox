@@ -281,7 +281,14 @@ std::string FilterProcContent(std::string_view raw, ProcFileKind kind, const Pro
         if (kind == ProcFileKind::kSmaps) {
             if (IsSmapsHeaderLine(line)) {
                 if (IsHostArtOrDexArtifact(line, snap.hide_tokens)) {
-                    skip_smaps_block = true;
+                    char anon_buf[128];
+                    const std::size_t anon_len =
+                        AnonymizeMapsHeaderLine(line.data(), line.size(), anon_buf, sizeof(anon_buf));
+                    skip_smaps_block = (anon_len == 0);
+                    if (anon_len > 0) {
+                        output.append(anon_buf, anon_len);
+                        if (has_nl) output.push_back('\n');
+                    }
                     continue;
                 }
                 std::string candidate = !snap.path_rewrites.empty()
@@ -307,6 +314,13 @@ std::string FilterProcContent(std::string_view raw, ProcFileKind kind, const Pro
 
         if (kind == ProcFileKind::kMaps) {
             if (IsHostArtOrDexArtifact(line, snap.hide_tokens)) {
+                char anon_buf[128];
+                const std::size_t anon_len =
+                    AnonymizeMapsHeaderLine(line.data(), line.size(), anon_buf, sizeof(anon_buf));
+                if (anon_len > 0) {
+                    output.append(anon_buf, anon_len);
+                    if (has_nl) output.push_back('\n');
+                }
                 continue;
             }
             std::string candidate = !snap.path_rewrites.empty()

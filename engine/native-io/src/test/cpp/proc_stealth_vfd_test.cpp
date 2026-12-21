@@ -203,6 +203,37 @@ void TestIsolatedAttrContextVirtualization() {
     GetProcVirtualizer().Clear();
 }
 
+void TestHostArtAndCodeCacheAnonymization() {
+    using namespace modlab::nativeio;
+    ProcStealthSnapshot snap;
+    snap.hide_tokens = {"com.modlab.sandbox"};
+    const std::string host_art =
+        "4c363000-4c3eb000 rw-p 00000000 00:00 0                                  "
+        "[anon:dalvik-/data/user/0/com.modlab.sandbox/cache/oat_primary/arm64/base.art]";
+    const std::string host_dex =
+        "6ceaa48000-6ceab14000 r--p 00000000 fe:43 377766                         "
+        "/data/data/com.modlab.sandbox/code_cache/b_37_f8dde71a419a2424.dex";
+    const std::string host_odex =
+        "6d0355a000-6d0356a000 r--p 00000000 fe:43 504160                         "
+        "/data/app/~~abc==/com.modlab.sandbox-xyz==/oat/arm64/base.odex";
+
+    const std::string maps_out = FilterProcContent(host_art + "\n" + host_dex + "\n" + host_odex + "\n",
+                                                   ProcFileKind::kMaps, snap);
+    ExpectEq(
+        maps_out,
+        "4c363000-4c3eb000 rw-p 00000000 00:00 0\n"
+        "6ceaa48000-6ceab14000 r--p 00000000 00:00 0\n"
+        "6d0355a000-6d0356a000 r--p 00000000 00:00 0\n",
+        "host ART/code_cache/odex anonymized without VMA holes");
+
+    const std::string smaps_in = host_dex + "\nSize:                816 kB\nRss:                 128 kB\n";
+    const std::string smaps_out = FilterProcContent(smaps_in, ProcFileKind::kSmaps, snap);
+    ExpectEq(
+        smaps_out,
+        "6ceaa48000-6ceab14000 r--p 00000000 00:00 0\nSize:                816 kB\nRss:                 128 kB\n",
+        "smaps header anonymized and body preserved");
+}
+
 }  // namespace
 
 int main() {
@@ -210,6 +241,7 @@ int main() {
     TestCrossLayerSharedVfdTable();
     TestTruncatedAnonReservationNormalization();
     TestIsolatedAttrContextVirtualization();
+    TestHostArtAndCodeCacheAnonymization();
     if (g_failures == 0) {
         std::printf("proc_stealth_vfd_test: ALL PASSED\n");
         return 0;

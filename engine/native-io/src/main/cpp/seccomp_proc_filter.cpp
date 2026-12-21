@@ -164,7 +164,12 @@ bool ProcessProcLine(
     }
     const bool is_maps = (kind == SeccompProcKind::kMaps || kind == SeccompProcKind::kSmaps);
     if (is_maps && IsHostArtOrDexArtifactAsyncSafe(line, len, snap)) {
-        if (kind == SeccompProcKind::kSmaps) skip_smaps_block = true;
+        char anon_buf[128];
+        const std::size_t anon_len = AnonymizeMapsHeaderLine(line, len, anon_buf, sizeof(anon_buf));
+        if (kind == SeccompProcKind::kSmaps) skip_smaps_block = (anon_len == 0);
+        if (anon_len > 0) {
+            return WriteAllSyscall(vfd, anon_buf, anon_len) && (!has_nl || WriteAllSyscall(vfd, "\n", 1));
+        }
         return true;
     }
     char rewritten[2048];

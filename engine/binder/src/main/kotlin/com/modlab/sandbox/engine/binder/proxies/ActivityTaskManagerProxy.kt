@@ -23,6 +23,9 @@ fun interface ActivityStartIntentDelegate {
 
     fun rewriteStartIntent(methodName: String, intent: Intent, hasResultTo: Boolean): Intent? =
         rewriteStartIntent(methodName, intent)
+
+    fun rewriteStartIntent(methodName: String, intent: Intent, hasResultTo: Boolean, resolvedType: String?): Intent? =
+        rewriteStartIntent(methodName, intent, hasResultTo)
 }
 
 /**
@@ -124,20 +127,28 @@ class ActivityTaskManagerProxy(
         for (index in args.indices) {
             when (val arg = args[index]) {
                 is Intent -> {
-                    val rewritten = delegate.rewriteStartIntent(methodName, arg, hasResultTo)
+                    val resolvedType = args.getOrNull(index + 1) as? String
+                    val rewritten = delegate.rewriteStartIntent(methodName, arg, hasResultTo, resolvedType)
                     if (rewritten != null) {
                         args[index] = rewritten
                         clearStaleResolvedType(args, index, rewritten)
                     }
                 }
 
-                is Array<*> -> rewriteIntentArray(arg, methodName, delegate, hasResultTo)
+                is Array<*> -> rewriteIntentArray(
+                    array = arg,
+                    resolvedTypes = args.getOrNull(index + 1) as? Array<*>,
+                    methodName = methodName,
+                    delegate = delegate,
+                    hasResultTo = hasResultTo,
+                )
             }
         }
     }
 
     private fun rewriteIntentArray(
         array: Array<*>,
+        resolvedTypes: Array<*>?,
         methodName: String,
         delegate: ActivityStartIntentDelegate,
         hasResultTo: Boolean,
@@ -145,10 +156,19 @@ class ActivityTaskManagerProxy(
         if (!array.isArrayOf<Intent>()) return
         @Suppress("UNCHECKED_CAST")
         val intents = array as Array<Intent?>
+
+        @Suppress("UNCHECKED_CAST")
+        val types = resolvedTypes?.takeIf { it.isArrayOf<String>() } as? Array<String?>
         for (index in intents.indices) {
-            val item = intents[index] ?: continue
-            val rewritten = delegate.rewriteStartIntent(methodName, item, hasResultTo)
-            if (rewritten != null) intents[index] = rewritten
+            val item = intents[index]
+            val resolvedType = types?.getOrNull(index)
+            val rewritten = item?.let { delegate.rewriteStartIntent(methodName, it, hasResultTo, resolvedType) }
+            if (rewritten != null) {
+                intents[index] = rewritten
+                if (types != null && shouldClearStaleResolvedType(rewritten, resolvedType)) {
+                    types[index] = null
+                }
+            }
         }
     }
 
@@ -182,12 +202,16 @@ class ActivityTaskManagerProxy(
     }
 
     private fun clearStaleResolvedType(args: Array<Any?>, intentIndex: Int, rewritten: Intent) {
-        if (rewritten.component == null || rewritten.data != null || rewritten.type != null) return
         val nextIndex = intentIndex + 1
         val nextArg = args.getOrNull(nextIndex) as? String ?: return
-        if (nextArg.contains('/')) {
+        if (shouldClearStaleResolvedType(rewritten, nextArg)) {
             args[nextIndex] = null
         }
+    }
+
+    private fun shouldClearStaleResolvedType(rewritten: Intent, resolvedType: String?): Boolean {
+        val isExplicitStub = rewritten.component != null && rewritten.data == null && rewritten.type == null
+        return isExplicitStub && resolvedType?.contains('/') == true
     }
 
     companion object {

@@ -51,11 +51,17 @@ internal class GuestSlotProcessRouter(
     private val isolatedRouteDecider = IsolatedServiceRouteDecider(request, controlChannel, logger = logger)
 
     fun createStartActivityDelegate(): ActivityStartIntentDelegate = object : ActivityStartIntentDelegate {
-        override fun rewriteStartIntent(methodName: String, intent: Intent): Intent? =
-            rewriteIfVirtualActivity(intent, hasResultTo = false)
+        override fun rewriteStartIntent(methodName: String, intent: Intent): Intent? = rewriteIfVirtualActivity(intent)
 
         override fun rewriteStartIntent(methodName: String, intent: Intent, hasResultTo: Boolean): Intent? =
             rewriteIfVirtualActivity(intent, hasResultTo = hasResultTo)
+
+        override fun rewriteStartIntent(
+            methodName: String,
+            intent: Intent,
+            hasResultTo: Boolean,
+            resolvedType: String?,
+        ): Intent? = rewriteIfVirtualActivity(intent, hasResultTo = hasResultTo, resolvedType = resolvedType)
     }
 
     fun createServiceIntentDelegate(): ActivityServiceIntentDelegate =
@@ -240,14 +246,14 @@ internal class GuestSlotProcessRouter(
     private fun lookupOrResolveStubAuthority(guestAuthority: String): String? =
         authorityToStubMap[guestAuthority] ?: resolveStubProvider(guestAuthority)?.stubAuthority
 
-    private fun rewriteIfVirtualActivity(intent: Intent, hasResultTo: Boolean = false): Intent? {
-        packageInstallInterceptor?.interceptIfPackageInstall(intent)?.let { return it }
+    private fun rewriteIfVirtualActivity(
+        intent: Intent,
+        hasResultTo: Boolean = false,
+        resolvedType: String? = null,
+    ): Intent? {
+        packageInstallInterceptor?.interceptIfPackageInstall(intent, resolvedType)?.let { return it }
         val resolved = resolveVirtualTarget(intent, VirtualComponentKind.ACTIVITY) ?: return null
-        val targetSlot = resolveTargetSlot(
-            targetPackageName = resolved.packageName,
-            targetProcessName = resolved.processName,
-            userId = request.packageRecord.userId,
-        )
+        val targetSlot = resolveTargetSlot(resolved.packageName, resolved.processName, request.packageRecord.userId)
         val active = GuestContextIdentityPatcher.activeGuestActivity
         val differentGuestActivity = targetSlot == request.slotIndex &&
             active != null &&
@@ -255,15 +261,7 @@ internal class GuestSlotProcessRouter(
         val sameLane = differentGuestActivity &&
             StubComponentNames.activityLaneForTarget(active.second) ==
             StubComponentNames.activityLaneForTarget(resolved.className)
-        val stripOuterSingleTop = differentGuestActivity
-        // With distinct stub lanes the target activity has its own AMS component record, so
-        // REORDER_TO_FRONT can safely reuse it. Only strip when both classes share a lane.
-        val stripOuterReorderToFront = sameLane
-        val stripOuterNewTask = shouldStripOuterNewTask(
-            hasResultTo = hasResultTo,
-            sameSlot = targetSlot == request.slotIndex,
-            flags = intent.flags,
-        )
+        val stripOuterNewTask = shouldStripOuterNewTask(hasResultTo, targetSlot == request.slotIndex, intent.flags)
         val rewritten = intentRewriter.rewriteActivityIntent(
             targetIntent = intent,
             slotIndex = targetSlot,
@@ -272,8 +270,8 @@ internal class GuestSlotProcessRouter(
             userId = request.packageRecord.userId,
             isTranslucent = resolved.isTranslucent,
             screenOrientation = resolved.screenOrientation,
-            stripOuterSingleTop = stripOuterSingleTop,
-            stripOuterReorderToFront = stripOuterReorderToFront,
+            stripOuterSingleTop = differentGuestActivity,
+            stripOuterReorderToFront = sameLane,
             stripOuterNewTask = stripOuterNewTask,
         )
         return (rewritten as? AppResult.Success)?.data

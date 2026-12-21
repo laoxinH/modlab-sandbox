@@ -64,6 +64,17 @@ std::size_t NormalizeTruncatedAnonMapsLine(
     std::size_t out_cap) noexcept;
 
 /**
+ * Rewrites a host ART/DEX/code_cache /proc/<pid>/maps (or smaps header) line into a standard
+ * unnamed anonymous VMA ("<start>-<end> <perms> 00000000 00:00 0") instead of deleting it,
+ * preventing memory-map holes while hiding host-only artifacts.
+ */
+std::size_t AnonymizeMapsHeaderLine(
+    const char* line,
+    std::size_t len,
+    char* out,
+    std::size_t out_cap) noexcept;
+
+/**
  * Rewrites isolatedProcess SELinux context prefix "u:r:untrusted_app*:" to "u:r:isolated_app:"
  * while preserving the exact ":s0:..." tail and trailing NUL/newline.
  * Returns rewritten byte count (> 0), or 0 if unchanged.

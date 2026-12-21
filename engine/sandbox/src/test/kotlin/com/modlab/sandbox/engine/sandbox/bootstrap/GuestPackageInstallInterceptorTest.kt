@@ -1,5 +1,7 @@
 package com.modlab.sandbox.engine.sandbox.bootstrap
 
+import android.content.ComponentName
+import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -44,25 +46,91 @@ class GuestPackageInstallInterceptorTest {
             type = "text/html",
             data = mockUri("https", "/download", "download"),
         )
-        val explicitSystemInstallerIntent = mockIntent(
+
+        assertTrue(GuestPackageInstallInterceptor.isPackageInstallIntent(mimeIntent))
+        assertTrue(GuestPackageInstallInterceptor.isPackageInstallIntent(suffixIntent))
+        assertTrue(GuestPackageInstallInterceptor.isPackageInstallIntent(legacyInstallIntent))
+        assertFalse(GuestPackageInstallInterceptor.isPackageInstallIntent(webIntent))
+    }
+
+    @Test
+    fun `matchesPackageInstall generically intercepts any external installer while excluding sandbox and guests`() {
+        val apkUri = mockUri("content", "/cache/update.apk", "update.apk")
+        val systemInstaller = mockIntent(
             action = Intent.ACTION_VIEW,
             type = SandboxInstallContract.APK_MIME_TYPE,
             data = apkUri,
             componentPackage = "com.google.android.packageinstaller",
         )
-        val explicitGuestIntent = mockIntent(
+        val customOemInstaller = mockIntent(
+            action = Intent.ACTION_VIEW,
+            type = SandboxInstallContract.APK_MIME_TYPE,
+            data = apkUri,
+            componentPackage = "com.vendor.custom.installer",
+            componentClass = "com.vendor.custom.installer.InstallActivity",
+        )
+        val selfInstaller = mockIntent(
+            action = Intent.ACTION_VIEW,
+            type = SandboxInstallContract.APK_MIME_TYPE,
+            data = apkUri,
+            componentPackage = "com.modlab.sandbox",
+            componentClass = SandboxInstallContract.INSTALLER_ACTIVITY_CLASS,
+        )
+        val guestComponent = mockIntent(
             action = Intent.ACTION_VIEW,
             type = SandboxInstallContract.APK_MIME_TYPE,
             data = apkUri,
             componentPackage = "com.demo.guest",
+            componentClass = "com.demo.guest.ApkPreviewActivity",
+        )
+        val interceptor = GuestPackageInstallInterceptor(
+            hostPackageName = "com.modlab.sandbox",
+            guestPackageName = "com.demo.guest",
+            userId = 0,
+            pathLayout = SandboxPathLayout(tempDir.resolve("sandbox_match").toString()),
+            isInstalledGuestPackage = { it == "com.demo.guest" || it == "com.demo.sibling" },
         )
 
-        assertTrue(GuestPackageInstallInterceptor.isPackageInstallIntent(mimeIntent))
-        assertTrue(GuestPackageInstallInterceptor.isPackageInstallIntent(suffixIntent))
-        assertTrue(GuestPackageInstallInterceptor.isPackageInstallIntent(legacyInstallIntent))
-        assertTrue(GuestPackageInstallInterceptor.isPackageInstallIntent(explicitSystemInstallerIntent))
-        assertFalse(GuestPackageInstallInterceptor.isPackageInstallIntent(webIntent))
-        assertFalse(GuestPackageInstallInterceptor.isPackageInstallIntent(explicitGuestIntent))
+        assertTrue(interceptor.matchesPackageInstall(systemInstaller))
+        assertTrue(interceptor.matchesPackageInstall(customOemInstaller))
+        assertFalse(interceptor.matchesPackageInstall(selfInstaller))
+        assertFalse(interceptor.matchesPackageInstall(guestComponent))
+    }
+
+    @Test
+    fun `matchesPackageInstall intercepts suffix-less content URI via resolvedType and ContentResolver fallback`() {
+        val opaqueUri = mockUri("content", "/downloads/42", "42")
+        val noTypeIntent = mockIntent(action = Intent.ACTION_VIEW, type = null, data = opaqueUri)
+        val resolver = mockk<ContentResolver>(relaxed = true) {
+            every { getType(opaqueUri) } returns SandboxInstallContract.APK_MIME_TYPE
+        }
+        val context = mockk<Context>(relaxed = true) {
+            every { contentResolver } returns resolver
+        }
+        val layout = SandboxPathLayout(tempDir.resolve("sandbox_mime").toString())
+
+        val withoutContext = GuestPackageInstallInterceptor(
+            hostPackageName = "com.modlab.sandbox",
+            guestPackageName = "com.demo.guest",
+            userId = 0,
+            pathLayout = layout,
+        )
+        assertFalse(withoutContext.matchesPackageInstall(noTypeIntent, resolvedType = null))
+        assertTrue(
+            withoutContext.matchesPackageInstall(
+                noTypeIntent,
+                resolvedType = SandboxInstallContract.APK_MIME_TYPE,
+            ),
+        )
+
+        val withContext = GuestPackageInstallInterceptor(
+            hostPackageName = "com.modlab.sandbox",
+            guestPackageName = "com.demo.guest",
+            userId = 0,
+            pathLayout = layout,
+            contextProvider = { context },
+        )
+        assertTrue(withContext.matchesPackageInstall(noTypeIntent, resolvedType = null))
     }
 
     @Test
@@ -155,16 +223,22 @@ class GuestPackageInstallInterceptorTest {
         every { this@mockk.lastPathSegment } returns lastSegment
     }
 
-    private fun mockIntent(action: String, type: String?, data: Uri?, componentPackage: String? = null): Intent =
-        mockk(relaxed = true) {
-            every { this@mockk.action } returns action
-            every { this@mockk.type } returns type
-            every { this@mockk.data } returns data
-            every { this@mockk.clipData } returns null
-            every { this@mockk.component } returns componentPackage?.let { pkg ->
-                mockk(relaxed = true) {
-                    every { packageName } returns pkg
-                }
+    private fun mockIntent(
+        action: String,
+        type: String?,
+        data: Uri?,
+        componentPackage: String? = null,
+        componentClass: String = "com.example.Activity",
+    ): Intent = mockk(relaxed = true) {
+        every { this@mockk.action } returns action
+        every { this@mockk.type } returns type
+        every { this@mockk.data } returns data
+        every { this@mockk.clipData } returns null
+        every { this@mockk.component } returns componentPackage?.let { pkg ->
+            mockk<ComponentName>(relaxed = true) {
+                every { packageName } returns pkg
+                every { className } returns componentClass
             }
         }
+    }
 }

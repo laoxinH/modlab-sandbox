@@ -2,6 +2,7 @@ package com.modlab.sandbox.engine.sandbox.di
 
 import android.content.Context
 import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
 import android.os.Handler
 import android.os.Looper
 import android.os.Process
@@ -110,7 +111,13 @@ object SandboxRuntimeModule {
     @Singleton
     fun provideSlotDeathMonitor(logger: ModLabLogger): SlotDeathMonitor = SlotDeathMonitor(logger)
 
-    private fun resolveInstallPaths(info: ApplicationInfo): RealInstallPaths? {
+    private fun resolvePackageInstallPaths(packageManager: PackageManager, packageName: String): RealInstallPaths? {
+        val pkgInfo = runCatching { packageManager.getPackageInfo(packageName, 0) }.getOrNull() ?: return null
+        val appInfo = pkgInfo.applicationInfo ?: return null
+        return resolveInstallPaths(appInfo, versionCode = pkgInfo.longVersionCode)
+    }
+
+    private fun resolveInstallPaths(info: ApplicationInfo, versionCode: Long = -1L): RealInstallPaths? {
         val source = info.sourceDir?.takeIf { it.isNotBlank() && File(it).isFile } ?: return null
         return RealInstallPaths(
             sourceDir = source,
@@ -118,6 +125,7 @@ object SandboxRuntimeModule {
             nativeLibraryDir = info.nativeLibraryDir
                 .takeIf { it.isNotBlank() && File(it).isDirectory }
                 .orEmpty(),
+            versionCode = versionCode,
         )
     }
 
@@ -165,9 +173,7 @@ object SandboxRuntimeModule {
             },
             signatureCache = PackageSignatureCache,
             realInstallPathResolver = { packageName, _ ->
-                runCatching { context.packageManager.getApplicationInfo(packageName, 0) }
-                    .getOrNull()
-                    ?.let(::resolveInstallPaths)
+                resolvePackageInstallPaths(context.packageManager, packageName)
             },
             hostInstallPathResolver = { resolveInstallPaths(context.applicationInfo) },
             onCrashLoopDetected = { error ->

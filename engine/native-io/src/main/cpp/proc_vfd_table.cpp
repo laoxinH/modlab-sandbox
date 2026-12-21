@@ -236,6 +236,29 @@ std::size_t NormalizeTruncatedAnonMapsLine(
     return i + repl_len;
 }
 
+std::size_t AnonymizeMapsHeaderLine(
+    const char* line, std::size_t len, char* out, std::size_t out_cap) noexcept {
+    if (line == nullptr || len < 10 || out == nullptr) return 0;
+    std::size_t i = 0;
+    while (i < len && line[i] != ' ' && line[i] != '\t') ++i;
+    const std::size_t addr_len = i;
+    if (addr_len < 3) return 0;
+    while (i < len && (line[i] == ' ' || line[i] == '\t')) ++i;
+    const std::size_t perm_start = i;
+    while (i < len && line[i] != ' ' && line[i] != '\t') ++i;
+    const std::size_t perm_len = i - perm_start;
+    if (perm_len != 4) return 0;
+    constexpr const char* kAnonTail = " 00000000 00:00 0";
+    constexpr std::size_t kAnonTailLen = 17;
+    const std::size_t total = addr_len + 1 + perm_len + kAnonTailLen;
+    if (total > out_cap) return 0;
+    std::memcpy(out, line, addr_len);
+    out[addr_len] = ' ';
+    std::memcpy(out + addr_len + 1, line + perm_start, perm_len);
+    std::memcpy(out + addr_len + 1 + perm_len, kAnonTail, kAnonTailLen);
+    return total;
+}
+
 std::size_t RewriteIsolatedAttrContext(
     const char* raw, std::size_t len, char* out, std::size_t out_cap) noexcept {
     constexpr const char* kMatchPrefix = "u:r:untrusted_app";

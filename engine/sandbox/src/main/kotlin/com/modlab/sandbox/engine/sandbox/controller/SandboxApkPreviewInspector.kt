@@ -6,6 +6,7 @@ import com.modlab.sandbox.core.model.ApkSignatureStatus
 import com.modlab.sandbox.core.model.PackageSignatureSnapshot
 import com.modlab.sandbox.core.model.SandboxApkPreview
 import com.modlab.sandbox.core.model.VirtualApp
+import com.modlab.sandbox.engine.sandbox.ipc.SandboxLaunchSnapshotStore
 import com.modlab.sandbox.engine.sandbox.persistence.SandboxPersistenceAdapter
 import com.modlab.sandbox.engine.sandbox.pkg.VirtualPackageRecord
 import com.modlab.sandbox.engine.sandbox.pkg.VirtualPackageStore
@@ -23,6 +24,7 @@ internal class SandboxApkPreviewInspector(
     private val persistence: SandboxPersistenceAdapter,
     private val coreCoordinator: SandboxCoreCoordinator? = null,
     private val iconHydrator: VirtualAppIconHydrator? = null,
+    private val snapshotStore: SandboxLaunchSnapshotStore? = null,
     private val signatureExtractor: (File, String, Long) -> PackageSignatureSnapshot? = ::defaultExtractSignature,
 ) {
     suspend fun installOrUpdate(
@@ -65,6 +67,7 @@ internal class SandboxApkPreviewInspector(
             }
 
             is AppResult.Success -> {
+                snapshotStore?.clearByPackage(record.packageName, userId)
                 virtualApp.iconPath?.let { SandboxIconMemoryCache.shared.evictPath(it) }
                 iconHydrator?.resetAttempt(record.packageName, userId)
                 AppResult.Success(virtualApp)

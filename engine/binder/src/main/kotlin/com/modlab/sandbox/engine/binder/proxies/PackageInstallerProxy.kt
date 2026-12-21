@@ -160,7 +160,13 @@ class PackageInstallerProxy(
             (BinderReflection.findClass(SESSION_INTERFACE, SERVICE_NAME) as? AppResult.Success)?.data
                 ?: return null
         }
-        val tokenBinder = Binder()
+        var sessionProxyRef: Any? = null
+        val tokenBinder = object : Binder() {
+            override fun getInterfaceDescriptor(): String = SESSION_INTERFACE
+
+            override fun queryLocalInterface(descriptor: String): android.os.IInterface? =
+                if (descriptor == SESSION_INTERFACE) sessionProxyRef as? android.os.IInterface else null
+        }
         val handler = InvocationHandler { proxy, method, rawArgs ->
             handleSessionCall(sessionId, proxy, tokenBinder, method, rawArgs ?: emptyArray())
         }
@@ -168,7 +174,7 @@ class PackageInstallerProxy(
             sessionInterface.classLoader ?: javaClass.classLoader,
             arrayOf(sessionInterface),
             handler,
-        )
+        ).also { sessionProxyRef = it }
     }
 
     private fun handleSessionCall(
