@@ -99,15 +99,27 @@ class ActivityManagerProxy(
         val result = invocation.proceed()
         val processes = result as? List<*> ?: return result
         val currentPid = myPidProvider()
+        val hostPkg = binderContext.hostPackageName
         val targetProcessName = binderContext.guestProcessName.ifBlank { binderContext.guestPackageName }
+        val filtered = ArrayList<Any?>(processes.size)
         for (entry in processes) {
-            val info = entry as? ActivityManager.RunningAppProcessInfo ?: continue
+            val info = entry as? ActivityManager.RunningAppProcessInfo
+            if (info == null) {
+                filtered.add(entry)
+                continue
+            }
             if (info.pid == currentPid) {
                 info.processName = targetProcessName
                 info.pkgList = arrayOf(binderContext.guestPackageName)
+                filtered.add(info)
+            } else if (hostPkg.isBlank() || info.processName != hostPkg) {
+                // Never expose the host main process to guests: apps that clean up their process
+                // group via getRunningAppProcesses() + Process.killProcess() would otherwise
+                // SIGKILL the sandbox host process itself when exiting.
+                filtered.add(info)
             }
         }
-        return result
+        return filtered
     }
 
     private fun interceptIntentDispatch(invocation: InvocationContext): Any? {
