@@ -20,6 +20,7 @@ set(MODLAB_IO_SOURCES
     posix_io_hooks.cpp
     posix_syscall_hook.cpp
     proc_content_filter.cpp
+    proc_vfd_table.cpp
     proc_virtualizer.cpp
     seccomp_raw_syscall.cpp
     seccomp_snapshot.cpp

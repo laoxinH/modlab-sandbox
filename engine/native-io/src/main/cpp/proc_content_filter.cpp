@@ -1,6 +1,7 @@
 #include "proc_content_filter.h"
 
 #include "isolated_deny_policy.h"
+#include "proc_vfd_table.h"
 
 #include <cctype>
 #include <charconv>
@@ -136,6 +137,10 @@ std::string_view CanonicalProcSelfPath(ProcFileKind kind) noexcept {
             return "/proc/self/cmdline";
         case ProcFileKind::kMounts:
             return "/proc/self/mounts";
+        case ProcFileKind::kAttrCurrent:
+            return "/proc/self/attr/current";
+        case ProcFileKind::kAttrPrev:
+            return "/proc/self/attr/prev";
         case ProcFileKind::kNone:
         default:
             return {};
@@ -230,6 +235,14 @@ std::string FilterProcContent(std::string_view raw, ProcFileKind kind, const Pro
         out.push_back('\0');
         return out;
     }
+    if (kind == ProcFileKind::kAttrCurrent || kind == ProcFileKind::kAttrPrev) {
+        if (GetIsolatedUid() > 0 && !raw.empty()) {
+            char attr_buf[256];
+            const std::size_t n = RewriteIsolatedAttrContext(raw.data(), raw.size(), attr_buf, sizeof(attr_buf));
+            if (n > 0) return std::string(attr_buf, n);
+        }
+        return std::string(raw);
+    }
     std::string output;
     output.reserve(raw.size());
     bool skip_smaps_block = false;
@@ -271,20 +284,17 @@ std::string FilterProcContent(std::string_view raw, ProcFileKind kind, const Pro
                     skip_smaps_block = true;
                     continue;
                 }
-                if (!snap.path_rewrites.empty()) {
-                    const std::string rewritten =
-                        ApplyMapsIdentityRewrite(line, ApplyPathRewrites(line, snap.path_rewrites), snap);
-                    skip_smaps_block = ContainsAnyHideToken(rewritten, snap.hide_tokens);
-                    if (!skip_smaps_block) {
-                        output.append(rewritten);
-                        if (has_nl) output.push_back('\n');
-                    }
-                } else {
-                    skip_smaps_block = ContainsAnyHideToken(line, snap.hide_tokens);
-                    if (!skip_smaps_block) {
-                        output.append(line);
-                        if (has_nl) output.push_back('\n');
-                    }
+                std::string candidate = !snap.path_rewrites.empty()
+                    ? ApplyMapsIdentityRewrite(line, ApplyPathRewrites(line, snap.path_rewrites), snap)
+                    : std::string(line);
+                skip_smaps_block = ContainsAnyHideToken(candidate, snap.hide_tokens);
+                if (!skip_smaps_block) {
+                    char norm_buf[2048];
+                    const std::size_t norm_len =
+                        NormalizeTruncatedAnonMapsLine(candidate.data(), candidate.size(), norm_buf, sizeof(norm_buf));
+                    if (norm_len > 0) output.append(norm_buf, norm_len);
+                    else output.append(candidate);
+                    if (has_nl) output.push_back('\n');
                 }
                 continue;
             }
@@ -299,15 +309,15 @@ std::string FilterProcContent(std::string_view raw, ProcFileKind kind, const Pro
             if (IsHostArtOrDexArtifact(line, snap.hide_tokens)) {
                 continue;
             }
-            if (!snap.path_rewrites.empty()) {
-                const std::string rewritten =
-                    ApplyMapsIdentityRewrite(line, ApplyPathRewrites(line, snap.path_rewrites), snap);
-                if (ContainsAnyHideToken(rewritten, snap.hide_tokens)) continue;
-                output.append(rewritten);
-            } else {
-                if (ContainsAnyHideToken(line, snap.hide_tokens)) continue;
-                output.append(line);
-            }
+            std::string candidate = !snap.path_rewrites.empty()
+                ? ApplyMapsIdentityRewrite(line, ApplyPathRewrites(line, snap.path_rewrites), snap)
+                : std::string(line);
+            if (ContainsAnyHideToken(candidate, snap.hide_tokens)) continue;
+            char norm_buf[2048];
+            const std::size_t norm_len =
+                NormalizeTruncatedAnonMapsLine(candidate.data(), candidate.size(), norm_buf, sizeof(norm_buf));
+            if (norm_len > 0) output.append(norm_buf, norm_len);
+            else output.append(candidate);
             if (has_nl) output.push_back('\n');
             continue;
         }

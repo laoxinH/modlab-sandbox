@@ -136,13 +136,17 @@ bool ParsePositiveInt(const char* s, std::size_t len, int& out_val) noexcept {
     return true;
 }
 
-SeccompProcKind ClassifyProcLeaf(const char* leaf, std::size_t len) noexcept {
+SeccompProcKind ClassifyProcLeaf(const char* leaf, std::size_t len, bool isolated_active) noexcept {
     if (len == 4 && std::memcmp(leaf, "maps", 4) == 0) return SeccompProcKind::kMaps;
     if (len == 5 && std::memcmp(leaf, "smaps", 5) == 0) return SeccompProcKind::kSmaps;
     if (len == 9 && std::memcmp(leaf, "mountinfo", 9) == 0) return SeccompProcKind::kMountInfo;
     if (len == 6 && std::memcmp(leaf, "mounts", 6) == 0) return SeccompProcKind::kMounts;
     if (len == 6 && std::memcmp(leaf, "status", 6) == 0) return SeccompProcKind::kStatus;
     if (len == 7 && std::memcmp(leaf, "cmdline", 7) == 0) return SeccompProcKind::kCmdline;
+    if (isolated_active) {
+        if (len == 12 && std::memcmp(leaf, "attr/current", 12) == 0) return SeccompProcKind::kAttrCurrent;
+        if (len == 9 && std::memcmp(leaf, "attr/prev", 9) == 0) return SeccompProcKind::kAttrPrev;
+    }
     return SeccompProcKind::kNone;
 }
 
@@ -332,7 +336,7 @@ bool MatchProcPathAsyncSafe(
     }
     if (raw_path[0] != '/') {
         const std::size_t len = std::strlen(raw_path);
-        const SeccompProcKind kind = ClassifyProcLeaf(raw_path, len);
+        const SeccompProcKind kind = ClassifyProcLeaf(raw_path, len, snap.isolated_uid > 0);
         if (kind == SeccompProcKind::kNone) {
             return false;
         }
@@ -377,7 +381,7 @@ bool MatchProcPathAsyncSafe(
             leaf = tid_slash + 1;
         }
     }
-    out_kind = ClassifyProcLeaf(leaf, std::strlen(leaf));
+    out_kind = ClassifyProcLeaf(leaf, std::strlen(leaf), snap.isolated_uid > 0);
     return out_kind != SeccompProcKind::kNone;
 }
 

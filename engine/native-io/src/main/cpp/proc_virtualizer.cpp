@@ -1,9 +1,10 @@
 #include "proc_virtualizer.h"
 
+#include "isolated_deny_policy.h"
 #include "native_io_status.h"
 #include "path_redirector.h"
 #include "proc_content_filter.h"
-#include "seccomp_snapshot.h"
+#include "proc_vfd_table.h"
 
 #include <algorithm>
 #include <cerrno>
@@ -49,28 +50,6 @@ void SortPairsLongestFirst(std::vector<std::pair<std::string, std::string>>& pai
     std::sort(pairs.begin(), pairs.end(), [](const auto& a, const auto& b) {
         return a.first.size() != b.first.size() ? a.first.size() > b.first.size() : a.first < b.first;
     });
-}
-
-std::string_view ProcLeafName(ProcFileKind kind) noexcept {
-    switch (kind) {
-        case ProcFileKind::kMaps: return "maps";
-        case ProcFileKind::kSmaps: return "smaps";
-        case ProcFileKind::kMountInfo: return "mountinfo";
-        case ProcFileKind::kMounts: return "mounts";
-        case ProcFileKind::kStatus: return "status";
-        case ProcFileKind::kCmdline: return "cmdline";
-        case ProcFileKind::kNone:
-        default: return {};
-    }
-}
-
-bool BuildCanonicalProcPathForOrig(const char* /*orig_path*/, ProcFileKind kind, ResolvedPath& out) noexcept {
-    const std::string_view leaf = ProcLeafName(kind);
-    if (leaf.empty()) return false;
-    char prefix[32];
-    const int n = std::snprintf(prefix, sizeof(prefix), "/proc/%d/", static_cast<int>(getpid()));
-    if (n <= 0 || static_cast<std::size_t>(n) >= sizeof(prefix)) return false;
-    return out.AssignConcat(std::string_view(prefix, static_cast<std::size_t>(n)), leaf);
 }
 
 ssize_t CopyRewrittenTarget(
@@ -145,10 +124,7 @@ void ProcVirtualizer::Clear() noexcept {
     } catch (...) {
         std::atomic_store_explicit(&snapshot_, std::shared_ptr<const ProcStealthSnapshot>(), std::memory_order_release);
     }
-    for (std::size_t i = 0; i < kVirtualFdSlots; ++i) {
-        virtual_fds_[i].store(0, std::memory_order_release);
-    }
-    tracked_fd_count_.store(0, std::memory_order_release);
+    ClearSharedProcVfds();
 }
 
 int ProcVirtualizer::SetProcessShortName(std::string_view name) noexcept {
@@ -182,6 +158,10 @@ bool ProcVirtualizer::MatchProcFile(const char* path, ProcFileKind& out_kind) co
     if (leaf == "mounts") { out_kind = ProcFileKind::kMounts; return true; }
     if (leaf == "status") { out_kind = ProcFileKind::kStatus; return true; }
     if (leaf == "cmdline") { out_kind = ProcFileKind::kCmdline; return true; }
+    if (GetIsolatedUid() > 0) {
+        if (leaf == "attr/current") { out_kind = ProcFileKind::kAttrCurrent; return true; }
+        if (leaf == "attr/prev") { out_kind = ProcFileKind::kAttrPrev; return true; }
+    }
     return false;
 }
 
@@ -243,17 +223,7 @@ FILE* ProcVirtualizer::VirtualizeOpenedFile(
 
 void ProcVirtualizer::OnFdClosed(int fd) noexcept {
     if (fd < 0) return;
-    OnSeccompVirtualFdClosed(fd);
-    if (tracked_fd_count_.load(std::memory_order_acquire) == 0) return;
-    for (std::size_t i = 0; i < kVirtualFdSlots; ++i) {
-        std::uint64_t val = virtual_fds_[i].load(std::memory_order_relaxed);
-        if (val != 0 && static_cast<int>(val >> 8U) == fd) {
-            if (virtual_fds_[i].compare_exchange_strong(val, 0, std::memory_order_release)) {
-                const std::uint32_t prev = tracked_fd_count_.load(std::memory_order_relaxed);
-                if (prev > 0) tracked_fd_count_.fetch_sub(1, std::memory_order_release);
-            }
-        }
-    }
+    RemoveSharedProcVfd(fd);
 }
 
 ssize_t ProcVirtualizer::RewriteReadlinkResult(
@@ -269,21 +239,19 @@ ssize_t ProcVirtualizer::RewriteReadlinkResult(
         const bool is_temp =
             !snap->temp_fallback_dir.empty() && PathRedirector::HasPathPrefix(real_target, snap->temp_fallback_dir);
         if (is_memfd || is_temp) {
-            ProcFileKind kind = LookupVirtualFd(queried_fd);
-            if (kind == ProcFileKind::kNone) {
-                const SeccompProcKind sc_kind = LookupSeccompVirtualFd(queried_fd);
-                if (sc_kind != SeccompProcKind::kNone) {
-                    kind = static_cast<ProcFileKind>(static_cast<std::uint8_t>(sc_kind));
-                }
-            }
-            if (kind != ProcFileKind::kNone) {
-                ResolvedPath canonical;
-                const bool has_canonical = BuildCanonicalProcPathForOrig(orig_path, kind, canonical);
-                const std::string_view spoofed = has_canonical ? canonical.View() : CanonicalProcSelfPath(kind);
+            ProcVfdEntry entry;
+            if (LookupSharedProcVfd(queried_fd, entry)) {
+                char canonical_buf[160];
+                std::size_t clen = 0;
+                const bool ok = FormatProcVfdCanonicalPath(
+                    static_cast<int>(getpid()), entry.kind, entry.tid, canonical_buf, sizeof(canonical_buf), clen);
+                const std::string_view spoofed = ok
+                    ? std::string_view(canonical_buf, clen)
+                    : CanonicalProcSelfPath(static_cast<ProcFileKind>(entry.kind));
                 return CopyRewrittenTarget(spoofed, buf, bufsiz, orig_len);
             }
         } else {
-            OnFdClosed(queried_fd);
+            RemoveSharedProcVfd(queried_fd);
         }
     }
 
@@ -330,34 +298,11 @@ int ProcVirtualizer::CreateVirtualFdWithContent(std::string_view content, const 
     return vfd;
 }
 
-void ProcVirtualizer::TrackVirtualFd(int fd, ProcFileKind kind, const char* /*orig_path*/) noexcept {
+void ProcVirtualizer::TrackVirtualFd(int fd, ProcFileKind kind, const char* orig_path) noexcept {
     if (fd < 0 || kind == ProcFileKind::kNone) return;
-    const std::uint64_t packed =
-        (static_cast<std::uint64_t>(static_cast<std::uint32_t>(fd)) << 8U) | static_cast<std::uint8_t>(kind);
-    const std::size_t start = static_cast<std::size_t>(fd) % kVirtualFdSlots;
-    for (std::size_t step = 0; step < kVirtualFdSlots; ++step) {
-        const std::size_t idx = (start + step) % kVirtualFdSlots;
-        std::uint64_t cur = virtual_fds_[idx].load(std::memory_order_relaxed);
-        if (cur == 0 || static_cast<int>(cur >> 8U) == fd) {
-            if (virtual_fds_[idx].compare_exchange_strong(cur, packed, std::memory_order_release)) {
-                if (cur == 0) tracked_fd_count_.fetch_add(1, std::memory_order_release);
-                return;
-            }
-        }
-    }
-    const std::uint64_t prev = virtual_fds_[start].exchange(packed, std::memory_order_release);
-    if (prev == 0) tracked_fd_count_.fetch_add(1, std::memory_order_release);
-}
-
-ProcFileKind ProcVirtualizer::LookupVirtualFd(int fd) const noexcept {
-    if (fd < 0 || tracked_fd_count_.load(std::memory_order_acquire) == 0) return ProcFileKind::kNone;
-    for (std::size_t i = 0; i < kVirtualFdSlots; ++i) {
-        const std::uint64_t val = virtual_fds_[i].load(std::memory_order_acquire);
-        if (val != 0 && static_cast<int>(val >> 8U) == fd) {
-            return static_cast<ProcFileKind>(val & 0xFFU);
-        }
-    }
-    return ProcFileKind::kNone;
+    const int cur_tid = static_cast<int>(syscall(SYS_gettid));
+    const int open_tid = ExtractProcOpenTid(orig_path, cur_tid);
+    TrackSharedProcVfd(fd, static_cast<std::uint8_t>(kind), open_tid);
 }
 
 ProcVirtualizer& GetProcVirtualizer() noexcept {

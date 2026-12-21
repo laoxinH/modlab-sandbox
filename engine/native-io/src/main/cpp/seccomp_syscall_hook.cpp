@@ -145,11 +145,11 @@ void HandleOpenatAsyncSafe(
     if (MatchProcPathAsyncSafe(snap, match_dirfd, lookup_path, proc_kind)) {
         int result_fd = -1;
         if (proc_kind == SeccompProcKind::kCmdline) {
-            result_fd = VirtualizeProcFdAsyncSafe(snap, -1, proc_kind);
+            result_fd = VirtualizeProcFdAsyncSafe(snap, -1, proc_kind, lookup_path);
         } else {
             const long real_fd = modlab_raw_syscall6(
                 __NR_openat, match_dirfd, reinterpret_cast<long>(lookup_path), flags, mode, 0, 0);
-            result_fd = real_fd >= 0 ? VirtualizeProcFdAsyncSafe(snap, static_cast<int>(real_fd), proc_kind)
+            result_fd = real_fd >= 0 ? VirtualizeProcFdAsyncSafe(snap, static_cast<int>(real_fd), proc_kind, lookup_path)
                                      : static_cast<int>(real_fd);
         }
         g_proc_virt_count.fetch_add(1, std::memory_order_relaxed);

@@ -1,5 +1,6 @@
 #include "seccomp_snapshot.h"
 
+#include "proc_vfd_table.h"
 #include "seccomp_raw_syscall.h"
 
 #include <atomic>
@@ -18,70 +19,7 @@ namespace modlab::nativeio {
 namespace {
 
 constexpr const char* kSeccompMemfdLabel = "dalvik-jit-code-cache";
-constexpr std::size_t kVirtualFdTableSize = 64;
-
-std::atomic<std::uint64_t> g_seccomp_vfds[kVirtualFdTableSize] = {};
 std::atomic<std::uint64_t> g_seccomp_temp_seq{0};
-
-std::uint64_t PackVfd(int fd, SeccompProcKind kind) noexcept {
-    return (static_cast<std::uint64_t>(static_cast<std::uint32_t>(fd)) << 8U) |
-        static_cast<std::uint64_t>(static_cast<std::uint8_t>(kind));
-}
-
-void TrackSeccompVfd(int fd, SeccompProcKind kind) noexcept {
-    if (fd < 0 || kind == SeccompProcKind::kNone) return;
-    const std::uint64_t packed = PackVfd(fd, kind);
-    const std::size_t start = static_cast<std::size_t>(fd) % kVirtualFdTableSize;
-    for (std::size_t step = 0; step < kVirtualFdTableSize; ++step) {
-        const std::size_t idx = (start + step) % kVirtualFdTableSize;
-        std::uint64_t cur = g_seccomp_vfds[idx].load(std::memory_order_relaxed);
-        if (cur == 0 || static_cast<int>(cur >> 8U) == fd) {
-            if (g_seccomp_vfds[idx].compare_exchange_strong(cur, packed, std::memory_order_release)) return;
-        }
-    }
-    g_seccomp_vfds[start].store(packed, std::memory_order_release);
-}
-
-SeccompProcKind LookupSeccompVfd(int fd) noexcept {
-    if (fd < 0) return SeccompProcKind::kNone;
-    for (std::size_t i = 0; i < kVirtualFdTableSize; ++i) {
-        const std::uint64_t val = g_seccomp_vfds[i].load(std::memory_order_acquire);
-        if (val != 0 && static_cast<int>(val >> 8U) == fd) return static_cast<SeccompProcKind>(val & 0xFFU);
-    }
-    return SeccompProcKind::kNone;
-}
-
-const char* LeafPathForKind(SeccompProcKind kind, std::size_t& out_len) noexcept {
-    switch (kind) {
-        case SeccompProcKind::kMaps: out_len = 4; return "maps";
-        case SeccompProcKind::kSmaps: out_len = 5; return "smaps";
-        case SeccompProcKind::kMountInfo: out_len = 9; return "mountinfo";
-        case SeccompProcKind::kMounts: out_len = 6; return "mounts";
-        case SeccompProcKind::kStatus: out_len = 6; return "status";
-        case SeccompProcKind::kCmdline: out_len = 7; return "cmdline";
-        default: out_len = 0; return "";
-    }
-}
-
-std::size_t AppendDec(char* dst, std::size_t cap, std::uint64_t val) noexcept;
-
-bool BuildCanonicalPathForPid(
-    int self_pid, SeccompProcKind kind, char* out, std::size_t out_cap, std::size_t& out_len) noexcept {
-    if (out == nullptr || out_cap < 32) return false;
-    std::size_t leaf_len = 0;
-    const char* leaf = LeafPathForKind(kind, leaf_len);
-    if (leaf_len == 0) return false;
-    const int pid = self_pid > 0 ? self_pid
-        : static_cast<int>(modlab_raw_syscall6(SYS_getpid, 0, 0, 0, 0, 0, 0));
-    std::memcpy(out, "/proc/", 6);
-    std::size_t pos = 6;
-    pos += AppendDec(out + pos, out_cap - pos - 2, static_cast<std::uint64_t>(pid > 0 ? pid : 0));
-    out[pos++] = '/';
-    if (pos + leaf_len >= out_cap) return false;
-    std::memcpy(out + pos, leaf, leaf_len);
-    out_len = pos + leaf_len;
-    return true;
-}
 
 bool WriteAllSyscall(int fd, const char* data, std::size_t len) noexcept {
     std::size_t off = 0;
@@ -236,6 +174,13 @@ bool ProcessProcLine(
     const bool drop = LineHasHideToken(rewritten, rw_len, snap);
     if (kind == SeccompProcKind::kSmaps) skip_smaps_block = drop;
     if (drop) return true;
+    if (is_maps) {
+        char norm_buf[2048];
+        const std::size_t norm_len = NormalizeTruncatedAnonMapsLine(rewritten, rw_len, norm_buf, sizeof(norm_buf));
+        if (norm_len > 0) {
+            return WriteAllSyscall(vfd, norm_buf, norm_len) && (!has_nl || WriteAllSyscall(vfd, "\n", 1));
+        }
+    }
     return WriteAllSyscall(vfd, rewritten, rw_len) && (!has_nl || WriteAllSyscall(vfd, "\n", 1));
 }
 
@@ -301,20 +246,18 @@ long TryApplyFlatRewrites(
 
 }  // namespace
 
-void OnSeccompVirtualFdClosed(int fd) noexcept {
-    if (fd < 0) return;
-    for (std::size_t i = 0; i < kVirtualFdTableSize; ++i) {
-        std::uint64_t val = g_seccomp_vfds[i].load(std::memory_order_relaxed);
-        if (val != 0 && static_cast<int>(val >> 8U) == fd) {
-            g_seccomp_vfds[i].compare_exchange_strong(val, 0, std::memory_order_release);
-        }
-    }
+void OnSeccompVirtualFdClosed(int fd) noexcept { RemoveSharedProcVfd(fd); }
+
+SeccompProcKind LookupSeccompVirtualFd(int fd) noexcept {
+    ProcVfdEntry entry;
+    return LookupSharedProcVfd(fd, entry) ? static_cast<SeccompProcKind>(entry.kind) : SeccompProcKind::kNone;
 }
 
-SeccompProcKind LookupSeccompVirtualFd(int fd) noexcept { return LookupSeccompVfd(fd); }
-
-int VirtualizeProcFdAsyncSafe(const SeccompFlatSnapshot& snap, int real_fd, SeccompProcKind kind) noexcept {
+int VirtualizeProcFdAsyncSafe(
+    const SeccompFlatSnapshot& snap, int real_fd, SeccompProcKind kind, const char* orig_path) noexcept {
     if (kind == SeccompProcKind::kNone) return real_fd;
+    const int cur_tid = static_cast<int>(modlab_raw_syscall6(SYS_gettid, 0, 0, 0, 0, 0, 0));
+    const int open_tid = ExtractProcOpenTid(orig_path, cur_tid);
     const int vfd = CreateAsyncVirtualFd(snap);
     if (vfd < 0) return real_fd;
     if (kind == SeccompProcKind::kCmdline) {
@@ -324,10 +267,36 @@ int VirtualizeProcFdAsyncSafe(const SeccompFlatSnapshot& snap, int real_fd, Secc
             WriteAllSyscall(vfd, "\0", 1) && modlab_raw_syscall6(SYS_lseek, vfd, 0, SEEK_SET, 0, 0, 0) == 0;
         if (!ok) { modlab_raw_syscall6(SYS_close, vfd, 0, 0, 0, 0, 0); return real_fd; }
         if (real_fd >= 0) modlab_raw_syscall6(SYS_close, real_fd, 0, 0, 0, 0, 0);
-        TrackSeccompVfd(vfd, kind);
+        TrackSharedProcVfd(vfd, static_cast<std::uint8_t>(kind), open_tid);
         return vfd;
     }
     if (real_fd < 0) { modlab_raw_syscall6(SYS_close, vfd, 0, 0, 0, 0, 0); return real_fd; }
+    if (kind == SeccompProcKind::kAttrCurrent || kind == SeccompProcKind::kAttrPrev) {
+        char raw_attr[256], out_attr[256];
+        std::size_t raw_len = 0;
+        while (raw_len < sizeof(raw_attr)) {
+            const long n = modlab_raw_syscall6(
+                SYS_read, real_fd, reinterpret_cast<long>(raw_attr + raw_len),
+                static_cast<long>(sizeof(raw_attr) - raw_len), 0, 0, 0);
+            if (n == -EINTR) continue;
+            if (n <= 0) break;
+            raw_len += static_cast<std::size_t>(n);
+        }
+        const std::size_t rw_len =
+            snap.isolated_uid > 0 ? RewriteIsolatedAttrContext(raw_attr, raw_len, out_attr, sizeof(out_attr)) : 0;
+        const char* src = rw_len > 0 ? out_attr : raw_attr;
+        const std::size_t slen = rw_len > 0 ? rw_len : raw_len;
+        const bool ok = (slen == 0 || WriteAllSyscall(vfd, src, slen)) &&
+            modlab_raw_syscall6(SYS_lseek, vfd, 0, SEEK_SET, 0, 0, 0) == 0;
+        if (ok) {
+            modlab_raw_syscall6(SYS_close, real_fd, 0, 0, 0, 0, 0);
+            TrackSharedProcVfd(vfd, static_cast<std::uint8_t>(kind), open_tid);
+            return vfd;
+        }
+        modlab_raw_syscall6(SYS_close, vfd, 0, 0, 0, 0, 0);
+        modlab_raw_syscall6(SYS_lseek, real_fd, 0, SEEK_SET, 0, 0, 0);
+        return real_fd;
+    }
 
     char read_buf[4096], line_buf[2048];
     std::size_t line_len = 0;
@@ -351,7 +320,7 @@ int VirtualizeProcFdAsyncSafe(const SeccompFlatSnapshot& snap, int real_fd, Secc
     }
     if (write_ok && modlab_raw_syscall6(SYS_lseek, vfd, 0, SEEK_SET, 0, 0, 0) == 0) {
         modlab_raw_syscall6(SYS_close, real_fd, 0, 0, 0, 0, 0);
-        TrackSeccompVfd(vfd, kind);
+        TrackSharedProcVfd(vfd, static_cast<std::uint8_t>(kind), open_tid);
         return vfd;
     }
     modlab_raw_syscall6(SYS_close, vfd, 0, 0, 0, 0, 0);
@@ -370,11 +339,13 @@ long RewriteReadlinkAsyncSafe(
         const bool is_tmp = snap.temp_fallback_dir.len > 0 && ulen >= snap.temp_fallback_dir.len &&
             std::memcmp(buf, snap.temp_fallback_dir.data, snap.temp_fallback_dir.len) == 0;
         if (is_memfd || is_tmp) {
-            const SeccompProcKind kind = LookupSeccompVfd(qfd);
-            if (kind != SeccompProcKind::kNone) {
+            ProcVfdEntry entry;
+            if (LookupSharedProcVfd(qfd, entry)) {
+                const int pid = snap.self_pid > 0 ? snap.self_pid
+                    : static_cast<int>(modlab_raw_syscall6(SYS_getpid, 0, 0, 0, 0, 0, 0));
                 char canonical_buf[160];
                 std::size_t clen = 0;
-                if (BuildCanonicalPathForPid(snap.self_pid, kind, canonical_buf, sizeof(canonical_buf), clen)) {
+                if (FormatProcVfdCanonicalPath(pid, entry.kind, entry.tid, canonical_buf, sizeof(canonical_buf), clen)) {
                     const std::size_t copy_n = clen < bufsiz ? clen : bufsiz;
                     std::memcpy(buf, canonical_buf, copy_n);
                     if (copy_n < ulen) std::memset(buf + copy_n, 0, ulen - copy_n);
@@ -382,7 +353,7 @@ long RewriteReadlinkAsyncSafe(
                 }
             }
         } else {
-            OnSeccompVirtualFdClosed(qfd);
+            RemoveSharedProcVfd(qfd);
         }
     }
     const bool is_host_art = IsHostArtOrDexArtifactAsyncSafe(buf, ulen, snap);

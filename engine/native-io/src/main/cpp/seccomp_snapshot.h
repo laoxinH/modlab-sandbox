@@ -14,6 +14,8 @@ enum class SeccompProcKind : std::uint8_t {
     kStatus = 4,
     kCmdline = 5,
     kMounts = 6,
+    kAttrCurrent = 7,
+    kAttrPrev = 8,
 };
 
 struct FlatPathStr {
@@ -117,7 +119,8 @@ bool MatchProcPathAsyncSafe(
 int VirtualizeProcFdAsyncSafe(
     const SeccompFlatSnapshot& snap,
     int real_fd,
-    SeccompProcKind kind) noexcept;
+    SeccompProcKind kind,
+    const char* orig_path = nullptr) noexcept;
 
 /**
  * Pure-stack, async-signal-safe readlinkat result desanitizer (Double-Guard /proc/self/fd

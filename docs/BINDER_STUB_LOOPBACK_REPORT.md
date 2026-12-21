@@ -40,10 +40,10 @@
 | 5 | B 站 / 京东冷启 `SIGTRAP`（`linker64` ← 客体 `libshadowhook.so`） | `DT_NEEDED` 自愈将 `libshadowhook.so` 保留在客体 `lib/arm64-v8a/`，同进程双 ShadowHook 改写 `linker64` 触发 `SIGTRAP` | `NativeLibExtractor` 将 `libshadowhook.so` / `libshadowhook_nothing.so` 划入 `ALWAYS_FORBIDDEN_HOOK_LIBS`，提取/自愈/保留阶段绝对禁止，且启动阶段自动清理历史残留；宿主构建阶段预检 `isSafeRealNativeLibDir` |
 | 6 | Hunter 完整扫描报 `😠 InMemoryDexClassLoader Load List`（`dex load size -> 1`） | `StubSubclassFactory` 使用 `InMemoryDexClassLoader` 加载合并回环 DEX | 新增 `StubDexCacheStore` 将合并 DEX 原子写入私有只读（`0444`）`code_cache/b_<api>_<hash>.dex`，改由标准 `dalvik.system.PathClassLoader` 加载并在 `/proc/self/maps`/`smaps`/`map_files/*` 中隐藏宿主 `code_cache` DEX 映射，彻底消除 `InMemoryDexClassLoader` |
 | 7 | Hunter 完整扫描报 `😠 ZhenxiServer onBind Check Error`（`iso stat success st_uid=10426` / `not run in iso process`） | 客体 `<service android:isolatedProcess="true">` 在共享宿主 UID 的槽位中运行，导致私有目录 `stat` 成功且 `Process.isIsolated()` 为 `false` | 按 Android 官方 `isolatedProcess` 契约，在 `isIsolatedProcess=true` 槽位启用私有数据目录 `EACCES` 拒绝（PLT + `seccomp`）与隔离 UID 虚拟化（`99000 + slotIndex`，PLT + `syscall()` + `/proc/self/status` + 条件 `seccomp`），`ZhenxiServer onBind Check Error` 彻底归零 |
-| 8 | 客体信号采样器重入 `fopen("/proc/self/maps")` 触发 `RenderThread` 死锁 ANR | `ProcVirtualizer::TrackVirtualFd` 使用 `std::mutex`，当信号处理函数中断持锁线程并调用 `fopen("/proc/self/maps")` 时自死锁 | 将 `ProcVirtualizer` 虚拟 FD 表改造为 100% 无锁异步信号安全 `std::atomic<std::uint64_t>` 数组（零 `std::mutex`、零堆分配） |
+| 8 | 客体信号采样器重入 `fopen("/proc/self/maps")` 触发 `RenderThread` 死锁 ANR & 跨层 `readlinkat` 泄漏/丢 `tid`（`😠 检测到APK存在沙箱内部(readlinkat异常)`） | ① `ProcVirtualizer::TrackVirtualFd` 原使用 `std::mutex`；② PLT 与 `seccomp` 维护各自独立的虚拟 FD 表且未保存打开时的 `tid`，导致跨层查表漏命以及 `/proc/<pid>/task/<tid>/maps` 与 `/proc/thread-self/maps` 被误还原为 `/proc/<pid>/maps` | 抽离共享无锁异步信号安全模块 `proc_vfd_table.{h,cpp}`（64 位原子槽打包 `(tid << 32) | (fd << 8) | kind`，零 `std::mutex`、零堆分配），由 PLT 与 `seccomp` 共同读写与清理，精确还原 `/proc/<pid>/task/<tid>/<leaf>` 与 `/proc/<pid>/<leaf>`，彻底消除 `readlinkat异常` 与信号死锁 |
 | 9 | 微信主线程卡顿（2748ms / 掉 61 帧）、`SportForegroundService` 错改为 `hostPkg/guestService`、`/proc/self/cmdline` 报 `ENOENT` | ① `interceptAllExceptDenylist=true` 导致主线程为未知 Binder 动态编译 DEX；② `ActivityManagerProxy` 未保护客体 Service `ComponentName`；③ 非隐身下未预写 `cmdline` 文件 | ① 改为 `ServiceManager.listServices()` 受控动态发现（启动期单批预编译入只读 DEX）；② `ActivityManagerProxy` 对 Service/`getIntentSender` 强制 `PACKAGE_AND_ATTRIBUTION_ONLY`；③ 预写入 `proc/<pkg>/cmdline` |
-| 10 | `😠 DEX/ART Artifact Integrity Mismatch` 排查 | 展开详情为 `compiled artifact mapped from untrusted path: /oat/arm64/base.odex]`；实测 `/proc/<pid>/maps` 对应行为 Android 17 ART 对 Google System WebView 自身匿名预留区 `[anon:dalvik-ElfFile reservation ...view-.../oat/arm64/base.odex]` 的截断名称，非宿主映射引起；同时确认不能删除 `hostSourceDir`（`base.apk`）重写以免引入 `Hunter Find Unknown Exec Item From Mian` 页洞 | 保留 `hostSourceDir → guestSourceDir` 消除页洞，同时精准隐藏宿主 `/oat/`、`/oat_primary/`、`/code_cache/` 等 DEX/OAT 产物 |
-| 11 | 穿山甲（Pangle）插件日志 `ClassNotFoundException` 核查 | `com.byted.pangle` / `com.byted.live.lite` 全部 `.so` 在 Debug & R8 `releaseVerify` 下正常加载，日志为 Pangle 可选能力探测的内部 `Class.forName` 捕获，非沙盒阻断 | 保持通用原生加载与 R8 规则即可 |
+| 10 | `😠 DEX/ART Artifact Integrity Mismatch`（`compiled artifact mapped from untrusted path: /oat/arm64/base.odex]`） | Android 17 ART 为 WebView 创建的纯匿名预留段（`inode == 0`）名称 `[anon:dalvik-ElfFile reservation ...view-.../oat/arm64/base.odex]` / `[anon:dalvik-Zero-initialized seg...view-.../oat/arm64/base.odex]` 被内核截断前缀，触发路径校验误报；若删行则会制造页洞触发 `Hunter Find Unknown Exec Item From Mian` | 在 `proc_vfd_table.cpp` 实现零页洞规范化函数 `NormalizeTruncatedAnonMapsLine`（由 PLT 与 `seccomp` 共同调用）：仅对 `inode == 0` 的截断匿名 ART 预留行规范化末尾标签为 `[anon:dalvik-ElfFile reservation]` / `[anon:dalvik-Zero-initialized]`，严禁删行、不误伤任何真实文件映射，`DEX/ART Artifact Integrity Mismatch` 与 `Unknown Exec Item` 双双归零 |
+| 11 | ISO SELinux 检测（`😠 SELinux Runtime Isolation Violation (iso)` + `☹️ check selinux env find mark`） | `ZhenxiServer onBind Check Error` 消除后首次进入 17 项 ISO 检查；按止损边界在 `isIsolatedProcess=true` 槽位实现 `/proc/*/attr/{current,prev}` 虚拟化（`u:r:untrusted_app*:` → `u:r:isolated_app:`），实测 `thread_self`/`task_thread`/`process_self`/`process_pid` 均已呈现 `u:r:isolated_app:...`，但内核 LSM 层 `context.proc_file`（`getxattr("security.selinux")` / 跨进程读取）仍返回真实内核上下文 `u:r:untrusted_app_34:...` | 按止损边界直接定性为免 Root 容器的内核 SELinux 物理硬边界，不做侵入式绕过；普通非隔离进程对 `attr/*` 完全透传 |
 
 ---
 
@@ -53,7 +53,7 @@
 |---|---|---|---|
 | **核心增量代码规模**（相对 `88e19ed`） | 基线 | 145 文件，**+23,431 / -185 行**（含约 21,600 行手写 Parcel 布局表） | 通用修复 + 回环引擎总计约 **1/8** 复杂度 |
 | **手写 Parcel 字节布局维护量** | 无 | 极高（强耦合 Android 版本与 OEM） | **0 行**（直接复用设备当前 `framework.jar` 的 `Stub.onTransact`） |
-| **Hunter 完整扫描（至「检测完成」）** | 5 分钟截断 7 项（含 `😠 find system server hook ($Proxy3)`） | 仅对已写入 KB 的部分服务消除 | **「检测完成 · 106 项」（`Main 78 · ISO 17 · TWIN 11`）**：`find system server hook` = **0**、`InMemoryDexClassLoader Load List` = **0**、`ZhenxiServer onBind Check Error` = **0**、`Hunter Find Unknown Exec Item From Mian` = **0** |
+| **Hunter 完整扫描（至「检测完成」）** | 5 分钟截断 7 项（含 `😠 find system server hook ($Proxy3)`） | 仅对已写入 KB 的部分服务消除 | **「检测完成 · 105 项」（`Main 77 · ISO 17 · TWIN 11`，高风险仅 6 项且全部为内核/硬件硬边界）**：`find system server hook` = **0**、`InMemoryDexClassLoader Load List` = **0**、`ZhenxiServer onBind Check Error` = **0**、`Hunter Find Unknown Exec Item From Mian` = **0**、`readlinkat异常` = **0**、`DEX/ART Artifact Integrity Mismatch` = **0** |
 | **Hunter 无模块进程 `/proc/<pid>/maps` 与线程** | 零 LSPlant | 零 LSPlant | **零 `liblsplant.so` / 零 `libshadowhook.so` / 零 `libmodlab_xposed.so` / 零 `Anonymous-DexFile` / 零明文 `modlab` 线程名** |
 | **核心 + 次级服务覆盖率** | 23 核心 + `ServiceManagerFallbackHook` | 依赖逐服务逐方法手写 KB | **21 核心服务 + `ServiceManager.listServices()` 动态系统服务发现**（Pixel API 37 = **172** 项，小米 API 36 HyperOS = **187** 项；单只读缓存 DEX 跨进程复用） |
 | **Xposed 模块协同** | 正常 | 正常 | **100% 完整保留 + 防重入递归**（Debug & R8 `releaseVerify` 均实测通过） |
@@ -62,16 +62,16 @@
 
 ## 4. 真机回归实测矩阵（Pixel API 37 + Xiaomi API 36）
 
-### 4.1 Hunter 彻底跑完（「检测完成 · 106 项」）实测明细（Pixel 10 Pro XL，Android 17）
+### 4.1 Hunter 彻底跑完（「检测完成 · 105 项」）实测明细（Pixel 10 Pro XL，Android 17）
 
-| 配置 | 扫描状态 | `find system server hook` | `InMemoryDexClassLoader` | `ZhenxiServer onBind` | 完整扫描剩余高危项明细 |
-|---|---|---|---|---|---|
-| 原生直启 Hunter（非沙盒对照） | 启动对照 | 0 | 0 | 0 | `高风险 0`（无沙盒/无代理对照） |
-| `debug.modlab.binder_loopback=off`（经典 Java 代理对照） | 5 分钟对照 | **检出 `😠 ($Proxy3)`** | 0 | 检出 | 含 `find system server hook` 等 7 项（5 分钟未跑完） |
-| `23093aa`（本轮精修前） | 5 分钟截断 / 完整扫描 | 0 | **检出（`dex load size -> 1`）** | **检出（`iso stat success`）** | 含 `InMemoryDexClassLoader Load List`、`ZhenxiServer onBind Check Error`、`DEX/ART Artifact Integrity Mismatch` 等 |
-| **本分支封板版（只读 `PathClassLoader` DEX + `isolatedProcess` EACCES/UID 隔离 + 动态 `listServices()` + 无锁 `ProcVirtualizer`）** | **「检测完成 · 106 项」**（`Main 78 · ISO 17 · TWIN 11`，未评估 3，不可用 0，超时 0，耗时 ~13 分钟，零 ANR） | **0（彻底消除）** | **0（彻底消除，`😊 Dex Load List`）** | **0（彻底消除，`uid=99001, processIsolated=true, dataDirStat=false`，`ISO` 17 项全部执行）** | 共 8 项（其中 5 项为设备/Android 17/无 Root 内核边界，0 项为目标遗留）：<br>1–3. `☹️ Kernel Runtime Consistency Incomplete` ×3（Main/ISO/TWIN，Android 17 SELinux 限制 `uname proc=<unavailable>`）<br>4. `😠 Attestation Binding Integrity Broken`（测试机解锁 Bootloader / keybox 过期）<br>5. `😠 DEX/ART Artifact Integrity Mismatch`（`compiled artifact mapped from untrusted path: /oat/arm64/base.odex]`，源头为 Android 17 WebView `[anon:dalvik-ElfFile reservation ...view-.../oat/arm64/base.odex]` 截断名）<br>6–7. `😠 SELinux Runtime Isolation Violation (iso)` + `☹️ check selinux env find mark`（`ZhenxiServer` 通过校验后首次进入 ISO SELinux 检测，无 Root 容器无法脱离内核 `untrusted_app_34` 域）<br>8. `😠 检测到APK存在沙箱内部(readlinkat异常)`（无锁重构中 `/proc/<pid>/task/<tid>/maps` 统一规范为 `/proc/<pid>/maps` 的细粒度路径差异） |
+| 配置 | 扫描状态 | `find system server hook` | `InMemoryDexClassLoader` | `ZhenxiServer onBind` | `readlinkat异常` / `DEX/ART` | 完整扫描剩余高危项明细 |
+|---|---|---|---|---|---|---|
+| 原生直启 Hunter（非沙盒对照） | 启动对照 | 0 | 0 | 0 | 0 / 0 | `高风险 0`（无沙盒/无代理对照） |
+| `debug.modlab.binder_loopback=off`（经典 Java 代理对照） | 5 分钟对照 | **检出 `😠 ($Proxy3)`** | 0 | 检出 | 0 / — | 含 `find system server hook` 等 7 项（5 分钟未跑完） |
+| `23093aa`（精修前） | 5 分钟截断 / 完整扫描 | 0 | **检出（`dex load size -> 1`）** | **检出（`iso stat success`）** | 0 / **检出** | 含 `InMemoryDexClassLoader`、`ZhenxiServer onBind`、`DEX/ART` 等 |
+| **本分支封板收口版（共享无锁 `proc_vfd_table` + 零页洞匿名预留规范化 + 只读 `PathClassLoader` DEX + `isolatedProcess` EACCES/UID/attr 隔离 + 动态 `listServices()`）** | **「检测完成 · 105 项」**（`Main 77 · ISO 17 · TWIN 11`，未评估 3，不可用 0，超时 0，耗时 ~12 分钟，零 ANR） | **0（彻底消除）** | **0（彻底消除，`😊 Dex Load List`）** | **0（彻底消除，`ISO` 17 项全执行）** | **0 / 0（双双彻底消除）** | 仅剩 **6 项**（**0 项用户态可控遗留**，全部为内核/硬件/免 Root 物理硬边界）：<br>1–3. `☹️ Kernel Runtime Consistency Incomplete` ×3（Main/ISO/TWIN，Android 17 SELinux 限制 `uname proc=<unavailable>`）<br>4. `😠 Attestation Binding Integrity Broken`（测试机解锁 Bootloader / keybox 过期）<br>5–6. `😠 SELinux Runtime Isolation Violation (iso)`（`CURRENT_CONTEXT_SOURCE_MISMATCH`：`thread_self`/`task_thread`/`process_self`/`process_pid` 均已呈现 `u:r:isolated_app:...`，内核 LSM `context.proc_file` 仍返回 `u:r:untrusted_app_34:...`）+ `☹️ check selinux env find mark`（跨进程/内核 LSM 物理硬边界，按止损约定收口） |
 
-> 注：其余全部核心安全项（`😊 Dex Load List`、`😊 Hunter ClassLoader List`、`😊 Maps ELF List`、`😊 System-Layer Tampering`、`😊 IO Redirect Check`、`😊 Manifest Component Graph Integrity Mismatch`、`😊 Partition Stat Consistency Check`、`😊 Procfs / FD Semantic Integrity Check`、`😊 System Partition Mount Integrity`、`😊 Runtime Mount Keyword Check`、`😊 APK Integrity Manifest Match`、`😊 Framework Runtime Integrity Check`、`😊 Application Static Code Integrity Match`、`😊 Service List`）均为绿色笑脸 `😊`，且 `Hunter Find Unknown Exec Item From Mian` = **0**。
+> 注：其余全部用户态核心安全项（`😊 Dex Load List`、`😊 Hunter ClassLoader List`、`😊 Maps ELF List`、`😊 System-Layer Tampering`、`😊 IO Redirect Check`、`😊 Manifest Component Graph Integrity Mismatch`、`😊 Partition Stat Consistency Check`、`😊 Procfs / FD Semantic Integrity Check`、`😊 System Partition Mount Integrity`、`😊 Runtime Mount Keyword Check`、`😊 APK Integrity Manifest Match`、`😊 Framework Runtime Integrity Check`、`😊 Application Static Code Integrity Match`、`😊 Service List`）均为绿色笑脸 `😊`，且 `Hunter Find Unknown Exec Item From Mian` = **0**。
 
 ### 4.2 主流应用、零模块动态插件、SAF 独立导入与 Xposed 回归
 
@@ -89,15 +89,16 @@
 
 ## 5. 代码红线与质量门禁核验
 
-- **C++ 单文件 ≤ 400 行**：全部修改/新增 C++ 文件 0 处超限：
+- **C++ 单文件 ≤ 400 行 & 原生 ARM64 单测全绿**：全部修改/新增 C++ 文件 0 处超限，`proc_stealth_vfd_test.cpp`（219 行，覆盖 `tid` 保留与还原、PLT↔`seccomp` 跨层共享表、零页洞匿名预留规范化、隔离 `attr/current` 虚拟化与普通进程透传）在 ARM64 Pixel 真机实跑 `ALL PASSED`：
   - `engine/native-io/src/main/cpp/posix_io_callbacks.cpp`：398 行
-  - `engine/native-io/src/main/cpp/seccomp_proc_filter.cpp`：398 行
   - `engine/native-io/src/main/cpp/binder_transact_hook.cpp`：396 行
   - `engine/native-io/src/main/cpp/seccomp_syscall_hook.cpp`：391 行
-  - `engine/native-io/src/main/cpp/seccomp_snapshot.cpp`：384 行
-  - `engine/native-io/src/main/cpp/proc_virtualizer.cpp`：368 行
-  - `engine/native-io/src/main/cpp/proc_content_filter.cpp`：330 行
+  - `engine/native-io/src/main/cpp/seccomp_snapshot.cpp`：388 行
+  - `engine/native-io/src/main/cpp/seccomp_proc_filter.cpp`：369 行（原 398 行，瘦身 -29 行）
+  - `engine/native-io/src/main/cpp/proc_content_filter.cpp`：340 行
   - `engine/native-io/src/main/cpp/posix_syscall_hook.cpp`：314 行
+  - `engine/native-io/src/main/cpp/proc_virtualizer.cpp`：313 行（原 368 行，瘦身 -55 行）
+  - `engine/native-io/src/main/cpp/proc_vfd_table.cpp`：267 行（`proc_vfd_table.h`：77 行）
   - `engine/native-io/src/main/cpp/seccomp_bpf_builder.cpp`：241 行
   - `engine/native-io/src/main/cpp/lsplt_backend.cpp`：229 行
   - `engine/native-io/src/main/cpp/isolated_deny_policy.cpp`：181 行

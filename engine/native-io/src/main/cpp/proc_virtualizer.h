@@ -15,12 +15,14 @@ namespace modlab::nativeio {
 
 enum class ProcFileKind {
     kNone = 0,
-    kMaps,
-    kSmaps,
-    kMountInfo,
-    kStatus,
-    kCmdline,
-    kMounts,
+    kMaps = 1,
+    kSmaps = 2,
+    kMountInfo = 3,
+    kStatus = 4,
+    kCmdline = 5,
+    kMounts = 6,
+    kAttrCurrent = 7,
+    kAttrPrev = 8,
 };
 
 struct ProcLineIdentityRewrite {
@@ -67,16 +69,11 @@ public:
     std::shared_ptr<const ProcStealthSnapshot> LoadSnapshot() const noexcept;
 
 private:
-    static constexpr std::size_t kVirtualFdSlots = 128;
-
     int CreateVirtualFdWithContent(std::string_view content, const ProcStealthSnapshot& snap) noexcept;
     void TrackVirtualFd(int fd, ProcFileKind kind, const char* orig_path) noexcept;
-    ProcFileKind LookupVirtualFd(int fd) const noexcept;
 
     std::shared_ptr<const ProcStealthSnapshot> snapshot_;
     std::atomic<bool> stealth_enabled_{false};
-    std::atomic<std::uint64_t> virtual_fds_[kVirtualFdSlots]{};
-    std::atomic<std::uint32_t> tracked_fd_count_{0};
     std::atomic<std::uint64_t> temp_seq_{0};
 };
 
