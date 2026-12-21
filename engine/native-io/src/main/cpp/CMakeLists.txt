@@ -15,6 +15,7 @@ set(MODLAB_IO_SOURCES
     native_crash_dump.cpp
     native_crash_recorder.cpp
     native_io_bridge.cpp
+    native_io_jni_helpers.cpp
     path_redirector.cpp
     posix_io_callbacks.cpp
     posix_io_hooks.cpp
