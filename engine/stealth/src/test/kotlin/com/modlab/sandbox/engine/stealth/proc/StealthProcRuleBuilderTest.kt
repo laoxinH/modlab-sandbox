@@ -160,6 +160,75 @@ class StealthProcRuleBuilderTest {
     }
 
     @Test
+    fun `build aligns proc rewrites with unified real VisibleCodePaths when lib dir is safe`() {
+        val sandboxRoot = "/data/user/0/com.modlab.sandbox/files/modlab_sandbox"
+        val hostSource = "/data/app/~~host==/com.modlab.sandbox-host/base.apk"
+        val hostLib = "/data/app/~~host==/com.modlab.sandbox-host/lib/arm64"
+        val realAppDir = "/data/app/~~real==/com.example.app-real=="
+        val realApk = "$realAppDir/base.apk"
+        val realLib = "$realAppDir/lib/arm64"
+
+        val safeVisible = StealthVirtualCodePath.resolveVisiblePaths(
+            packageName = "com.example.app",
+            userId = 0,
+            realInstallSourceDir = realApk,
+            realInstallNativeLibDir = realLib,
+            realNativeLibDirSafe = true,
+            fileExists = { it == realApk },
+            dirHasNativeLibs = { it == realLib },
+        )
+        val safeSpec = StealthProcRuleBuilder.build(
+            policy = StealthPolicy(enabled = true, hideProcMapsAndMountInfo = true),
+            guestPackageName = "com.example.app",
+            hostPackageName = "com.modlab.sandbox",
+            sandboxRoot = sandboxRoot,
+            userId = 0,
+            hostSourceDir = hostSource,
+            hostNativeLibDir = hostLib,
+            visibleCodePaths = safeVisible,
+        )
+        assertTrue(safeSpec.pathRewrites.contains("$sandboxRoot/users/0/app/com.example.app" to realAppDir))
+        assertTrue(safeSpec.pathRewrites.contains("$sandboxRoot/users/0/lib/arm64-v8a/com.example.app" to realLib))
+        assertTrue(safeSpec.pathRewrites.contains(hostSource to realApk))
+        assertTrue(safeSpec.pathRewrites.contains(hostLib to realLib))
+    }
+
+    @Test
+    fun `build aligns proc rewrites with synthetic safe lib dir when realNativeLibDirSafe is false`() {
+        val sandboxRoot = "/data/user/0/com.modlab.sandbox/files/modlab_sandbox"
+        val hostSource = "/data/app/~~host==/com.modlab.sandbox-host/base.apk"
+        val hostLib = "/data/app/~~host==/com.modlab.sandbox-host/lib/arm64"
+        val realAppDir = "/data/app/~~real==/com.example.app-real=="
+        val realApk = "$realAppDir/base.apk"
+        val realLib = "$realAppDir/lib/arm64"
+
+        val unsafeLibVisible = StealthVirtualCodePath.resolveVisiblePaths(
+            packageName = "com.example.app",
+            userId = 0,
+            realInstallSourceDir = realApk,
+            realInstallNativeLibDir = realLib,
+            realNativeLibDirSafe = false,
+            fileExists = { it == realApk },
+            dirHasNativeLibs = { true },
+        )
+        val unsafeSpec = StealthProcRuleBuilder.build(
+            policy = StealthPolicy(enabled = true, hideProcMapsAndMountInfo = true),
+            guestPackageName = "com.example.app",
+            hostPackageName = "com.modlab.sandbox",
+            sandboxRoot = sandboxRoot,
+            userId = 0,
+            hostSourceDir = hostSource,
+            hostNativeLibDir = hostLib,
+            visibleCodePaths = unsafeLibVisible,
+        )
+        val synthLib = StealthVirtualCodePath.virtualNativeLibDir("com.example.app", 0)
+        assertTrue(unsafeSpec.pathRewrites.contains(hostSource to realApk))
+        assertTrue(unsafeSpec.pathRewrites.contains(hostLib to synthLib))
+        assertTrue(unsafeSpec.pathRewrites.contains("$sandboxRoot/users/0/lib/arm64-v8a/com.example.app" to synthLib))
+        assertFalse(unsafeSpec.pathRewrites.any { it.second == realLib })
+    }
+
+    @Test
     fun `build derives deterministic virtualCodeDir when omitted and preserves short names`() {
         val spec = StealthProcRuleBuilder.build(
             policy = StealthPolicy(enabled = true),

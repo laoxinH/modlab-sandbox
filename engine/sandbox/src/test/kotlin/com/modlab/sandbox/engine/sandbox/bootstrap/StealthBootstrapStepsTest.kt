@@ -122,6 +122,70 @@ class StealthBootstrapStepsTest {
     }
 
     @Test
+    fun `DefaultNativeIoBootstrapStep omits real appDir redirect and aligns proc rewrites with real install`() {
+        val realAppDir = "/data/app/~~RealTok==/com.example.target.longname-RealPkg=="
+        val realApk = "$realAppDir/base.apk"
+        val realLib = "$realAppDir/lib/arm64"
+        val client = RecordingNativeIoClient()
+        val step = DefaultNativeIoBootstrapStep(
+            nativeIoClient = client,
+            fileExists = { it == realApk },
+            dirHasNativeLibs = { it == realLib },
+        )
+        val request = sampleRequest(
+            stealthPolicy = StealthPolicy(
+                enabled = true,
+                hideProcMapsAndMountInfo = true,
+                spoofProcessAndCodePath = false,
+            ),
+        ).copy(
+            realInstallSourceDir = realApk,
+            realInstallNativeLibDir = realLib,
+            realInstallNativeLibDirSafe = true,
+        )
+
+        val result = step.initializeAndActivate(request)
+        assertInstanceOf(AppResult.Success::class.java, result)
+        assertFalse(client.lastSnapshot!!.rules.any { it.sourcePrefix == realAppDir })
+        assertFalse(client.lastSnapshot!!.rules.any { it.sourcePrefix == realLib })
+        assertTrue(client.lastProcConfig!!.pathRewrites.any { it.second == realAppDir })
+        assertTrue(client.lastProcConfig!!.pathRewrites.any { it.second == realLib })
+    }
+
+    @Test
+    fun `DefaultNativeIoBootstrapStep redirects only synthetic nativeLibDir when realNativeLibDirSafe is false`() {
+        val realAppDir = "/data/app/~~RealTok==/com.example.target.longname-RealPkg=="
+        val realApk = "$realAppDir/base.apk"
+        val realLib = "$realAppDir/lib/arm64"
+        val client = RecordingNativeIoClient()
+        val step = DefaultNativeIoBootstrapStep(
+            nativeIoClient = client,
+            fileExists = { it == realApk },
+            dirHasNativeLibs = { true },
+        )
+        val request = sampleRequest(
+            stealthPolicy = StealthPolicy(
+                enabled = true,
+                hideProcMapsAndMountInfo = true,
+                spoofProcessAndCodePath = true,
+            ),
+        ).copy(
+            realInstallSourceDir = realApk,
+            realInstallNativeLibDir = realLib,
+            realInstallNativeLibDirSafe = false,
+        )
+
+        val result = step.initializeAndActivate(request)
+        assertInstanceOf(AppResult.Success::class.java, result)
+        val expectedSynthLib = StealthVirtualCodePath.virtualNativeLibDir("com.example.target.longname", 0)
+        assertFalse(client.lastSnapshot!!.rules.any { it.sourcePrefix == realAppDir })
+        assertFalse(client.lastSnapshot!!.rules.any { it.sourcePrefix == realLib })
+        assertTrue(client.lastSnapshot!!.rules.any { it.sourcePrefix == expectedSynthLib })
+        assertTrue(client.lastProcConfig!!.pathRewrites.any { it.second == realAppDir })
+        assertTrue(client.lastProcConfig!!.pathRewrites.any { it.second == expectedSynthLib })
+    }
+
+    @Test
     fun `DefaultNativeIoBootstrapStep clears ProcStealth and omits virtual codePath rules when stealth disabled`() {
         val client = RecordingNativeIoClient()
         val step = DefaultNativeIoBootstrapStep(client)

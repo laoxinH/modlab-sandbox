@@ -15,7 +15,9 @@ import com.modlab.sandbox.engine.nativeio.SandboxIoRuleBuilder
 import com.modlab.sandbox.engine.sandbox.path.SandboxPathLayout
 import com.modlab.sandbox.engine.sandbox.path.guestDirectoriesToProvision
 import com.modlab.sandbox.engine.sandbox.path.logsDir
+import com.modlab.sandbox.engine.sandbox.pkg.NativeLibExtractor
 import com.modlab.sandbox.engine.stealth.path.StealthVirtualCodePath
+import com.modlab.sandbox.engine.stealth.path.VisibleCodePaths
 import com.modlab.sandbox.engine.stealth.proc.StealthProcRuleBuilder
 import java.io.File
 
@@ -80,8 +82,11 @@ class DefaultHiddenApiExemptionStep : HiddenApiExemptionStep {
  * Step 2 implementation: builds sandbox IO rules via [SandboxIoRuleBuilder], configures `/proc`
  * stealth virtualization when enabled, and activates `PltHookBackend` via [NativeIoEngineClient].
  */
-class DefaultNativeIoBootstrapStep(private val nativeIoClient: NativeIoEngineClient = DefaultNativeIoEngineClient) :
-    NativeIoBootstrapStep {
+class DefaultNativeIoBootstrapStep(
+    private val nativeIoClient: NativeIoEngineClient = DefaultNativeIoEngineClient,
+    private val fileExists: (String) -> Boolean = { path -> File(path).isFile },
+    private val dirHasNativeLibs: (String) -> Boolean = NativeLibExtractor::isSafeRealNativeLibDir,
+) : NativeIoBootstrapStep {
     override fun initializeAndActivate(request: GuestBootstrapRequest): AppResult<NativeIoStatus> {
         val layout = SandboxPathLayout(request.sandboxRoot)
         ensureGuestDirectoriesExist(
@@ -139,7 +144,20 @@ class DefaultNativeIoBootstrapStep(private val nativeIoClient: NativeIoEngineCli
         }
     }
 
-    private fun buildVirtualCodePathRules(
+    internal fun resolveVisibleCodePaths(request: GuestBootstrapRequest): VisibleCodePaths =
+        StealthVirtualCodePath.resolveVisiblePaths(
+            packageName = request.packageRecord.packageName,
+            userId = request.packageRecord.userId,
+            fallbackSplitApkPaths = request.packageRecord.splitApkPaths,
+            realInstallSourceDir = request.realInstallSourceDir,
+            realInstallSplitDirs = request.realInstallSplitDirs,
+            realInstallNativeLibDir = request.realInstallNativeLibDir,
+            realNativeLibDirSafe = request.realInstallNativeLibDirSafe,
+            fileExists = fileExists,
+            dirHasNativeLibs = dirHasNativeLibs,
+        )
+
+    internal fun buildVirtualCodePathRules(
         layout: SandboxPathLayout,
         request: GuestBootstrapRequest,
     ): List<IoRedirectRule> {
@@ -148,11 +166,11 @@ class DefaultNativeIoBootstrapStep(private val nativeIoClient: NativeIoEngineCli
         }
         val pkg = request.packageRecord.packageName
         val userId = request.packageRecord.userId
+        val visible = resolveVisibleCodePaths(request)
         return StealthVirtualCodePath.extraIoRedirectPairs(
-            packageName = pkg,
-            userId = userId,
-            realAppDir = layout.appDir(userId, pkg),
-            realNativeLibDir = layout.nativeLibDir(userId, pkg),
+            visible = visible,
+            sandboxAppDir = layout.appDir(userId, pkg),
+            sandboxNativeLibDir = layout.nativeLibDir(userId, pkg),
         ).map { (sourcePrefix, targetPrefix) ->
             IoRedirectRule(sourcePrefix = sourcePrefix, targetPrefix = targetPrefix)
         }
@@ -285,22 +303,16 @@ class DefaultNativeIoBootstrapStep(private val nativeIoClient: NativeIoEngineCli
         val pkg = request.packageRecord.packageName
         val userId = request.packageRecord.userId
         val targetProcess = request.resolvedProcessName
-        val virtualCodeDir = StealthVirtualCodePath.resolveVirtualAppDir(request.stealthPolicy, pkg, userId)
-        val guestSourceDir = request.realInstallSourceDir.takeIf { it.isNotBlank() && File(it).isFile }
-            ?: request.packageRecord.baseApkPath
-        val guestNativeLibDir = request.realInstallNativeLibDir.takeIf { it.isNotBlank() && File(it).isDirectory }
-            ?: layout.nativeLibDir(userId, pkg)
+        val visible = resolveVisibleCodePaths(request)
         val spec = StealthProcRuleBuilder.build(
             policy = request.stealthPolicy,
             guestPackageName = pkg,
             hostPackageName = request.hostPackageName,
             sandboxRoot = layout.sandboxRoot,
             userId = userId,
-            virtualCodeDir = virtualCodeDir,
             hostSourceDir = request.hostInstallSourceDir,
             hostNativeLibDir = request.hostInstallNativeLibDir,
-            guestSourceDir = guestSourceDir,
-            guestNativeLibDir = guestNativeLibDir,
+            visibleCodePaths = visible,
         )
         val processShortName = StealthProcRuleBuilder.computeProcessShortName(targetProcess)
         val procConfig = ProcStealthConfig(

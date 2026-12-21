@@ -143,6 +143,123 @@ class SandboxVirtualPackageStealthTest {
     }
 
     @Test
+    fun `exposes real install paths in ApplicationInfo when host install matches and lib dir is safe`() = runTest {
+        val record = sampleRecord()
+        val sibling = sampleRecord().copy(
+            packageName = "com.example.sibling",
+            baseApkPath = "$SANDBOX_ROOT/users/0/app/com.example.sibling/base.apk",
+            splitApkPaths = emptyList(),
+            nativeLibDir = "$SANDBOX_ROOT/users/0/lib/arm64-v8a/com.example.sibling",
+        )
+        val store = VirtualPackageStore().apply {
+            put(record)
+            put(sibling)
+        }
+        val realDir = "/data/app/~~RealTok==/com.example.guest-RealPkg=="
+        val realApk = "$realDir/base.apk"
+        val realSplit = "$realDir/split_config.arm64_v8a.apk"
+        val realLib = "$realDir/lib/arm64"
+        val delegate = SandboxVirtualPackageDelegate(
+            packageStore = store,
+            resolver = VirtualComponentResolver(store),
+            pathLayout = SandboxPathLayout(SANDBOX_ROOT),
+            hostUid = 10421,
+            stealthPolicy = StealthPolicy(
+                enabled = true,
+                hideProcMapsAndMountInfo = true,
+                spoofProcessAndCodePath = true,
+            ),
+            hostPackageName = "com.modlab.sandbox",
+            activeGuestPackageName = record.packageName,
+            realInstallPaths = GuestRealInstallPaths(
+                sourceDir = realApk,
+                splitDirs = listOf(realSplit),
+                nativeLibDir = realLib,
+                nativeLibDirSafe = true,
+                fileExists = { it == realApk || it == realSplit },
+                dirHasNativeLibs = { it == realLib },
+            ),
+        )
+
+        val appInfo = delegate.toApplicationInfo(record)
+        assertEquals(realApk, appInfo.sourceDir)
+        assertEquals(realApk, appInfo.publicSourceDir)
+        assertArrayEquals(arrayOf(realSplit), appInfo.splitSourceDirs)
+        assertEquals(realLib, appInfo.nativeLibraryDir)
+
+        val siblingInfo = delegate.toApplicationInfo(sibling)
+        assertEquals(
+            StealthVirtualCodePath.virtualBaseApkPath(sibling.packageName, sibling.userId),
+            siblingInfo.sourceDir,
+        )
+    }
+
+    @Test
+    fun `falls back to synthetic nativeLibraryDir when realInstallNativeLibDirSafe is false`() = runTest {
+        val record = sampleRecord()
+        val store = VirtualPackageStore().apply { put(record) }
+        val realDir = "/data/app/~~RealTok==/com.example.guest-RealPkg=="
+        val realApk = "$realDir/base.apk"
+        val realLib = "$realDir/lib/arm64"
+        val delegate = SandboxVirtualPackageDelegate(
+            packageStore = store,
+            resolver = VirtualComponentResolver(store),
+            pathLayout = SandboxPathLayout(SANDBOX_ROOT),
+            hostUid = 10421,
+            stealthPolicy = StealthPolicy(enabled = true, spoofProcessAndCodePath = true),
+            hostPackageName = "com.modlab.sandbox",
+            activeGuestPackageName = record.packageName,
+            realInstallPaths = GuestRealInstallPaths(
+                sourceDir = realApk,
+                nativeLibDir = realLib,
+                nativeLibDirSafe = false,
+                fileExists = { it == realApk },
+                dirHasNativeLibs = { true },
+            ),
+        )
+
+        val appInfo = delegate.toApplicationInfo(record)
+        assertEquals(realApk, appInfo.sourceDir)
+        assertEquals(
+            StealthVirtualCodePath.virtualNativeLibDir(record.packageName, record.userId),
+            appInfo.nativeLibraryDir,
+        )
+    }
+
+    @Test
+    fun `aligns PackageManager code paths with proc maps when only isProcHidingActive is enabled`() = runTest {
+        val record = sampleRecord()
+        val store = VirtualPackageStore().apply { put(record) }
+        val realDir = "/data/app/~~RealTok==/com.example.guest-RealPkg=="
+        val realApk = "$realDir/base.apk"
+        val realLib = "$realDir/lib/arm64"
+        val delegate = SandboxVirtualPackageDelegate(
+            packageStore = store,
+            resolver = VirtualComponentResolver(store),
+            pathLayout = SandboxPathLayout(SANDBOX_ROOT),
+            hostUid = 10421,
+            stealthPolicy = StealthPolicy(
+                enabled = true,
+                hideProcMapsAndMountInfo = true,
+                spoofProcessAndCodePath = false,
+            ),
+            hostPackageName = "com.modlab.sandbox",
+            activeGuestPackageName = record.packageName,
+            realInstallPaths = GuestRealInstallPaths(
+                sourceDir = realApk,
+                nativeLibDir = realLib,
+                nativeLibDirSafe = true,
+                fileExists = { it == realApk },
+                dirHasNativeLibs = { it == realLib },
+            ),
+        )
+
+        val appInfo = delegate.toApplicationInfo(record)
+        assertEquals(realApk, appInfo.sourceDir)
+        assertEquals(realLib, appInfo.nativeLibraryDir)
+    }
+
+    @Test
     fun `spoofs virtual code paths in ApplicationInfo without mutating record`() = runTest {
         val record = sampleRecord()
         val delegate = buildStealthSignatureDelegate(record)

@@ -22,6 +22,7 @@ import com.modlab.sandbox.engine.binder.proxies.NewIntentUnwrapper
 import com.modlab.sandbox.engine.sandbox.ipc.GuestControlChannel
 import com.modlab.sandbox.engine.sandbox.ipc.toDomain
 import com.modlab.sandbox.engine.sandbox.path.SandboxPathLayout
+import com.modlab.sandbox.engine.sandbox.pkg.GuestRealInstallPaths
 import com.modlab.sandbox.engine.sandbox.pkg.SandboxVirtualPackageDelegate
 import com.modlab.sandbox.engine.sandbox.pkg.VirtualComponentKind
 import com.modlab.sandbox.engine.sandbox.pkg.VirtualComponentResolver
@@ -177,6 +178,12 @@ class DefaultBinderProxyBootstrapStep(
             apkSignatureExtractor = apkSignatureExtractor ?: ::extractFallbackJarSignature,
             hostPackageName = request.hostPackageName,
             activeGuestPackageName = request.packageRecord.packageName,
+            realInstallPaths = GuestRealInstallPaths(
+                sourceDir = request.realInstallSourceDir,
+                splitDirs = request.realInstallSplitDirs,
+                nativeLibDir = request.realInstallNativeLibDir,
+                nativeLibDirSafe = request.realInstallNativeLibDirSafe,
+            ),
             permissionGrantedChecker = { permission ->
                 runCatching {
                     guestContextProvider()?.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED

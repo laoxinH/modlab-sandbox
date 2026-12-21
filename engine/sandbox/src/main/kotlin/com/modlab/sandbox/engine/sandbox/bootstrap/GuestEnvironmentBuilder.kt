@@ -8,6 +8,7 @@ import com.modlab.sandbox.core.common.logging.NoOpModLabLogger
 import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.core.error.runCatchingResult
 import com.modlab.sandbox.engine.sandbox.path.SandboxPathLayout
+import com.modlab.sandbox.engine.sandbox.pkg.GuestRealInstallPaths
 import com.modlab.sandbox.engine.sandbox.pkg.SandboxVirtualPackageDelegate
 import com.modlab.sandbox.engine.sandbox.pkg.VirtualComponentResolver
 import com.modlab.sandbox.engine.sandbox.pkg.VirtualPackageRecord
@@ -90,6 +91,12 @@ class DefaultGuestEnvironmentBuilder(
             hiddenPackageNames = request.hiddenPackageNames,
             hostPackageName = request.hostPackageName,
             activeGuestPackageName = record.packageName,
+            realInstallPaths = GuestRealInstallPaths(
+                sourceDir = request.realInstallSourceDir,
+                splitDirs = request.realInstallSplitDirs,
+                nativeLibDir = request.realInstallNativeLibDir,
+                nativeLibDirSafe = request.realInstallNativeLibDirSafe,
+            ),
         ).toApplicationInfo(record, includeMetaData = false).apply {
             processName = request.resolvedProcessName
             if (sharedLibraryJars.isNotEmpty()) {
@@ -176,7 +183,9 @@ class DefaultGuestEnvironmentBuilder(
         existingLoadedApk: Any?,
     ): AppResult<GuestEnvironment> {
         val record = request.packageRecord
-        val baseDexEntries = if (request.stealthPolicy.isCodePathSpoofingActive) {
+        val baseDexEntries = if (
+            request.stealthPolicy.isCodePathSpoofingActive || request.stealthPolicy.isProcHidingActive
+        ) {
             buildList {
                 appInfo.sourceDir?.takeIf { it.isNotBlank() }?.let(::add)
                 appInfo.splitSourceDirs?.filter { it.isNotBlank() }?.let(::addAll)
