@@ -6,6 +6,7 @@ import com.modlab.sandbox.core.model.VirtualApp
 import com.modlab.sandbox.engine.sandbox.pkg.VirtualComponentRecord
 import com.modlab.sandbox.engine.sandbox.pkg.VirtualPackageRecord
 import com.modlab.sandbox.engine.sandbox.process.StubComponentNames
+import com.modlab.sandbox.engine.sandbox.process.isValidIsolatedSlotIndex
 import kotlinx.serialization.Serializable
 
 /**
@@ -16,21 +17,34 @@ sealed interface ProcessRole {
 
     data class GuestSlot(val slotIndex: Int) : ProcessRole
 
+    data class IsolatedSlot(val slotIndex: Int) : ProcessRole
+
     data class Auxiliary(val processName: String) : ProcessRole
 
     companion object {
-        fun resolve(processName: String?, hostPackageName: String): ProcessRole {
-            if (processName.isNullOrBlank() || processName == hostPackageName) {
-                return HostMain
-            }
-            val slotPrefix = "$hostPackageName:p"
-            if (processName.startsWith(slotPrefix)) {
-                val parsed = processName.removePrefix(slotPrefix).toIntOrNull()
+        fun resolve(processName: String?, hostPackageName: String): ProcessRole = when {
+            processName.isNullOrBlank() || processName == hostPackageName -> HostMain
+
+            processName.startsWith("$hostPackageName:p") -> {
+                val parsed = processName.removePrefix("$hostPackageName:p").toIntOrNull()
                 if (parsed != null && StubComponentNames.isValidSlotIndex(parsed)) {
-                    return GuestSlot(parsed)
+                    GuestSlot(parsed)
+                } else {
+                    Auxiliary(processName)
                 }
             }
-            return Auxiliary(processName)
+
+            processName.startsWith("$hostPackageName:iso") -> {
+                val suffix = processName.removePrefix("$hostPackageName:iso").substringBefore(':')
+                val parsed = suffix.toIntOrNull()
+                if (parsed != null && StubComponentNames.isValidIsolatedSlotIndex(parsed)) {
+                    IsolatedSlot(parsed)
+                } else {
+                    Auxiliary(processName)
+                }
+            }
+
+            else -> Auxiliary(processName)
         }
     }
 }
@@ -51,6 +65,7 @@ object SandboxIpcContract {
 
     const val KEY_PACKAGE_NAME = "package_name"
     const val KEY_PROCESS_NAME = "process_name"
+    const val KEY_ISOLATED_PROCESS = "isolated_process"
     const val KEY_AUTHORITY = "authority"
     const val KEY_USER_ID = "user_id"
     const val KEY_SLOT_INDEX = "slot_index"

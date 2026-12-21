@@ -88,6 +88,7 @@ class MultiProcessRoutingAndProviderFilterTest {
                 packageName: String,
                 processName: String,
                 userId: Int,
+                isolated: Boolean,
             ): AppResult<ComponentSlotResolutionPayload> {
                 slotRequests.add(packageName to processName)
                 return AppResult.Success(

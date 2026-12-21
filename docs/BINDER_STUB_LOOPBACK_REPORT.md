@@ -106,3 +106,66 @@
 - **Kotlin 单文件 ≤ 450 行**：全部修改/新增 Kotlin 文件 0 处超限（`NativeLibExtractor.kt` 448 行、`GuestSlotRuntimeCoordinator.kt` 447 行、`SandboxHostIpcBridge.kt` 446 行、`BinderLoopbackInstaller.kt` 345 行、`StubSubclassFactory.kt` 296 行、`StubDexCacheStore.kt` 92 行）。
 - **16KB ELF 页对齐 & 零 `libbytehook.so`**：`app-debug.apk` 与 `app-releaseVerify.apk` 内全部 8 个 `arm64-v8a/*.so` 均为 `PT_LOAD p_align = 16384`，零 `libbytehook.so`。
 - **模块隔离 & 100% 通用容器原则**：`engine:binder`、`engine:native-io`、`engine:xposed`、`engine:stealth` 彼此零直接依赖；生产代码中零硬编码特定包名或检测工具名称。
+
+---
+
+## 6. Phase B：真内核 `android:isolatedProcess="true"` Stub 槽位架构与实证对比
+
+> **分支**：`feat/real-isolated-service-slots`（自红线纠偏提交 `5aeeeea` 切出；`research/binder-stub-loopback` 保持干净不动）  
+> **目标**：彻底突破模拟隔离槽位（`:p0..:p15`，`u:r:untrusted_app_34`）的内核 LSM 边界，让客体显式声明了 `android:isolatedProcess="true"` 的 `<service>` 直接运行在 Android 内核真实 `u:r:isolated_app:s0:...` SELinux 域与真实 `99000+` UID 中，同时 100% 保持普通进程、`BinderLoopback` 与完整 Xposed 模块能力零退化。
+
+### 6.1 核心设计与 100% 通用降级策略
+
+1. **Manifest 真隔离槽位自动生成**：`StubManifestGeneratorPlugin` 自动声明 4 个真正带 `android:isolatedProcess="true"`、`android:exported="false"` 的槽位 `StubIsolatedService$I0`..`I3`（`android:process=":iso0"`..`":iso3"`），由 `IsolatedSlotPool` 按 `(packageName, normalizedProcessName, userId)` 统一分配、复用与随 `stopPackage` / `stopAllActiveSlots` 回收。
+2. **零磁盘 / 零 IPC / 零 LSPlant 的极简真隔离宿主运行时**：
+   - `ProcessRole.IsolatedSlot(0..3)` 在 `ModLabApplication.onCreate()` 中直接跳过全部宿主 DB/DataStore/IPC 与普通槽位早期 Hook 初始化；
+   - `IsolatedSlotLauncher` 通过扁平 `Intent` extras（无嵌套 `Intent`，符合 Android 17 `IntentRedirect Hardening`）向 `:iso<k>` 传递精简元数据 `IsolatedLaunchSpec`；
+   - `StubIsolatedService` + `IsolatedGuestServiceHost` + `AndroidIsolatedGuestRuntimeFactory` 在真实 `u:r:isolated_app` 进程中直接以标准 `PathClassLoader` 加载全局可读的 `/data/app/.../base.apk`、splits 与 `nativeLibDir`（兼容 `extractNativeLibs=false` 的 `apk!/lib/arm64-v8a`），构建对齐客体包名/进程名/资源的轻量 `IsolatedGuestContext`（`ApplicationInfo.uid` 保持宿主普通 UID 以维护 Android `uid != appUid` 隔离不变量），并完整透传 `onCreate` / `onStartCommand` / `onBind` / `onRebind` / `onUnbind` / `onDestroy`。
+3. **SAF 独立导入场景的 FD 可行性评估与透明降级**：
+   - 评估结论：在 `u:r:isolated_app` 中通过 Binder 传递只读 `ParcelFileDescriptor` 加载客体时，① `InMemoryDexClassLoader` 会重新引入已被清零的 `InMemoryDexClassLoader Load List` 高危痕迹；② `isolated_app` 禁止写磁盘/私有缓存，无法解压多 Split APK 或支持 `dlopen` 加载含 `DT_NEEDED` 依赖链的客体 `.so`。
+   - 因此 `IsolatedServiceRouteDecider` 对 **宿主克隆包（存在全局可读 `/data/app/.../base.apk` 且 `realInstallNativeLibDirSafe != false`）** 自动路由至真隔离槽位 `StubIsolatedService$I<k>`；对 **SAF 独立导入包** 或 4 槽位耗尽场景，自动透明降级至既有普通槽位 `:pM` + `isolated_deny_policy` 模拟隔离路径，保证 SAF 兼容性不断裂。
+4. **真机排查并通用修复的 2 个 Android 15–17 关键契约细节**：
+   - **`startForegroundService` 降级**：客体对 `isolatedProcess="true"` 服务发起 `startForegroundService`（`requireForeground=true`）时，真实隔离进程无法调用 `startForeground()`，AMS 会在 40 秒后触发 `anrType=5` 超时。`ActivityManagerProxy` 在路由目标为 `StubIsolatedService$I<k>` 时自动将 `requireForeground` 参数降级为 `false`（不加前台标志），彻底消除隔离槽位 FGS ANR。
+   - **隔离 UID 不变量对齐**：真实 Android 隔离进程中 `Process.myUid()` 为 `99xxx` 而 `ApplicationInfo.uid` 为所属应用普通 UID（`10xxx`）。`AndroidIsolatedGuestRuntimeFactory.buildApplicationInfo` 将 `uid` 设为 `hostService.applicationInfo.uid`，使 `uid != appUid` 严格成立，彻底消除 `ISO_UID_ISOLATION_BROKEN`。
+
+### 6.2 真机实证前后对比（Pixel 10 Pro XL，Android 17 / API 37，`releaseVerify` R8）
+
+真机 `ps -efZ` 实测确认客体两个隔离服务均原生运行在真实内核隔离域与真实 `99xxx` UID 中：
+- `com.zhenxi.hunter:hunter_server_iso` → `StubIsolatedService$I0`（`:iso0`，`u0_i9627`，**`u:r:isolated_app:s0:c512,c768`**）
+- `com.zhenxi.hunter:hunter_selinux_zygote` → `StubIsolatedService$I1`（`:iso1`，`u0_i9629`，**`u:r:isolated_app:s0:c512,c768`**）
+
+| 检测项 / 维度 | `research/binder-stub-loopback` (`7dc1b99`，模拟隔离槽位) | `feat/real-isolated-service-slots`（真内核 `:iso0..:iso3` 槽位） |
+|---|---|---|
+| **Hunter 完整扫描状态** | 检测完成 · 105 项（`Main 77 · ISO 17 · TWIN 11`） | **检测完成 · 100 项**（`Main 78 · ISO 11 · TWIN 11`，约 9 分钟，0 不可用、0 超时、0 ANR） |
+| **ISO 内核 SELinux 域 (`context.proc_file`)** | `u:r:untrusted_app_34:s0:...`（内核 LSM 暴露） | **`u:r:isolated_app:s0:c512,c768`**（全部 5 个上下文探针 100% 真实内核一致） |
+| **ISO 进程真实 UID / `appUid`** | 虚拟化 `99001`（真实内核 UID `10426`） | **真实内核 `u0_i9627` (`99627`) / `appUid=10426`**（内核级 `EACCES`） |
+| `SELinux Runtime Isolation Violation (iso)` | 检出（`CURRENT_CONTEXT_SOURCE_MISMATCH`） | **0（彻底消除）** |
+| `check selinux env find mark` | 检出 | **0（彻底消除）** |
+| `ZhenxiServer onBind Check Error` | 0 | **0（保持）** |
+| `find system server hook` | 0 | **0（保持）** |
+| `InMemoryDexClassLoader Load List` | 0 | **0（保持）** |
+| `DEX/ART Artifact Integrity Mismatch` | 0 | **0（保持）** |
+| `检测到APK存在沙箱内部(readlinkat异常)` | 0 | **0（保持）** |
+
+### 6.3 剩余 6 项（3× `😠` + 3× `☹️`）的技术与物理边界深度分析
+
+在「检测完成 · 100 项」的终态结果中，**ISO 隔离域相关风险已 100% 清零**，全部 6 个剩余项边界清晰如下：
+
+| 类别 | 检测项 | 实测详情与触发机制 | 边界定性 |
+|---|---|---|---|
+| **硬件 TEE / KeyMint 物理边界** | `😠 HunterCheckApkSignError` | `TEE certificate digest does not match trusted signing identity -> Package info 1/1: com.modlab.sandbox (version code 110), sha256: f9cfddb7...` | **免 Root 不可逾越物理硬边界**：Android `keystore2` / StrongBox / TEE 在硬件可信执行环境中按调用方真实 Linux UID 签发 X.509 密钥认证扩展（`AttestationApplicationId`），直接固化宿主包名与签名摘要；非 Root/非 TEE 密钥劫持无法篡改，且与容器本身无关。 |
+| **硬件 TEE / KeyMint 物理边界** | `😠 Attestation Binding Integrity Broken` | 硬件 KeyMint 证书链/应用绑定校验失败（同上 UID/测试机解锁 Bootloader 与 keybox 绑定） | **免 Root 不可逾越物理硬边界**：同属 TEE 硬件级证明链路，不做侵入式伪造。 |
+| **用户态隐藏权衡边界** | `😠 Hunter Find Unknown Exec Item From Mian` | 主进程 `:p0` 报 4 块 4KB (`4096B`) `missing page, suspicious execution procedure` | **用户态可见性 vs 页洞内在权衡**：`:p0` 必须加载 `libnativeio.so`（含少量 4KB PLT/跳板可执行页）以提供路径重定向与隐身；将其从 `/proc/self/maps` 隐藏可保持 `Maps ELF List` 全绿，但在内存可执行页扫描（`mincore`/地址遍历对照 `maps`）下会产生这 4 个 4KB 差集页。该项仅存在于 `:p0`，真隔离进程 `:iso0..:iso1` 零注入无此问题。 |
+| **Android 17 系统原生限制** | `☹️ Kernel Runtime Consistency Incomplete` ×3 | Main / ISO / TWIN 各自无法通过 `uname proc` 读取内核版本 | **Android 17 SELinux 原生限制**：在 Pixel Android 17 上原生非沙盒直启亦受限于 SELinux 策略，属于平台基线现象（Hunter 标为 `未评估 3`）。 |
+| **信息性中性项（非高危）** | `😐 Android 9.0 Hidden API has been enabled` ×2、`😐 SELinux Policy Check Inconclusive` ×2 | 反映 `:p0`/`:iso0` 调用了 `HiddenApiBypass` 及非特权域无权读 `/sys/fs/selinux/policy` | 非高危信息项；不阻断任何功能。 |
+
+### 6.4 本分支全量门禁与双机回归实测
+
+- **全量构建与静态门禁**：`./gradlew spotlessApply verifyAll :app:assembleDebug :app:assembleReleaseVerify` 全绿；全仓 0 个生产 C++ > 400 行（`native_io_bridge.cpp` 拆为 274 行）、0 个 `src/main` Kotlin > 450 行（`SandboxCoreCoordinator.kt` 拆出 `AndroidGuestProcessLauncher.kt` 后 248 行、`IsolatedGuestServiceHost.kt` 拆出 `AndroidIsolatedGuestRuntimeFactory.kt` 后 172 行）、0 处 `SDK_INT < 35`、`app-debug.apk` 与 `app-releaseVerify.apk` 全部 8 个 `.so` 16KB 对齐且 0 `libbytehook.so`。
+- **新增单元测试**：`IsolatedSlotPoolAndRoutingTest`、`IsolatedGuestServiceHostTest`、`ApplicationProcessRouterTest`（含 `ProcessRole.IsolatedSlot`）全部通过。
+- **真机主流应用与 Xposed 回归**：
+  - **Pixel 10 Pro XL (Android 17, Wi-Fi ADB)**：
+    - `releaseVerify`（R8）：酷安 + `CoolapkAdBlock`（`coverage=2/2`、`installed feed hooks total=2`）、`SampleGuest`（`HOOKED_BY_TEMPLATE_SDK_102` + `REMOTE_CP_OK`）、**SAF 独立导入 `SampleGuest`（宿主机已卸载，透明降级路径验证通过且 `HOOKED_BY_TEMPLATE_SDK_102` + `REMOTE_CP_OK` 全绿）**、B 站（首页推荐流，0 `SIGTRAP`）、微信（`:push` 双存活）、支付宝（登录主页，0 崩溃）、京东（`loadedModules=0` 零模块插件加载直达首页）全部通过；
+    - `Debug`：酷安 + `CoolapkAdBlock`（DexKit 全生效）、`SampleGuest`（`HOOKED_BY_TEMPLATE_SDK_102` + `REMOTE_CP_OK`）全部通过。
+  - **Xiaomi 2410DPN6CC (Android 16, HyperOS)**：
+    - `releaseVerify`（R8）：导入并冷启 B 站（`tv.danmaku.bili` + `:download` 双进程，进入首页推荐流，0 `SIGTRAP`）。

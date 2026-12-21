@@ -20,7 +20,7 @@ import javax.inject.Inject
 object ApplicationProcessRouter {
     fun onAttachBaseContext(processName: String?, hostPackageName: String, exemptHiddenApis: () -> Unit): ProcessRole {
         val role = ProcessRole.resolve(processName, hostPackageName)
-        if (role is ProcessRole.GuestSlot) {
+        if (role is ProcessRole.GuestSlot || role is ProcessRole.IsolatedSlot) {
             exemptHiddenApis()
         }
         return role
@@ -30,6 +30,7 @@ object ApplicationProcessRouter {
         when (role) {
             ProcessRole.HostMain -> onHostMain()
             is ProcessRole.GuestSlot -> onGuestSlot(role.slotIndex)
+            is ProcessRole.IsolatedSlot -> Unit
             is ProcessRole.Auxiliary -> Unit
         }
     }

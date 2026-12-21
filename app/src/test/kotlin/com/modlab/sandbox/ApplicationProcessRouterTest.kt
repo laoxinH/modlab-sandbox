@@ -52,4 +52,31 @@ class ApplicationProcessRouterTest {
         assertFalse(hostCreated)
         assertEquals(7, guestSlot)
     }
+
+    @Test
+    fun `isolated slot process exempts hidden APIs and skips both host and normal guest slot init`() {
+        var hiddenApiCalled = false
+        var hostCreated = false
+        var guestSlot: Int? = null
+
+        val role = ApplicationProcessRouter.onAttachBaseContext(
+            processName = "com.modlab.sandbox:iso2",
+            hostPackageName = "com.modlab.sandbox",
+            exemptHiddenApis = { hiddenApiCalled = true },
+        )
+        ApplicationProcessRouter.onCreate(
+            role = role,
+            onHostMain = { hostCreated = true },
+            onGuestSlot = { guestSlot = it },
+        )
+
+        assertEquals(ProcessRole.IsolatedSlot(2), role)
+        assertTrue(hiddenApiCalled)
+        assertFalse(hostCreated)
+        assertEquals(null, guestSlot)
+        assertEquals(
+            ProcessRole.IsolatedSlot(1),
+            ProcessRole.resolve("com.modlab.sandbox:iso1:inst0", "com.modlab.sandbox"),
+        )
+    }
 }

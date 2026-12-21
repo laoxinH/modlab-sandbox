@@ -10,6 +10,9 @@ object StubComponentNames {
     const val SLOT_COUNT = 16
     const val MIN_SLOT_INDEX = 0
     const val MAX_SLOT_INDEX = SLOT_COUNT - 1
+    const val ISOLATED_SLOT_COUNT = 4
+    const val MIN_ISOLATED_SLOT_INDEX = 0
+    const val MAX_ISOLATED_SLOT_INDEX = ISOLATED_SLOT_COUNT - 1
 
     /**
      * Extra component identities per process slot. Lane 0 keeps the legacy nested classes
@@ -25,6 +28,7 @@ object StubComponentNames {
     private const val LANE_LANDSCAPE_PREFIX = "$STUB_PACKAGE.StubLaneLandscapeActivityP"
     private const val LANE_TRANSLUCENT_PREFIX = "$STUB_PACKAGE.StubLaneTranslucentActivityP"
     private const val SERVICE_PREFIX = "$STUB_PACKAGE.StubService\$P"
+    internal const val ISOLATED_SERVICE_PREFIX = "$STUB_PACKAGE.StubIsolatedService\$I"
     private const val JOB_SERVICE_PREFIX = "$STUB_PACKAGE.StubJobService\$P"
     private const val PROVIDER_PREFIX = "$STUB_PACKAGE.StubContentProvider\$P"
     private const val AUTHORITY_MARKER = ".sandbox.stub.p"
@@ -126,6 +130,23 @@ fun StubComponentNames.parseActivityLaneFromClassName(className: String?): Int? 
     if (className.isNullOrBlank()) return null
     return parseLanePair(className)?.second
         ?: 0.takeIf { StubComponentNames.LEGACY_ACTIVITY_PREFIXES.any { className.startsWith(it) } }
+}
+
+fun StubComponentNames.isValidIsolatedSlotIndex(slotIndex: Int): Boolean =
+    slotIndex in StubComponentNames.MIN_ISOLATED_SLOT_INDEX..StubComponentNames.MAX_ISOLATED_SLOT_INDEX
+
+fun StubComponentNames.isolatedProcessSuffix(slotIndex: Int): String = ":iso$slotIndex"
+
+fun StubComponentNames.fullIsolatedProcessName(hostPackageName: String, slotIndex: Int): String =
+    "$hostPackageName${isolatedProcessSuffix(slotIndex)}"
+
+fun StubComponentNames.stubIsolatedServiceClassName(slotIndex: Int): String =
+    "${StubComponentNames.ISOLATED_SERVICE_PREFIX}$slotIndex"
+
+fun StubComponentNames.parseIsolatedSlotIndexFromClassName(className: String?): Int? {
+    if (className.isNullOrBlank() || !className.startsWith(StubComponentNames.ISOLATED_SERVICE_PREFIX)) return null
+    val raw = className.removePrefix(StubComponentNames.ISOLATED_SERVICE_PREFIX)
+    return raw.toIntOrNull()?.takeIf { isValidIsolatedSlotIndex(it) && raw == it.toString() }
 }
 
 private fun formatActivityClassName(legacyPrefix: String, lanePrefix: String, slotIndex: Int, laneIndex: Int): String =

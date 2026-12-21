@@ -19,6 +19,9 @@ abstract class GenerateStubManifestTask : DefaultTask() {
     @get:Input
     abstract val laneCount: Property<Int>
 
+    @get:Input
+    abstract val isolatedSlotCount: Property<Int>
+
     @get:OutputFile
     abstract val outputManifest: RegularFileProperty
 
@@ -29,18 +32,19 @@ abstract class GenerateStubManifestTask : DefaultTask() {
     fun generate() {
         val slots = slotCount.get()
         val lanes = laneCount.get().coerceAtLeast(1)
+        val isolatedSlots = isolatedSlotCount.get().coerceAtLeast(0)
         val configChanges =
             "mcc|mnc|locale|touchscreen|keyboard|keyboardHidden|navigation|orientation|" +
                 "screenLayout|uiMode|screenSize|smallestScreenSize|fontScale|layoutDirection|density|colorMode"
         val manifestFile = outputManifest.get().asFile
         manifestFile.parentFile.mkdirs()
-        manifestFile.writeText(buildManifest(slots, lanes, configChanges), Charsets.UTF_8)
+        manifestFile.writeText(buildManifest(slots, lanes, isolatedSlots, configChanges), Charsets.UTF_8)
         val sourceFile = outputSources.get().asFile
         sourceFile.parentFile.mkdirs()
         sourceFile.writeText(buildLaneSources(slots, lanes), Charsets.UTF_8)
     }
 
-    private fun buildManifest(slots: Int, lanes: Int, configChanges: String): String = buildString {
+    private fun buildManifest(slots: Int, lanes: Int, isolatedSlots: Int, configChanges: String): String = buildString {
         appendLine("""<?xml version="1.0" encoding="utf-8"?>""")
         appendLine("""<manifest xmlns:android="http://schemas.android.com/apk/res/android">""")
         appendLine("    <application>")
@@ -123,6 +127,19 @@ abstract class GenerateStubManifestTask : DefaultTask() {
                     """android:exported="false" android:process="$proc" />""",
             )
         }
+        if (isolatedSlots > 0) {
+            appendLine(
+                "        <!-- Auto-generated $isolatedSlots real isolatedProcess slots (I0..I${isolatedSlots - 1}) " +
+                    "by StubManifestGeneratorPlugin -->",
+            )
+            for (isoSlot in 0 until isolatedSlots) {
+                appendLine(
+                    """        <service android:name="com.modlab.sandbox.engine.sandbox.stub.StubIsolatedService${'$'}I$isoSlot" """ +
+                        """android:exported="false" android:isolatedProcess="true" """ +
+                        """android:process=":iso$isoSlot" />""",
+                )
+            }
+        }
         appendLine("    </application>")
         appendLine("</manifest>")
     }
@@ -180,6 +197,7 @@ class StubManifestGeneratorPlugin : Plugin<Project> {
             val genTask = tasks.register<GenerateStubManifestTask>("generateStubManifest") {
                 slotCount.set(ProjectConfig.STUB_SLOT_COUNT)
                 laneCount.set(ProjectConfig.STUB_LANE_COUNT)
+                isolatedSlotCount.set(ProjectConfig.ISOLATED_SLOT_COUNT)
                 outputManifest.set(generatedFile)
                 outputSources.set(generatedSources)
             }

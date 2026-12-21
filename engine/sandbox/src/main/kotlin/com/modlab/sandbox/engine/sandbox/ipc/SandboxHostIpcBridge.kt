@@ -386,17 +386,16 @@ class SandboxHostIpcBridge(
         packageName: String,
         processName: String,
         userId: Int,
-    ): AppResult<ComponentSlotResolutionPayload> = extension.handleResolveComponentSlot(
-        packageName = packageName,
-        processName = processName,
-        userId = userId,
-    )
+        isolated: Boolean = false,
+    ): AppResult<ComponentSlotResolutionPayload> =
+        extension.handleResolveComponentSlot(packageName, processName, userId, isolated)
 
     suspend fun handleResolveComponentSlotJson(
         packageName: String,
         processName: String,
         userId: Int,
-    ): AppResult<String> = extension.handleResolveComponentSlotJson(packageName, processName, userId)
+        isolated: Boolean = false,
+    ): AppResult<String> = extension.handleResolveComponentSlotJson(packageName, processName, userId, isolated)
 
     fun handleGetXposedServiceBinder(modulePackage: String): AppResult<IBinder> =
         xposedServiceRegistry.getOrCreateServiceBinder(modulePackage)

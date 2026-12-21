@@ -121,6 +121,9 @@ class ActivityManagerProxy(
             applyIntentDelegate(invocation.args, effectiveMethodName, delegate, requiresForeground)
         if (anyIntentRewrittenByDelegate) {
             IsolatedServiceBindingSanitizer.clearInstanceNameForVirtualStub(invocation.method, invocation.args)
+            if (requiresForeground && hasIsolatedStubIntent(invocation.args)) {
+                clearRequiresForeground(invocation)
+            }
         } else if (invocation.method.name.startsWith("bind")) {
             ExternalServiceConnectionSupport.wrapExternalServiceConnection(
                 args = invocation.args,
@@ -190,23 +193,45 @@ class ActivityManagerProxy(
     }
 
     private fun markForegroundRequirement(intent: Intent, requiresForeground: Boolean) {
-        if (requiresForeground && intent.component?.packageName == binderContext.hostPackageName) {
+        if (requiresForeground &&
+            !isIsolatedStubIntent(intent) &&
+            intent.component?.packageName == binderContext.hostPackageName
+        ) {
             intent.putExtra(EXTRA_SERVICE_REQUIRE_FOREGROUND, true)
         }
     }
 
+    private fun isIsolatedStubIntent(intent: Intent): Boolean =
+        intent.component?.className?.contains(ISOLATED_STUB_CLASS_MARKER) == true
+
+    private fun hasIsolatedStubIntent(args: Array<Any?>): Boolean = args.any { arg ->
+        arg is Intent && isIsolatedStubIntent(arg)
+    }
+
     /**
      * `IActivityManager.startService()` carries a `requireForeground` boolean for
-     * `Context.startForegroundService()`. The virtual stub host service must satisfy the
-     * 5-second `Service.startForeground()` contract even when the guest only does work in its
-     * own `Service.onCreate()`/`onStartCommand()`, or Android reports a foreground-service ANR.
+     * `Context.startForegroundService()`. Normal stub services (`StubService$PN`) satisfy the
+     * 5-second `startForeground()` contract via `StubServiceForegroundNotifier`, whereas genuine
+     * `android:isolatedProcess="true"` stubs (`StubIsolatedService$I<k>`) cannot promote to
+     * foreground services in Android and must downgrade `requireForeground` to `false`.
      */
     private fun resolveRequiresForeground(invocation: InvocationContext): Boolean {
-        if (invocation.method.name != "startService") return false
-        val booleanIndex = invocation.method.parameterTypes.indexOfFirst { type ->
+        val booleanIndex = findStartServiceRequireForegroundIndex(invocation)
+        return booleanIndex >= 0 && invocation.args.getOrNull(booleanIndex) == true
+    }
+
+    private fun clearRequiresForeground(invocation: InvocationContext) {
+        val booleanIndex = findStartServiceRequireForegroundIndex(invocation)
+        if (booleanIndex >= 0) {
+            invocation.args[booleanIndex] = false
+        }
+    }
+
+    private fun findStartServiceRequireForegroundIndex(invocation: InvocationContext): Int {
+        if (invocation.method.name != "startService") return -1
+        return invocation.method.parameterTypes.indexOfFirst { type ->
             type == Boolean::class.javaPrimitiveType || type == java.lang.Boolean::class.java
         }
-        return booleanIndex >= 0 && invocation.args.getOrNull(booleanIndex) == true
     }
 
     private fun resolveIntentDispatchMethodName(methodName: String, args: Array<Any?>): String {
@@ -374,6 +399,7 @@ class ActivityManagerProxy(
 
     companion object {
         const val EXTRA_SERVICE_REQUIRE_FOREGROUND = "com.modlab.sandbox.extra.SERVICE_REQUIRE_FOREGROUND"
+        private const val ISOLATED_STUB_CLASS_MARKER = ".StubIsolatedService\$I"
         private const val STUB_PROVIDER_SUFFIX_PREFIX = "p"
         const val SERVICE_NAME = "activity"
         const val METHOD_INTENT_SENDER_BROADCAST = "getIntentSender:broadcast"

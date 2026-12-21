@@ -38,6 +38,7 @@ interface GuestControlChannel {
         packageName: String,
         processName: String,
         userId: Int,
+        isolated: Boolean = false,
     ): AppResult<ComponentSlotResolutionPayload> = AppResult.Failure(
         EngineError.Binder(
             serviceName = "SandboxIpcProvider",
@@ -151,12 +152,14 @@ class AndroidGuestIpcClient(
         packageName: String,
         processName: String,
         userId: Int,
+        isolated: Boolean,
     ): AppResult<ComponentSlotResolutionPayload> = callForDecodedJson(
         method = SandboxIpcContract.METHOD_RESOLVE_COMPONENT_SLOT,
         extras = Bundle().apply {
             putString(SandboxIpcContract.KEY_PACKAGE_NAME, packageName)
             putString(SandboxIpcContract.KEY_PROCESS_NAME, processName)
             putInt(SandboxIpcContract.KEY_USER_ID, userId)
+            if (isolated) putBoolean(SandboxIpcContract.KEY_ISOLATED_PROCESS, true)
         },
         errorDescription = "Failed to resolve component slot for $packageName ($processName)",
         defaultRemoteError = "Remote slot resolution error",

@@ -125,10 +125,11 @@ class SandboxIpcProvider : ContentProvider() {
         val processName = extras?.getString(SandboxIpcContract.KEY_PROCESS_NAME).orEmpty()
         val userId = extras?.getInt(SandboxIpcContract.KEY_USER_ID, VirtualApp.DEFAULT_USER_ID)
             ?: VirtualApp.DEFAULT_USER_ID
+        val isolated = extras?.getBoolean(SandboxIpcContract.KEY_ISOLATED_PROCESS, false) ?: false
         if (pkg.isBlank()) {
             return errorBundle(CODE_INVALID_ARGS, "Missing package_name in resolve_component_slot IPC call")
         }
-        val result = runBlocking { bridge.handleResolveComponentSlotJson(pkg, processName, userId) }
+        val result = runBlocking { bridge.handleResolveComponentSlotJson(pkg, processName, userId, isolated) }
         return when (result) {
             is AppResult.Success -> okPayloadBundle(result.data, SandboxIpcContract.METHOD_RESOLVE_COMPONENT_SLOT)
             is AppResult.Failure -> errorBundle(result.error.code, result.error.message)

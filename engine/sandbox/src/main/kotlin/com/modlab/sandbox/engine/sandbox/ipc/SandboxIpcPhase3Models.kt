@@ -38,4 +38,5 @@ data class ComponentSlotResolutionPayload(
     val processName: String,
     val stubProviderAuthority: String,
     val reused: Boolean = false,
+    val isIsolatedSlot: Boolean = false,
 )

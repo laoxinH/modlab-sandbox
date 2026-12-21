@@ -194,8 +194,21 @@ internal class SandboxHostIpcExtension(
         packageName: String,
         processName: String,
         userId: Int,
+        isolated: Boolean = false,
     ): AppResult<ComponentSlotResolutionPayload> {
         val normalizedProcess = ProcessSlotPool.normalizeProcessName(packageName, processName)
+        return if (isolated) {
+            resolveRealIsolatedSlot(packageName, normalizedProcess, userId)
+        } else {
+            resolveStandardComponentSlot(packageName, normalizedProcess, userId)
+        }
+    }
+
+    private suspend fun resolveStandardComponentSlot(
+        packageName: String,
+        normalizedProcess: String,
+        userId: Int,
+    ): AppResult<ComponentSlotResolutionPayload> {
         val allocationResult = coreCoordinator.acquireComponentSlot(
             packageName = packageName,
             processName = normalizedProcess,
@@ -245,11 +258,41 @@ internal class SandboxHostIpcExtension(
         )
     }
 
+    private fun resolveRealIsolatedSlot(
+        packageName: String,
+        normalizedProcess: String,
+        userId: Int,
+    ): AppResult<ComponentSlotResolutionPayload> {
+        val result = coreCoordinator.acquireIsolatedComponentSlot(packageName, normalizedProcess, userId)
+        if (result is AppResult.Failure) return result
+        val allocation = (result as AppResult.Success).data
+        logger.i(
+            TAG,
+            "Resolved genuine isolated process slot",
+            mapOf(
+                "packageName" to packageName,
+                "processName" to allocation.processName,
+                "isoSlot" to allocation.slotIndex.toString(),
+                "reused" to allocation.reused.toString(),
+            ),
+        )
+        return AppResult.Success(
+            ComponentSlotResolutionPayload(
+                slotIndex = allocation.slotIndex,
+                processName = allocation.processName,
+                stubProviderAuthority = "",
+                reused = allocation.reused,
+                isIsolatedSlot = true,
+            ),
+        )
+    }
+
     suspend fun handleResolveComponentSlotJson(
         packageName: String,
         processName: String,
         userId: Int,
-    ): AppResult<String> = when (val res = handleResolveComponentSlot(packageName, processName, userId)) {
+        isolated: Boolean = false,
+    ): AppResult<String> = when (val res = handleResolveComponentSlot(packageName, processName, userId, isolated)) {
         is AppResult.Failure -> res
         is AppResult.Success -> AppResult.Success(json.encodeToString(res.data))
     }
