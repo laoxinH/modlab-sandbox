@@ -84,6 +84,7 @@ object StealthProcRuleBuilder {
         val hostPathRewrites = buildHostPathRewrites(
             hostPackageName = hostPackageName,
             guestStandardDataDir = guestStandardDataDir,
+            guestStandardDeDataDir = guestStandardDeDataDir,
             hostSourceDir = hostSourceDir,
             guestSourceDir = guestSourceDir,
             hostNativeLibDir = hostNativeLibDir,
@@ -102,7 +103,11 @@ object StealthProcRuleBuilder {
         // reference the guest APK. Attributing the host engine APK fd to the guest APK path
         // creates a false match backed by the wrong certificate, so host install paths stay
         // out of readlink and only host data-dir fds are relocated.
-        val hostDataReadlinkRewrites = buildHostDataDirRewrites(hostPackageName, guestStandardDataDir)
+        val hostDataReadlinkRewrites = buildHostDataDirRewrites(
+            hostPackageName = hostPackageName,
+            guestStandardDataDir = guestStandardDataDir,
+            guestStandardDeDataDir = guestStandardDeDataDir,
+        )
 
         val baseReadlinkRewrites = listOf(
             dataDir to guestStandardDataDir,
@@ -138,15 +143,18 @@ object StealthProcRuleBuilder {
     private fun buildHostDataDirRewrites(
         hostPackageName: String,
         guestStandardDataDir: String,
+        guestStandardDeDataDir: String,
     ): List<Pair<String, String>> = buildList {
         if (hostPackageName.isBlank()) return@buildList
         add("/data/user/0/$hostPackageName" to guestStandardDataDir)
         add("/data/data/$hostPackageName" to guestStandardDataDir)
+        add("/data/user_de/0/$hostPackageName" to guestStandardDeDataDir)
     }
 
     private fun buildHostPathRewrites(
         hostPackageName: String,
         guestStandardDataDir: String,
+        guestStandardDeDataDir: String,
         hostSourceDir: String,
         guestSourceDir: String,
         hostNativeLibDir: String,
@@ -154,10 +162,12 @@ object StealthProcRuleBuilder {
     ): List<Pair<String, String>> = buildList {
         val hostDataDir = if (hostPackageName.isNotBlank()) "/data/user/0/$hostPackageName" else ""
         val legacyHostDataDir = if (hostPackageName.isNotBlank()) "/data/data/$hostPackageName" else ""
+        val hostDeDataDir = if (hostPackageName.isNotBlank()) "/data/user_de/0/$hostPackageName" else ""
         if (hostSourceDir.isNotBlank() && guestSourceDir.isNotBlank()) add(hostSourceDir to guestSourceDir)
         if (hostNativeLibDir.isNotBlank() && guestNativeLibDir.isNotBlank()) add(hostNativeLibDir to guestNativeLibDir)
         if (hostDataDir.isNotBlank()) add(hostDataDir to guestStandardDataDir)
         if (legacyHostDataDir.isNotBlank()) add(legacyHostDataDir to guestStandardDataDir)
+        if (hostDeDataDir.isNotBlank()) add(hostDeDataDir to guestStandardDeDataDir)
     }
 
     /**

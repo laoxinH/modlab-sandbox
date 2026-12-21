@@ -92,6 +92,7 @@ class StealthProcRuleBuilderTest {
                 "$expectedDataAliasRoot/users/0/data/$guest" to "/data/user/0/$guest",
                 "/data/user/0/com.modlab.sandbox" to "/data/user/0/$guest",
                 "/data/data/com.modlab.sandbox" to "/data/user/0/$guest",
+                "/data/user_de/0/com.modlab.sandbox" to "/data/user_de/0/$guest",
             ),
             spec.pathRewrites,
         )
@@ -113,6 +114,7 @@ class StealthProcRuleBuilderTest {
                 "$expectedDataAliasRoot/users/0/lib/arm64-v8a/$guest" to "$expectedVirtual/lib/arm64",
                 "/data/user/0/com.modlab.sandbox" to "/data/user/0/$guest",
                 "/data/data/com.modlab.sandbox" to "/data/user/0/$guest",
+                "/data/user_de/0/com.modlab.sandbox" to "/data/user_de/0/$guest",
             ),
             spec.reverseReadlinkRewrites,
         )

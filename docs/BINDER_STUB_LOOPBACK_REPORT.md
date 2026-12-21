@@ -197,17 +197,30 @@
   - `GuestPkgInstaller` 创建虚拟会话 `sessionId=1073741824` 并通过 `PI_SESSION_COMMITTED` 拉起沙盒安装器（`v2.0.0 → v3.0.0`）；
   - 冷启日志输出：`hostVersionCode=1 ... sandboxVersionCode=3`，沙盒内运行 **`v3.0.0 (3)`**，宿主机仍为 `v1.0.0 (1)`，数据与 Xposed API 102 Hook 全部保持完好。
 
-### 7.3 Hunter 剩余非硬件边界实证与清零收口
-1. **`Hunter Find Unknown Exec Item From Mian` 4×4KB 缺页根因实证与清零**：
+### 7.3 Hunter 剩余非硬件边界实证、全量 6 项高风险逐条核验与收口
+1. **`Hunter Find Unknown Exec Item From Mian` 4×4KB 缺页根因实证与清零 + `user_de` 映射补齐**：
    - 在 Pixel（Android 17）展开该项获取 PID `9779` 的 4 个 4KB 地址并与真实 `su -c cat /proc/9779/maps` 交叉比对：
      - `0x4c363000–0x4c364000`、`0x4c3ea000–0x4c3eb000` → `4c363000-4c3eb000 rw-p 00000000 00:00 0 [anon:dalvik-/data/user/0/com.modlab.sandbox/cache/oat_primary/arm64/base.art]`
      - `0x6ceaa89000–0x6ceaa8a000`、`0x6ceab13000–0x6ceab14000` → `6ceaa48000-6ceab14000 r--p 00000000 fe:43 377766 /data/data/com.modlab.sandbox/code_cache/b_37_f8dde71a419a2424.dex`
    - 结论：**全部 4 块缺页均非 `libmodlab_io.so` 自身代码页**，而是 `IsHostArtOrDexArtifact` 在 `maps`/`smaps` 中直接删行造成的 VMA 页洞。
-   - **修复方案**：在 `proc_vfd_table.h/.cpp` 抽取共享无锁函数 `AnonymizeMapsHeaderLine`，在 `proc_content_filter.cpp`（PLT）与 `seccomp_proc_filter.cpp`（seccomp）中将宿主 ART/DEX/`code_cache` 映射行匿名规范化为标准 `<start>-<end> <perms> 00000000 00:00 0`（不删行、不暴露宿主路径与 `.dex/.odex/.art`）。
-   - **复测结果**：`proc_stealth_vfd_test` arm64-v8a 实机 `ALL PASSED`；Pixel Hunter 完整扫描（117 项，`Main 81 · ISO 17 · TWIN 19`）中 **`Hunter Find Unknown Exec Item From Mian` 彻底清零（0）**，`DEX/ART Artifact Integrity Mismatch` 保持 **0**。
-2. **收窄 `:iso0..:iso3`（`ProcessRole.IsolatedSlot`）Hidden API 豁免范围**：
+   - **修复方案**：
+     - 在 `proc_vfd_table.h/.cpp` 抽取共享无锁函数 `AnonymizeMapsHeaderLine`，在 `proc_content_filter.cpp`（PLT）与 `seccomp_proc_filter.cpp`（seccomp）中将宿主 ART/DEX/`code_cache` 映射行匿名规范化为标准 `<start>-<end> <perms> 00000000 00:00 0`（不删行、不暴露宿主路径与 `.dex/.odex/.art`）。在真机 `/proc/<p0_pid>/maps` 逐行核验：全部 6 条命中行均为 `rw-p` / `r--p` 非可执行段，**0 条 `r-xp` 段被匿名化**。
+     - 同步审计 `/proc/<p0_pid>/maps` 时发现宿主 `/data/user_de/0/<hostPkg>/cache/com.android.opengl.shaders_cache.multifile/*`（40+ 映射行）因 `StealthProcRuleBuilder.kt` 此前仅改写 `/data/user/0` 与 `/data/data` 而被 `hideTokens` 误删；已在 `StealthProcRuleBuilder.kt` 补齐 `/data/user_de/0/<hostPkg> → /data/user_de/0/<guestPkg>` 改写规则并补充单测。
+2. **Pixel Hunter 完整扫描「检测完成 · 102 项」全部 6 项高风险逐条核实（`Main 81 · ISO 10 · TWIN 11`，`高风险 6 · 未评估 3 · 不可用 0 · 超时 0`）**：
+   - 在 Pixel（Android 17，`releaseVerify`）等待 Hunter 完整运行至「检测完成」，单屏截获并展开全部 6 项高风险明细如下（注：此前无代理网络环境下 `attestation_rev` 等待 Google CRL 超时会触发 Hunter `tee_check_thread` 发出 `SIGRTMIN/34` 自杀退出，在原生非沙盒 Hunter 对照组中完全一致，开启设备代理后顺畅完测）：
+
+| # | 准确标题 | 实测展开详情 | 归因定性 |
+|---|---|---|---|
+| 1–3 | `☹️ Kernel Runtime Consistency Incomplete` ×3 | Main / ISO / TWIN 各自无法通过 `uname proc` 读取内核版本（对应 `未评估 3`） | **Android 17 SELinux 系统原生限制**（原生直启同样触发） |
+| 4 | `☹️ Network Trust Local Risk Signal` ×1 | `ConnectivityManager default proxy is set: [127.24.163.100] 38865`、`Active network has VPN transport: 113`、`VPN/proxy-like network interface is up: if=tun0` | **测试机开启代理/VPN 环境信号**（关闭代理后消失，高风险严格归为 5 项） |
+| 5 | `😠 HunterCheckApkSignError` ×1 | `TEE certificate digest does not match trusted signing identity -> Package info 1/1: com.modlab.sandbox (version code 110), Certificate sha256 digest 1/1: f9cfddb7...` | **硬件 TEE / KeyMint 物理硬边界** |
+| 6 | `😠 Attestation Binding Integrity Broken` ×1 | `ATTESTATION BINDING STRONG HIT (1) !!!! AttestationApplicationId mismatch; attestation.chainTrust=FAILED, attestation.securityLevel=StrongBox, attestation.applicationId.actual=com.modlab.sandbox (version code 110), match=false` | **硬件 StrongBox / TEE 物理硬边界** |
+
+   - **结论**：**`Hunter Find Unknown Exec Item From Mian` 确认彻底归零（0）**；`find system server hook`、`InMemoryDexClassLoader Load List`、`DEX/ART Artifact Integrity Mismatch`、`readlinkat异常`、`ZhenxiServer onBind Check Error`、`SELinux Runtime Isolation Violation (iso)`、`check selinux env find mark` 全部保持 **0**；**容器/沙盒/Hook/maps/DEX/ISO 维度高风险项已全部清零（0 项）**，扣除设备代理项后剩余 5 项均为硬件 StrongBox/TEE（2 项）与 Android 17 SELinux（3 项）基线。
+3. **收窄 `:iso0..:iso3`（`ProcessRole.IsolatedSlot`）Hidden API 豁免范围（预防性最小权限收窄）**：
    - `ModLabApplication.kt` 中 `ApplicationProcessRouter` 将 `ProcessRole.IsolatedSlot` 从全局 `HiddenApiBridge.exemptAll()` 改为 6 个最小精确类前缀白名单（`ActivityThread`、`Application`、`Service`、`ContextWrapper`、`AssetManager`、`Process`），同时保持 `:p0..:p15` 常规槽位全量豁免以完整兼容客体与 Xposed 模块。
-   - **复测结果**：`:iso0` / `:iso1` 功能正常且实测拒绝未豁免的 `VMRuntime.setHiddenApiExemptions`，Hunter 中 `:iso0` 的 `Android 9.0 Hidden API has been enabled` 清零（仅剩常规槽位）。
-3. **最终门禁与回归**：
+   - **说明与复测结果**：Hunter 中原有的 2 条信息性中性项 `😐 Android 9.0 Hidden API has been enabled` 来自 `Main`（`hunter_main_process`）与 `TWIN`（`hunter_server_twin`）常规槽位，本次对 `:iso0..:iso3` 的收窄属于**预防性最小权限加固**；真机实测 `:iso0` / `:iso1` 功能正常且 ART 拒绝未豁免的 `VMRuntime.setHiddenApiExemptions`，有效避免隔离槽位暴露全局 Hidden API 豁免。
+4. **最终门禁与回归**：
    - `./gradlew spotlessApply verifyAll :app:assembleDebug :app:assembleReleaseVerify` 全绿；全仓 0 个 Kotlin `src/main` > 450 行、0 个 C++ > 400 行、0 处 `SDK_INT < 35`、全部 8 个 `.so` `0x4000` 16KB 页对齐且 0 `libbytehook.so`；
-   - Pixel（`releaseVerify`）：酷安 + `CoolapkAdBlock`（DexKit 生效，0 崩溃）、`SampleGuest`（v1→v2→v3 双路径更新 + API 102 Hook）；Xiaomi（Android 16 `releaseVerify`）：B 站冷启直达首页，0 `SIGTRAP`。
+   - 清理仓库根目录误建的未追踪目录 `PowerShell 7.7.0/` 与 `null/`，保留 `tmp/`、`tools/`、`research/`；
+   - Pixel（`releaseVerify`）：Hunter 102 项全检完成（0 项容器高危）、酷安 + `CoolapkAdBlock`（DexKit 生效，0 崩溃）、`SampleGuest`（v1→v2→v3 双路径更新 + API 102 Hook）；Xiaomi（Android 16 `releaseVerify`）：B 站冷启直达首页，0 `SIGTRAP`。
