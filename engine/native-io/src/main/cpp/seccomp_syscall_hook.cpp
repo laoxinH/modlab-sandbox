@@ -228,68 +228,74 @@ void HandlePathAtSyscallAsyncSafe(
     regs[0] = static_cast<std::uint64_t>(rc);
 }
 
-void DispatchSeccompSigsys(siginfo_t* info, void* ucontext) noexcept {
+bool IsOwnedTrapSyscall(long nr, bool trap_isolated_uid) noexcept {
+    switch (nr) {
+        case __NR_openat:
+        case __NR_openat2:
+        case __NR_faccessat:
+        case __NR_faccessat2:
+        case __NR_newfstatat:
+        case __NR_readlinkat:
+        case __NR_statx:
+            return true;
+        case __NR_getuid:
+        case __NR_geteuid:
+        case __NR_getresuid:
+            return trap_isolated_uid;
+        default:
+            return false;
+    }
+}
+
+bool DispatchSeccompSigsys(siginfo_t* info, void* ucontext) noexcept {
+    const long nr = static_cast<long>(info->si_syscall);
+    const SeccompFlatSnapshot* snap = LoadSeccompSnapshotAsyncSafe();
+    if (!IsOwnedTrapSyscall(nr, snap != nullptr && snap->isolated_uid > 0)) {
+        return false;
+    }
     auto* uc = static_cast<ucontext_t*>(ucontext);
     std::uint64_t* regs = reinterpret_cast<std::uint64_t*>(uc->uc_mcontext.regs);
-    const long nr = static_cast<long>(info->si_syscall);
     SuccessErrnoGuard errno_guard;
     g_trap_count.fetch_add(1, std::memory_order_relaxed);
-
-    const SeccompFlatSnapshot* snap = LoadSeccompSnapshotAsyncSafe();
     if (snap == nullptr) {
         regs[0] = static_cast<std::uint64_t>(modlab_raw_syscall6(
             nr, static_cast<long>(regs[0]), static_cast<long>(regs[1]), static_cast<long>(regs[2]),
             static_cast<long>(regs[3]), static_cast<long>(regs[4]), static_cast<long>(regs[5])));
         errno_guard.MarkSuccess(static_cast<long>(regs[0]) >= 0);
-        return;
+        return true;
     }
 
     switch (nr) {
-        case __NR_openat:
-            HandleOpenatAsyncSafe(*snap, regs);
-            break;
-        case __NR_readlinkat:
-            HandleReadlinkatAsyncSafe(*snap, regs);
-            break;
+        case __NR_openat: HandleOpenatAsyncSafe(*snap, regs); break;
+        case __NR_readlinkat: HandleReadlinkatAsyncSafe(*snap, regs); break;
         case __NR_openat2:
         case __NR_faccessat:
         case __NR_faccessat2:
         case __NR_newfstatat:
-        case __NR_statx:
-            HandlePathAtSyscallAsyncSafe(*snap, nr, regs);
-            break;
+        case __NR_statx: HandlePathAtSyscallAsyncSafe(*snap, nr, regs); break;
         case __NR_getuid:
         case __NR_geteuid:
-            regs[0] = snap->isolated_uid > 0 ? static_cast<std::uint64_t>(snap->isolated_uid)
-                : static_cast<std::uint64_t>(modlab_raw_syscall6(nr, 0, 0, 0, 0, 0, 0));
+            regs[0] = static_cast<std::uint64_t>(snap->isolated_uid);
             break;
-        case __NR_getresuid:
-            if (snap->isolated_uid > 0) {
-                const auto v = static_cast<uid_t>(snap->isolated_uid);
-                if (regs[0] != 0) *reinterpret_cast<uid_t*>(regs[0]) = v;
-                if (regs[1] != 0) *reinterpret_cast<uid_t*>(regs[1]) = v;
-                if (regs[2] != 0) *reinterpret_cast<uid_t*>(regs[2]) = v;
-                regs[0] = 0;
-            } else {
-                regs[0] = static_cast<std::uint64_t>(modlab_raw_syscall6(
-                    nr, static_cast<long>(regs[0]), static_cast<long>(regs[1]), static_cast<long>(regs[2]), 0, 0, 0));
-            }
+        case __NR_getresuid: {
+            const auto v = static_cast<uid_t>(snap->isolated_uid);
+            if (regs[0] != 0) *reinterpret_cast<uid_t*>(regs[0]) = v;
+            if (regs[1] != 0) *reinterpret_cast<uid_t*>(regs[1]) = v;
+            if (regs[2] != 0) *reinterpret_cast<uid_t*>(regs[2]) = v;
+            regs[0] = 0;
             break;
-        default:
-            regs[0] = static_cast<std::uint64_t>(modlab_raw_syscall6(
-                nr, static_cast<long>(regs[0]), static_cast<long>(regs[1]), static_cast<long>(regs[2]),
-                static_cast<long>(regs[3]), static_cast<long>(regs[4]), static_cast<long>(regs[5])));
-            break;
+        }
+        default: return false;
     }
     errno_guard.MarkSuccess(static_cast<long>(regs[0]) >= 0);
+    return true;
 }
 
 bool SigsysSpecialHandler(int /*sig*/, siginfo_t* info, void* ucontext) noexcept {
     if (info == nullptr || ucontext == nullptr || info->si_code != SYS_SECCOMP) {
         return false;
     }
-    DispatchSeccompSigsys(info, ucontext);
-    return true;
+    return DispatchSeccompSigsys(info, ucontext);
 }
 
 void SigsysHandler(int sig, siginfo_t* info, void* ucontext) noexcept {

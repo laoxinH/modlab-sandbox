@@ -2,19 +2,101 @@ package com.modlab.sandbox.engine.stealth.path
 
 import com.modlab.sandbox.core.model.StealthPolicy
 import com.modlab.sandbox.core.model.VirtualApp
+import java.io.File
 
 /**
- * Pure-JVM deterministic calculator for spoofed Android `/data/app` guest code paths.
+ * Single-source-of-truth code paths exposed consistently across `PackageManager`, `LoadedApk`,
+ * `/proc/self/maps`, `readlink`, and Native IO rules.
+ */
+data class VisibleCodePaths(
+    val appDir: String,
+    val baseApkPath: String,
+    val splitApkPaths: List<String>,
+    val nativeLibDir: String,
+    val usesRealInstallLayout: Boolean,
+    val usesRealNativeLibDir: Boolean,
+)
+
+/**
+ * Pure-JVM deterministic calculator for Android `/data/app` guest code paths.
  *
- * Produces realistic Android 15+ virtual install directories (`/data/app/~~<token>==/<pkg>-<token>==`)
- * and matching Native IO redirect pairs mapping virtual paths back to real sandbox storage.
+ * When a matching real host install exists under `/data/app` or `/data/app-private`, exposes the
+ * real install layout across all inspection surfaces (keeping the `realNativeLibDirSafe` gate so
+ * conflicting native hook libraries are never exposed). Otherwise falls back uniformly to
+ * deterministic synthetic `/data/app/~~<token>==/<pkg>-<token>==` paths with matching IO redirects.
  */
 object StealthVirtualCodePath {
     const val VIRTUAL_APP_ROOT = "/data/app"
+    const val PRIVATE_APP_ROOT = "/data/app-private"
     private const val BASE_APK_NAME = "base.apk"
+    private const val DEFAULT_SPLIT_NAME = "split.apk"
     private const val NATIVE_LIB_SUBDIR = "lib/arm64"
     private const val BASE64_URL_ALPHABET =
         "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+
+    fun isRealInstallPath(rawPath: String): Boolean {
+        val normalized = normalizePath(rawPath)
+        return normalized.startsWith("$VIRTUAL_APP_ROOT/") || normalized.startsWith("$PRIVATE_APP_ROOT/")
+    }
+
+    /**
+     * Resolves unified visible code paths across all detection surfaces.
+     *
+     * Prefers genuine `/data/app` or `/data/app-private` install paths when the APK exists on disk;
+     * reuses [realInstallNativeLibDir] only when [realNativeLibDirSafe] is not `false` and the
+     * directory passes [dirHasNativeLibs].
+     */
+    @Suppress("LongParameterList")
+    fun resolveVisiblePaths(
+        packageName: String,
+        userId: Int = VirtualApp.DEFAULT_USER_ID,
+        fallbackSplitApkPaths: List<String> = emptyList(),
+        realInstallSourceDir: String = "",
+        realInstallSplitDirs: List<String> = emptyList(),
+        realInstallNativeLibDir: String = "",
+        realNativeLibDirSafe: Boolean? = null,
+        fileExists: (String) -> Boolean = { path -> File(path).isFile },
+        dirHasNativeLibs: (String) -> Boolean = ::defaultDirHasNativeLibs,
+    ): VisibleCodePaths {
+        val syntheticAppDir = virtualAppDir(packageName, userId)
+        val syntheticNativeLibDir = "$syntheticAppDir/$NATIVE_LIB_SUBDIR"
+        val normalizedRealSource = normalizePath(realInstallSourceDir)
+        val realAppDir = normalizedRealSource.substringBeforeLast('/', "")
+        val hasRealSource = normalizedRealSource.isNotEmpty() &&
+            isRealInstallPath(normalizedRealSource) &&
+            isRealInstallPath(realAppDir) &&
+            fileExists(normalizedRealSource)
+        if (hasRealSource) {
+            val realSplits = realInstallSplitDirs
+                .map(::normalizePath)
+                .filter { it.isNotEmpty() && fileExists(it) }
+            val normalizedRealLib = normalizePath(realInstallNativeLibDir)
+            val useRealLib = normalizedRealLib.isNotEmpty() &&
+                isRealInstallPath(normalizedRealLib) &&
+                realNativeLibDirSafe != false &&
+                dirHasNativeLibs(normalizedRealLib)
+            return VisibleCodePaths(
+                appDir = realAppDir,
+                baseApkPath = normalizedRealSource,
+                splitApkPaths = realSplits,
+                nativeLibDir = if (useRealLib) normalizedRealLib else syntheticNativeLibDir,
+                usesRealInstallLayout = true,
+                usesRealNativeLibDir = useRealLib,
+            )
+        }
+        val syntheticSplits = fallbackSplitApkPaths.map { splitPath ->
+            val fileName = normalizePath(splitPath).substringAfterLast('/').ifBlank { DEFAULT_SPLIT_NAME }
+            "$syntheticAppDir/$fileName"
+        }
+        return VisibleCodePaths(
+            appDir = syntheticAppDir,
+            baseApkPath = "$syntheticAppDir/$BASE_APK_NAME",
+            splitApkPaths = syntheticSplits,
+            nativeLibDir = syntheticNativeLibDir,
+            usesRealInstallLayout = false,
+            usesRealNativeLibDir = false,
+        )
+    }
 
     /**
      * Android 15+ install layout: `/data/app/~~<random>==/<pkg>-<random>==/base.apk`.
@@ -60,6 +142,28 @@ object StealthVirtualCodePath {
         null
     }
 
+    /**
+     * Generates Native IO redirect pairs strictly for synthetic code/lib prefixes. Real install
+     * paths are never redirected back into sandbox storage so `openat`/`stat`/`readlink` remain
+     * identical to `/proc/self/maps`.
+     */
+    fun extraIoRedirectPairs(
+        visible: VisibleCodePaths,
+        sandboxAppDir: String,
+        sandboxNativeLibDir: String,
+    ): List<Pair<String, String>> {
+        val normalizedApp = normalizePath(sandboxAppDir)
+        val normalizedLib = normalizePath(sandboxNativeLibDir)
+        return buildList {
+            if (!visible.usesRealNativeLibDir && normalizedLib.isNotEmpty()) {
+                add(visible.nativeLibDir to normalizedLib)
+            }
+            if (!visible.usesRealInstallLayout && normalizedApp.isNotEmpty()) {
+                add(visible.appDir to normalizedApp)
+            }
+        }
+    }
+
     fun extraIoRedirectPairs(
         packageName: String,
         userId: Int,
@@ -91,6 +195,11 @@ object StealthVirtualCodePath {
     } else {
         emptyList()
     }
+
+    private fun defaultDirHasNativeLibs(dirPath: String): Boolean = runCatching {
+        val dir = File(dirPath)
+        dir.isDirectory && dir.listFiles()?.any { file -> file.isFile && file.name.endsWith(".so") } == true
+    }.getOrDefault(false)
 
     private const val INSTALL_TOKEN_LENGTH = 13
     private const val PACKAGE_TOKEN_LENGTH = 18

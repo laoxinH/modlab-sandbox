@@ -2,6 +2,7 @@ package com.modlab.sandbox.engine.stealth.proc
 
 import com.modlab.sandbox.core.model.StealthPolicy
 import com.modlab.sandbox.engine.stealth.path.StealthVirtualCodePath
+import com.modlab.sandbox.engine.stealth.path.VisibleCodePaths
 
 /**
  * Pure-JVM configuration snapshot describing `/proc` virtualization, line filtering, path
@@ -38,7 +39,7 @@ object StealthProcRuleBuilder {
         "libxdl",
     )
 
-    @Suppress("LongMethod") // Path-rule assembly stays centralized so ordering is auditable.
+    @Suppress("LongMethod", "LongParameterList") // Path-rule assembly stays centralized so ordering is auditable.
     fun build(
         policy: StealthPolicy,
         guestPackageName: String,
@@ -50,6 +51,7 @@ object StealthProcRuleBuilder {
         hostNativeLibDir: String = "",
         guestSourceDir: String = "",
         guestNativeLibDir: String = "",
+        visibleCodePaths: VisibleCodePaths? = null,
     ): StealthProcSpec {
         if (!policy.isProcHidingActive) {
             return StealthProcSpec.DISABLED
@@ -59,9 +61,12 @@ object StealthProcRuleBuilder {
         val normalizedRoot = StealthVirtualCodePath.normalizePath(sandboxRoot)
         require(normalizedRoot.isNotEmpty()) { "sandboxRoot must not be blank" }
 
-        val effectiveVirtualCodeDir = virtualCodeDir
+        val effectiveVirtualCodeDir = visibleCodePaths?.appDir
             ?.let(StealthVirtualCodePath::normalizePath)
             ?.takeIf { it.isNotEmpty() }
+            ?: virtualCodeDir
+                ?.let(StealthVirtualCodePath::normalizePath)
+                ?.takeIf { it.isNotEmpty() }
             ?: StealthVirtualCodePath.virtualAppDir(guestPackageName, userId)
 
         val userRoot = "$normalizedRoot/users/$userId"
@@ -73,8 +78,16 @@ object StealthProcRuleBuilder {
         val externalObbDir = "$userRoot/external/Android/obb/$guestPackageName"
         val cacheDir = "$userRoot/cache/$guestPackageName"
 
-        val virtualLibDir = guestNativeLibDir
-            .takeIf { it.isNotBlank() && !it.startsWith(normalizedRoot) }
+        val effectiveGuestSourceDir = visibleCodePaths?.baseApkPath
+            ?.takeIf { it.isNotBlank() }
+            ?: guestSourceDir
+        val effectiveGuestNativeLibDir = visibleCodePaths?.nativeLibDir
+            ?.takeIf { it.isNotBlank() }
+            ?: guestNativeLibDir
+        val virtualLibDir = visibleCodePaths?.nativeLibDir
+            ?.takeIf { it.isNotBlank() && !it.startsWith(normalizedRoot) }
+            ?: guestNativeLibDir
+                .takeIf { it.isNotBlank() && !it.startsWith(normalizedRoot) }
             ?: "$effectiveVirtualCodeDir/lib/arm64"
         val guestStandardDataDir = "/data/user/0/$guestPackageName"
         val guestStandardDeDataDir = "/data/user_de/0/$guestPackageName"
@@ -86,9 +99,9 @@ object StealthProcRuleBuilder {
             guestStandardDataDir = guestStandardDataDir,
             guestStandardDeDataDir = guestStandardDeDataDir,
             hostSourceDir = hostSourceDir,
-            guestSourceDir = guestSourceDir,
+            guestSourceDir = effectiveGuestSourceDir,
             hostNativeLibDir = hostNativeLibDir,
-            guestNativeLibDir = guestNativeLibDir,
+            guestNativeLibDir = effectiveGuestNativeLibDir,
         )
 
         val basePathRewrites = listOf(

@@ -207,15 +207,20 @@ class BroadcastAndWindowHardeningTest {
     }
 
     @Test
-    fun `ActivityManagerProxy getRunningAppProcesses rewrites current process name and pkgList to guest identity`() {
+    fun `ActivityManagerProxy getRunningAppProcesses rewrites current process and hides host main process`() {
         val myProc = ActivityManager.RunningAppProcessInfo().apply {
             pid = 4242
             processName = "com.modlab.sandbox:p0"
             pkgList = arrayOf("com.modlab.sandbox")
         }
-        val otherProc = ActivityManager.RunningAppProcessInfo().apply {
+        val hostMainProc = ActivityManager.RunningAppProcessInfo().apply {
             pid = 9999
             processName = "com.modlab.sandbox"
+            pkgList = arrayOf("com.modlab.sandbox")
+        }
+        val siblingSlotProc = ActivityManager.RunningAppProcessInfo().apply {
+            pid = 5151
+            processName = "com.modlab.sandbox:p1"
             pkgList = arrayOf("com.modlab.sandbox")
         }
         val proxy = ActivityManagerProxy(
@@ -228,15 +233,17 @@ class BroadcastAndWindowHardeningTest {
         )
         val target = object : FakeIActivityManager {
             override fun getRunningAppProcesses(): List<ActivityManager.RunningAppProcessInfo> =
-                listOf(myProc, otherProc)
+                listOf(myProc, hostMainProc, siblingSlotProc)
         }
         val wrapped = (proxy.createProxyForTarget(target) as AppResult.Success).data as FakeIActivityManager
 
         val result = wrapped.getRunningAppProcesses()
+        assertEquals(2, result.size)
         assertSame(myProc, result[0])
+        assertSame(siblingSlotProc, result[1])
         assertEquals("com.guest.app:remote", myProc.processName)
         assertArrayEquals(arrayOf("com.guest.app"), myProc.pkgList)
-        assertEquals("com.modlab.sandbox", otherProc.processName)
+        assertEquals("com.modlab.sandbox:p1", siblingSlotProc.processName)
     }
 
     private class FakeReceiverDispatcher(var mReceiver: BroadcastReceiver)

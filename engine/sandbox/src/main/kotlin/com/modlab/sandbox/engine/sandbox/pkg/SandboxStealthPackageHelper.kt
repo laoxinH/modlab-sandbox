@@ -17,9 +17,21 @@ import com.modlab.sandbox.engine.stealth.signature.SigningInfoBuilder
 import java.io.File
 
 /**
+ * Host real-install coordinates for the active guest package, validated before guest IO hooks run.
+ */
+data class GuestRealInstallPaths(
+    val sourceDir: String = "",
+    val splitDirs: List<String> = emptyList(),
+    val nativeLibDir: String = "",
+    val nativeLibDirSafe: Boolean? = null,
+    val fileExists: (String) -> Boolean = { path -> File(path).isFile },
+    val dirHasNativeLibs: (String) -> Boolean = NativeLibExtractor::isSafeRealNativeLibDir,
+)
+
+/**
  * Encapsulates Phase 2B stealth behavior for [SandboxVirtualPackageDelegate]:
  * package visibility filtering, installer spoofing, `InstallSourceInfo` construction,
- * original signature verification / injection, and virtual `/data/app` code-path mapping.
+ * original signature verification / injection, and unified `/data/app` code-path mapping.
  */
 internal class SandboxStealthPackageHelper(
     private val stealthPolicy: StealthPolicy = StealthPolicy(),
@@ -28,6 +40,7 @@ internal class SandboxStealthPackageHelper(
     private val activeLoadedModulePackages: Set<String> = emptySet(),
     private val hostPackageName: String = DEFAULT_HOST_PACKAGE,
     private val activeGuestPackageName: String? = null,
+    private val realInstallPaths: GuestRealInstallPaths = GuestRealInstallPaths(),
     private val reflector: HiddenApiReflector = HiddenApiReflector(),
     private val signingInfoBuilder: SigningInfoBuilder = SigningInfoBuilder(reflector),
     private val installSourceInfoFactory: ((String) -> Any?)? = null,
@@ -111,20 +124,29 @@ internal class SandboxStealthPackageHelper(
     }
 
     fun applyVirtualCodePaths(appInfo: ApplicationInfo, record: VirtualPackageRecord) {
-        if (!stealthPolicy.isCodePathSpoofingActive) return
-        val virtualAppDir = StealthVirtualCodePath.virtualAppDir(record.packageName, record.userId)
-        val virtualBaseApk = StealthVirtualCodePath.virtualBaseApkPath(record.packageName, record.userId)
-        appInfo.sourceDir = virtualBaseApk
-        appInfo.publicSourceDir = virtualBaseApk
-        if (record.splitApkPaths.isNotEmpty()) {
-            val virtualSplits = record.splitApkPaths.map { splitPath ->
-                val fileName = File(splitPath).name.ifBlank { DEFAULT_SPLIT_NAME }
-                "$virtualAppDir/$fileName"
-            }.toTypedArray()
-            appInfo.splitSourceDirs = virtualSplits
-            appInfo.splitPublicSourceDirs = virtualSplits
+        if (!stealthPolicy.isCodePathSpoofingActive && !stealthPolicy.isProcHidingActive) return
+        val matchingReal = realInstallPaths.takeIf {
+            activeGuestPackageName == null || record.packageName == activeGuestPackageName
+        } ?: GuestRealInstallPaths()
+        val visible = StealthVirtualCodePath.resolveVisiblePaths(
+            packageName = record.packageName,
+            userId = record.userId,
+            fallbackSplitApkPaths = record.splitApkPaths,
+            realInstallSourceDir = matchingReal.sourceDir,
+            realInstallSplitDirs = matchingReal.splitDirs,
+            realInstallNativeLibDir = matchingReal.nativeLibDir,
+            realNativeLibDirSafe = matchingReal.nativeLibDirSafe,
+            fileExists = matchingReal.fileExists,
+            dirHasNativeLibs = matchingReal.dirHasNativeLibs,
+        )
+        appInfo.sourceDir = visible.baseApkPath
+        appInfo.publicSourceDir = visible.baseApkPath
+        if (visible.splitApkPaths.isNotEmpty()) {
+            val splits = visible.splitApkPaths.toTypedArray()
+            appInfo.splitSourceDirs = splits
+            appInfo.splitPublicSourceDirs = splits
         }
-        appInfo.nativeLibraryDir = StealthVirtualCodePath.virtualNativeLibDir(record.packageName, record.userId)
+        appInfo.nativeLibraryDir = visible.nativeLibDir
         val virtualDataDir = "/data/user/0/${record.packageName}"
         val virtualDeDataDir = "/data/user_de/0/${record.packageName}"
         appInfo.dataDir = virtualDataDir
@@ -204,7 +226,6 @@ internal class SandboxStealthPackageHelper(
         private const val ACTIVITY_THREAD_CLASS = "android.app.ActivityThread"
         private const val METHOD_INSTALL_PROVIDER = "installProvider"
         private const val METHOD_INSTALL_CONTENT_PROVIDERS = "installContentProviders"
-        private const val DEFAULT_SPLIT_NAME = "split.apk"
         private const val PACKAGE_SOURCE_STORE = 2
     }
 }
