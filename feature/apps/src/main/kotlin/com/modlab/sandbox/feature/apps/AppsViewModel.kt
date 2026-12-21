@@ -233,6 +233,9 @@ class AppsViewModel internal constructor(
                 }
                 .collect { apps ->
                     val installedPackages = apps.map { it.packageName }.toSet()
+                    val installedVersions = apps
+                        .groupBy { it.packageName }
+                        .mapValues { (_, instances) -> instances.maxOf { it.versionCode } }
                     mutableUiState.update { state ->
                         state.copy(
                             isLoading = false,
@@ -243,7 +246,10 @@ class AppsViewModel internal constructor(
                             ),
                             hostPicker = state.hostPicker.copy(
                                 apps = state.hostPicker.apps.map { hostApp ->
-                                    hostApp.copy(isAlreadyInSandbox = hostApp.packageName in installedPackages)
+                                    hostApp.copy(
+                                        isAlreadyInSandbox = hostApp.packageName in installedPackages,
+                                        sandboxVersionCode = installedVersions[hostApp.packageName],
+                                    )
                                 },
                             ),
                         )

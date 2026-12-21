@@ -25,6 +25,17 @@ import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 
 /**
+ * Real package install locations resolved in the host main process, before guest binder
+ * virtualization rewrites `PackageManager` results to sandbox paths.
+ */
+data class RealInstallPaths(
+    val sourceDir: String,
+    val splitSourceDirs: List<String> = emptyList(),
+    val nativeLibraryDir: String = "",
+    val versionCode: Long = -1L,
+)
+
+/**
  * Collaborator extracted from [SandboxHostIpcBridge] handling Phase 3A host-side IPC endpoints:
  * - [SandboxIpcContract.METHOD_REPORT_XPOSED_LOGS] -> appends guest Xposed log batches into [XposedLogRingBuffer]
  * - [SandboxIpcContract.METHOD_RESOLVE_COMPONENT_SLOT] -> allocates/reuses a `(pkg, processName, userId)` slot
@@ -194,8 +205,21 @@ internal class SandboxHostIpcExtension(
         packageName: String,
         processName: String,
         userId: Int,
+        isolated: Boolean = false,
     ): AppResult<ComponentSlotResolutionPayload> {
         val normalizedProcess = ProcessSlotPool.normalizeProcessName(packageName, processName)
+        return if (isolated) {
+            resolveRealIsolatedSlot(packageName, normalizedProcess, userId)
+        } else {
+            resolveStandardComponentSlot(packageName, normalizedProcess, userId)
+        }
+    }
+
+    private suspend fun resolveStandardComponentSlot(
+        packageName: String,
+        normalizedProcess: String,
+        userId: Int,
+    ): AppResult<ComponentSlotResolutionPayload> {
         val allocationResult = coreCoordinator.acquireComponentSlot(
             packageName = packageName,
             processName = normalizedProcess,
@@ -245,11 +269,41 @@ internal class SandboxHostIpcExtension(
         )
     }
 
+    private fun resolveRealIsolatedSlot(
+        packageName: String,
+        normalizedProcess: String,
+        userId: Int,
+    ): AppResult<ComponentSlotResolutionPayload> {
+        val result = coreCoordinator.acquireIsolatedComponentSlot(packageName, normalizedProcess, userId)
+        if (result is AppResult.Failure) return result
+        val allocation = (result as AppResult.Success).data
+        logger.i(
+            TAG,
+            "Resolved genuine isolated process slot",
+            mapOf(
+                "packageName" to packageName,
+                "processName" to allocation.processName,
+                "isoSlot" to allocation.slotIndex.toString(),
+                "reused" to allocation.reused.toString(),
+            ),
+        )
+        return AppResult.Success(
+            ComponentSlotResolutionPayload(
+                slotIndex = allocation.slotIndex,
+                processName = allocation.processName,
+                stubProviderAuthority = "",
+                reused = allocation.reused,
+                isIsolatedSlot = true,
+            ),
+        )
+    }
+
     suspend fun handleResolveComponentSlotJson(
         packageName: String,
         processName: String,
         userId: Int,
-    ): AppResult<String> = when (val res = handleResolveComponentSlot(packageName, processName, userId)) {
+        isolated: Boolean = false,
+    ): AppResult<String> = when (val res = handleResolveComponentSlot(packageName, processName, userId, isolated)) {
         is AppResult.Failure -> res
         is AppResult.Success -> AppResult.Success(json.encodeToString(res.data))
     }
@@ -309,6 +363,58 @@ internal class SandboxHostIpcExtension(
                 null
             }
         }
+    }
+
+    fun handleLaunchStageReport(
+        launchProgressBus: GuestLaunchProgressBus,
+        slotIndex: Int,
+        packageName: String,
+        userId: Int,
+        stageName: String,
+    ): AppResult<Unit> {
+        val stage = com.modlab.sandbox.engine.api.LaunchStage.entries.firstOrNull { it.name == stageName }
+            ?: return AppResult.Failure(
+                EngineError.Binder(
+                    serviceName = "SandboxIpcProvider",
+                    methodName = SandboxIpcContract.METHOD_REPORT_LAUNCH_STAGE,
+                    code = SandboxHostIpcBridge.CODE_IPC_PAYLOAD_INVALID,
+                    message = "Unknown launch stage '$stageName'",
+                ),
+            )
+        launchProgressBus.publish(
+            GuestLaunchProgressEvent(
+                packageName = packageName,
+                userId = userId,
+                slotIndex = slotIndex,
+                stage = stage,
+            ),
+        )
+        return AppResult.Success(Unit)
+    }
+
+    fun matchesRealInstall(paths: RealInstallPaths, pkgRecord: VirtualPackageRecord): Boolean {
+        val hostBase = File(paths.sourceDir)
+        val sandboxBase = File(pkgRecord.baseApkPath)
+        val versionMatches = paths.versionCode == pkgRecord.versionCode
+        val sizeMatches = hostBase.isFile && sandboxBase.isFile && hostBase.length() == sandboxBase.length()
+        val splitsMatch = paths.splitSourceDirs.size == pkgRecord.splitApkPaths.size
+        val matched = versionMatches && sizeMatches && splitsMatch
+        if (!matched) {
+            logger.i(
+                TAG,
+                "Host install differs from sandbox package; using sandbox APK",
+                mapOf(
+                    "packageName" to pkgRecord.packageName,
+                    "hostVersionCode" to paths.versionCode.toString(),
+                    "sandboxVersionCode" to pkgRecord.versionCode.toString(),
+                    "hostBaseBytes" to hostBase.length().toString(),
+                    "sandboxBaseBytes" to sandboxBase.length().toString(),
+                    "hostSplits" to paths.splitSourceDirs.size.toString(),
+                    "sandboxSplits" to pkgRecord.splitApkPaths.size.toString(),
+                ),
+            )
+        }
+        return matched
     }
 
     companion object {

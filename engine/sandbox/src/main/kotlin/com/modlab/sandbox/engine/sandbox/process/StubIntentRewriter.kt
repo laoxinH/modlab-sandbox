@@ -73,6 +73,7 @@ class StubIntentRewriter(
         isTranslucent: Boolean = false,
         screenOrientation: Int = VirtualComponentRecord.SCREEN_ORIENTATION_UNSPECIFIED,
         stripOuterSingleTop: Boolean = false,
+        stripOuterReorderToFront: Boolean = false,
         stripOuterNewTask: Boolean = false,
     ): AppResult<Intent> = rewriteComponentIntent(
         targetIntent = targetIntent,
@@ -84,6 +85,7 @@ class StubIntentRewriter(
         isTranslucent = isTranslucent,
         screenOrientation = screenOrientation,
         stripOuterSingleTop = stripOuterSingleTop,
+        stripOuterReorderToFront = stripOuterReorderToFront,
         stripOuterNewTask = stripOuterNewTask,
     )
 
@@ -171,6 +173,7 @@ class StubIntentRewriter(
         isTranslucent: Boolean = false,
         screenOrientation: Int = VirtualComponentRecord.SCREEN_ORIENTATION_UNSPECIFIED,
         stripOuterSingleTop: Boolean = false,
+        stripOuterReorderToFront: Boolean = false,
         stripOuterNewTask: Boolean = false,
     ): AppResult<Intent> {
         val componentPair = carrier.readTargetComponent(targetIntent)
@@ -179,11 +182,23 @@ class StubIntentRewriter(
         val validationError = validateRewriteInputs(slotIndex, resolvedPkg, resolvedClass, userId)
         if (validationError != null) return AppResult.Failure(validationError)
 
-        val stubClass = resolveStubClassName(componentType, slotIndex, isTranslucent, screenOrientation)
+        val stubClass = resolveStubClassName(
+            componentType = componentType,
+            slotIndex = slotIndex,
+            isTranslucent = isTranslucent,
+            screenOrientation = screenOrientation,
+            targetClassName = resolvedClass,
+        )
         val rawFlags = carrier.readFlags(targetIntent)
         var outerFlags = rawFlags
         if (stripOuterSingleTop) {
             outerFlags = outerFlags and Intent.FLAG_ACTIVITY_SINGLE_TOP.inv()
+        }
+        if (stripOuterReorderToFront) {
+            // A guest activity that differs from the current slot top must create a new stub record.
+            // FLAG_ACTIVITY_REORDER_TO_FRONT would otherwise bring the shared StubActivity back to
+            // the front and the requested guest activity would never launch.
+            outerFlags = outerFlags and Intent.FLAG_ACTIVITY_REORDER_TO_FRONT.inv()
         }
         if (stripOuterNewTask) {
             outerFlags = outerFlags and Intent.FLAG_ACTIVITY_NEW_TASK.inv()
@@ -219,14 +234,18 @@ class StubIntentRewriter(
         slotIndex: Int,
         isTranslucent: Boolean,
         screenOrientation: Int = VirtualComponentRecord.SCREEN_ORIENTATION_UNSPECIFIED,
+        targetClassName: String = "",
     ): String = when (componentType) {
-        StubComponentType.ACTIVITY -> when {
-            isTranslucent -> StubComponentNames.stubTranslucentActivityClassName(slotIndex)
+        StubComponentType.ACTIVITY -> {
+            val lane = StubComponentNames.activityLaneForTarget(targetClassName)
+            when {
+                isTranslucent -> StubComponentNames.stubTranslucentActivityClassName(slotIndex, lane)
 
-            GuestActivityOrientationPatcher.isLandscapeOrientation(screenOrientation) ->
-                StubComponentNames.stubLandscapeActivityClassName(slotIndex)
+                GuestActivityOrientationPatcher.isLandscapeOrientation(screenOrientation) ->
+                    StubComponentNames.stubLandscapeActivityClassName(slotIndex, lane)
 
-            else -> StubComponentNames.stubActivityClassName(slotIndex)
+                else -> StubComponentNames.stubActivityClassName(slotIndex, lane)
+            }
         }
 
         StubComponentType.SERVICE -> StubComponentNames.stubServiceClassName(slotIndex)

@@ -17,6 +17,8 @@ internal interface NativeIoGateway {
         exemptPrefixes: Array<String>,
     ): Int
 
+    fun configureIsolatedDeny(denyPrefixes: Array<String>, isolatedUid: Int = -1): Int = NativeIoStatusCode.OK
+
     fun clearRules(): Int
 
     fun setInterceptionEnabled(enabled: Boolean): Int
@@ -65,7 +67,12 @@ internal class NativeIoController(private val gateway: NativeIoGateway) {
         val targets = Array(snapshot.rules.size) { index -> snapshot.rules[index].targetPrefix }
         val roots = snapshot.sandboxRoots.toTypedArray()
         val exempts = snapshot.exemptPrefixes.toTypedArray()
-        gateway.syncRules(sources, targets, roots, exempts)
+        val status = gateway.syncRules(sources, targets, roots, exempts)
+        if (status == NativeIoStatusCode.OK) {
+            gateway.configureIsolatedDeny(snapshot.isolatedDenyPrefixes.toTypedArray(), snapshot.isolatedUid)
+        } else {
+            status
+        }
     }
 
     fun clearRules(): AppResult<Unit> = runNativeCall(operation = "PathRedirector.ClearRules") {

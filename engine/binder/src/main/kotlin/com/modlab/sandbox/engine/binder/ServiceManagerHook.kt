@@ -15,6 +15,10 @@ import java.lang.reflect.Proxy
 interface ServiceManagerHook {
     fun getServiceBinder(serviceName: String): AppResult<IBinder>
 
+    fun checkServiceBinder(serviceName: String): AppResult<IBinder> = getServiceBinder(serviceName)
+
+    fun listServices(): List<String> = emptyList()
+
     fun asInterface(serviceName: String, stubClassName: String, binder: IBinder): AppResult<Any>
 
     fun replaceService(serviceName: String, proxyBinder: IBinder): AppResult<IBinder?>
@@ -30,14 +34,35 @@ interface ServiceManagerHook {
  * Android 15+ reflection-backed [ServiceManagerHook] operating on `android.os.ServiceManager.sCache`.
  */
 class DefaultServiceManagerHook : ServiceManagerHook {
-    override fun getServiceBinder(serviceName: String): AppResult<IBinder> {
+    override fun getServiceBinder(serviceName: String): AppResult<IBinder> =
+        lookupServiceBinder(serviceName, methodName = "getService")
+
+    override fun checkServiceBinder(serviceName: String): AppResult<IBinder> =
+        lookupServiceBinder(serviceName, methodName = "checkService")
+
+    override fun listServices(): List<String> {
+        val smClass = (BinderReflection.findClass(SERVICE_MANAGER_CLASS, "service_manager") as? AppResult.Success)
+            ?.data ?: return emptyList()
+        val invokeResult = BinderReflection.invokeMethod(
+            target = null,
+            clazz = smClass,
+            methodName = "listServices",
+            paramTypes = emptyArray(),
+            args = emptyArray(),
+            serviceName = "service_manager",
+        )
+        val raw = (invokeResult as? AppResult.Success)?.data as? Array<*> ?: return emptyList()
+        return raw.mapNotNull { entry -> (entry as? String)?.takeIf { it.isNotBlank() } }
+    }
+
+    private fun lookupServiceBinder(serviceName: String, methodName: String): AppResult<IBinder> {
         val smClassResult = BinderReflection.findClass(SERVICE_MANAGER_CLASS, serviceName)
         if (smClassResult is AppResult.Failure) return smClassResult
         val smClass = (smClassResult as AppResult.Success).data
         val invokeResult = BinderReflection.invokeMethod(
             target = null,
             clazz = smClass,
-            methodName = "getService",
+            methodName = methodName,
             paramTypes = arrayOf(String::class.java),
             args = arrayOf(serviceName),
             serviceName = serviceName,
@@ -53,9 +78,9 @@ class DefaultServiceManagerHook : ServiceManagerHook {
                     AppResult.Failure(
                         EngineError.Binder(
                             serviceName = serviceName,
-                            methodName = "getService",
+                            methodName = methodName,
                             code = BinderErrorCodes.SERVICE_NOT_FOUND,
-                            message = "ServiceManager.getService($serviceName) returned null",
+                            message = "ServiceManager.$methodName($serviceName) returned null",
                         ),
                     )
                 }

@@ -116,10 +116,14 @@ class ActivityManagerProxy(
         }
         val delegate = intentDelegate
         val effectiveMethodName = resolveIntentDispatchMethodName(invocation.method.name, invocation.args)
+        val requiresForeground = resolveRequiresForeground(invocation)
         val anyIntentRewrittenByDelegate = delegate != null &&
-            applyIntentDelegate(invocation.args, effectiveMethodName, delegate)
+            applyIntentDelegate(invocation.args, effectiveMethodName, delegate, requiresForeground)
         if (anyIntentRewrittenByDelegate) {
             IsolatedServiceBindingSanitizer.clearInstanceNameForVirtualStub(invocation.method, invocation.args)
+            if (requiresForeground && hasIsolatedStubIntent(invocation.args)) {
+                clearRequiresForeground(invocation)
+            }
         } else if (invocation.method.name.startsWith("bind")) {
             ExternalServiceConnectionSupport.wrapExternalServiceConnection(
                 args = invocation.args,
@@ -128,7 +132,10 @@ class ActivityManagerProxy(
                 onDiagnostic = binderContext.onDiagnostic,
             )
         }
-        val options = if (anyIntentRewrittenByDelegate) {
+        val preserveUnmappedIntent = anyIntentRewrittenByDelegate ||
+            invocation.method.name.contains("Service") ||
+            invocation.method.name.startsWith("getIntentSender")
+        val options = if (preserveUnmappedIntent) {
             RewriteOptions.PACKAGE_AND_ATTRIBUTION_ONLY
         } else {
             RewriteOptions.DEFAULT
@@ -141,6 +148,7 @@ class ActivityManagerProxy(
         args: Array<Any?>,
         methodName: String,
         delegate: ActivityServiceIntentDelegate,
+        requiresForeground: Boolean,
     ): Boolean {
         var rewrittenAny = false
         for (index in args.indices) {
@@ -148,12 +156,13 @@ class ActivityManagerProxy(
                 is Intent -> {
                     val mapped = delegate.rewriteIntent(methodName, arg)
                     if (mapped != null) {
+                        markForegroundRequirement(mapped, requiresForeground)
                         args[index] = mapped
                         rewrittenAny = true
                     }
                 }
 
-                is Array<*> -> if (rewriteIntentArray(arg, methodName, delegate)) {
+                is Array<*> -> if (rewriteIntentArray(arg, methodName, delegate, requiresForeground)) {
                     rewrittenAny = true
                 }
             }
@@ -165,6 +174,7 @@ class ActivityManagerProxy(
         array: Array<*>,
         methodName: String,
         delegate: ActivityServiceIntentDelegate,
+        requiresForeground: Boolean,
     ): Boolean {
         if (!array.isArrayOf<Intent>()) return false
         @Suppress("UNCHECKED_CAST")
@@ -174,11 +184,54 @@ class ActivityManagerProxy(
             val item = intents[index] ?: continue
             val mapped = delegate.rewriteIntent(methodName, item)
             if (mapped != null) {
+                markForegroundRequirement(mapped, requiresForeground)
                 intents[index] = mapped
                 rewrittenAny = true
             }
         }
         return rewrittenAny
+    }
+
+    private fun markForegroundRequirement(intent: Intent, requiresForeground: Boolean) {
+        if (requiresForeground &&
+            !isIsolatedStubIntent(intent) &&
+            intent.component?.packageName == binderContext.hostPackageName
+        ) {
+            intent.putExtra(EXTRA_SERVICE_REQUIRE_FOREGROUND, true)
+        }
+    }
+
+    private fun isIsolatedStubIntent(intent: Intent): Boolean =
+        intent.component?.className?.contains(ISOLATED_STUB_CLASS_MARKER) == true
+
+    private fun hasIsolatedStubIntent(args: Array<Any?>): Boolean = args.any { arg ->
+        arg is Intent && isIsolatedStubIntent(arg)
+    }
+
+    /**
+     * `IActivityManager.startService()` carries a `requireForeground` boolean for
+     * `Context.startForegroundService()`. Normal stub services (`StubService$PN`) satisfy the
+     * 5-second `startForeground()` contract via `StubServiceForegroundNotifier`, whereas genuine
+     * `android:isolatedProcess="true"` stubs (`StubIsolatedService$I<k>`) cannot promote to
+     * foreground services in Android and must downgrade `requireForeground` to `false`.
+     */
+    private fun resolveRequiresForeground(invocation: InvocationContext): Boolean {
+        val booleanIndex = findStartServiceRequireForegroundIndex(invocation)
+        return booleanIndex >= 0 && invocation.args.getOrNull(booleanIndex) == true
+    }
+
+    private fun clearRequiresForeground(invocation: InvocationContext) {
+        val booleanIndex = findStartServiceRequireForegroundIndex(invocation)
+        if (booleanIndex >= 0) {
+            invocation.args[booleanIndex] = false
+        }
+    }
+
+    private fun findStartServiceRequireForegroundIndex(invocation: InvocationContext): Int {
+        if (invocation.method.name != "startService") return -1
+        return invocation.method.parameterTypes.indexOfFirst { type ->
+            type == Boolean::class.javaPrimitiveType || type == java.lang.Boolean::class.java
+        }
     }
 
     private fun resolveIntentDispatchMethodName(methodName: String, args: Array<Any?>): String {
@@ -194,6 +247,13 @@ class ActivityManagerProxy(
     private fun interceptContentProviderAcquisition(invocation: InvocationContext): Any? {
         val resolved = resolveAndRewriteProviderAuthority(invocation)
         invocation.rewriteArgs()
+        if (resolved != null && isLocalSlotStubAuthority(resolved.stubAuthority)) {
+            // The stub provider for this slot lives in the same process. Presenting the host
+            // identity lets AMS return a local holder immediately instead of cold-start polling
+            // (which costs 5s per query for apps that read their own providers during attach).
+            forceHostPackageArgs(invocation)
+            return invocation.proceed()
+        }
         val initialHolder = invocation.proceed() ?: return null
         val holder = if (resolved != null) {
             coldStartHelper.awaitPublishedHolder(
@@ -218,6 +278,22 @@ class ActivityManagerProxy(
             }
         }
         return holder
+    }
+
+    private fun isLocalSlotStubAuthority(stubAuthority: String): Boolean {
+        val slot = binderContext.slotIndex
+        return slot >= 0 && stubAuthority.endsWith(".$STUB_PROVIDER_SUFFIX_PREFIX$slot")
+    }
+
+    private fun forceHostPackageArgs(invocation: InvocationContext) {
+        val guest = binderContext.guestPackageName
+        val host = binderContext.hostPackageName
+        if (guest.isBlank() || guest == host) return
+        for (index in invocation.args.indices) {
+            if (invocation.args[index] == guest) {
+                invocation.args[index] = host
+            }
+        }
     }
 
     private fun resolveAndRewriteProviderAuthority(invocation: InvocationContext): ResolvedStubProvider? {
@@ -322,6 +398,9 @@ class ActivityManagerProxy(
     }
 
     companion object {
+        const val EXTRA_SERVICE_REQUIRE_FOREGROUND = "com.modlab.sandbox.extra.SERVICE_REQUIRE_FOREGROUND"
+        private const val ISOLATED_STUB_CLASS_MARKER = ".StubIsolatedService\$I"
+        private const val STUB_PROVIDER_SUFFIX_PREFIX = "p"
         const val SERVICE_NAME = "activity"
         const val METHOD_INTENT_SENDER_BROADCAST = "getIntentSender:broadcast"
         const val METHOD_INTENT_SENDER_ACTIVITY = "getIntentSender:activity"

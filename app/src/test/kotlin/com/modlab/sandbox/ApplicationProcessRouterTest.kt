@@ -31,15 +31,17 @@ class ApplicationProcessRouterTest {
     }
 
     @Test
-    fun `guest slot process calls HiddenAPI exemption early and routes to onGuestSlot`() {
-        var hiddenApiCalled = false
+    fun `guest slot process calls full HiddenAPI exemption early and routes to onGuestSlot`() {
+        var fullHiddenApiCalled = false
+        var isolatedHiddenApiCalled = false
         var hostCreated = false
         var guestSlot: Int? = null
 
         val role = ApplicationProcessRouter.onAttachBaseContext(
             processName = "com.modlab.sandbox:p7",
             hostPackageName = "com.modlab.sandbox",
-            exemptHiddenApis = { hiddenApiCalled = true },
+            exemptHiddenApis = { fullHiddenApiCalled = true },
+            exemptIsolatedHiddenApis = { isolatedHiddenApiCalled = true },
         )
         ApplicationProcessRouter.onCreate(
             role = role,
@@ -48,8 +50,40 @@ class ApplicationProcessRouterTest {
         )
 
         assertEquals(ProcessRole.GuestSlot(7), role)
-        assertTrue(hiddenApiCalled)
+        assertTrue(fullHiddenApiCalled)
+        assertFalse(isolatedHiddenApiCalled)
         assertFalse(hostCreated)
         assertEquals(7, guestSlot)
+    }
+
+    @Test
+    fun `isolated slot process uses narrowed HiddenAPI exemptions only and skips host and guest slot init`() {
+        var fullHiddenApiCalled = false
+        var isolatedHiddenApiCalled = false
+        var hostCreated = false
+        var guestSlot: Int? = null
+
+        val role = ApplicationProcessRouter.onAttachBaseContext(
+            processName = "com.modlab.sandbox:iso2",
+            hostPackageName = "com.modlab.sandbox",
+            exemptHiddenApis = { fullHiddenApiCalled = true },
+            exemptIsolatedHiddenApis = { isolatedHiddenApiCalled = true },
+        )
+        ApplicationProcessRouter.onCreate(
+            role = role,
+            onHostMain = { hostCreated = true },
+            onGuestSlot = { guestSlot = it },
+        )
+
+        assertEquals(ProcessRole.IsolatedSlot(2), role)
+        assertFalse(fullHiddenApiCalled)
+        assertTrue(isolatedHiddenApiCalled)
+        assertFalse(ApplicationProcessRouter.ISOLATED_HIDDEN_API_PREFIXES.any { it.isEmpty() || it == "L" })
+        assertFalse(hostCreated)
+        assertEquals(null, guestSlot)
+        assertEquals(
+            ProcessRole.IsolatedSlot(1),
+            ProcessRole.resolve("com.modlab.sandbox:iso1:inst0", "com.modlab.sandbox"),
+        )
     }
 }

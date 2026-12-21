@@ -18,6 +18,7 @@ import com.modlab.sandbox.engine.api.SandboxAppController
 import com.modlab.sandbox.engine.sandbox.backup.SandboxDataBackupManager
 import com.modlab.sandbox.engine.sandbox.ipc.GuestLaunchProgressBus
 import com.modlab.sandbox.engine.sandbox.ipc.SandboxLaunchSnapshotPublisher
+import com.modlab.sandbox.engine.sandbox.ipc.SandboxLaunchSnapshotStore
 import com.modlab.sandbox.engine.sandbox.path.SandboxPathLayout
 import com.modlab.sandbox.engine.sandbox.persistence.SandboxPersistenceAdapter
 import com.modlab.sandbox.engine.sandbox.pkg.EmptyHostPackageSource
@@ -56,6 +57,7 @@ class ModLabSandboxAppController @Inject constructor(
         logger = logger,
     ),
     private val launchProgressBus: GuestLaunchProgressBus = GuestLaunchProgressBus(),
+    private val snapshotStore: SandboxLaunchSnapshotStore = SandboxLaunchSnapshotStore(packageInstaller.pathLayout),
 ) : SandboxAppController {
     private val storageManager = SandboxAppStorageManager(packageInstaller.pathLayout)
     private val previewInspector = SandboxApkPreviewInspector(
@@ -64,6 +66,7 @@ class ModLabSandboxAppController @Inject constructor(
         persistence = persistence,
         coreCoordinator = coreCoordinator,
         iconHydrator = iconHydrator,
+        snapshotStore = snapshotStore,
     )
     override fun observeInstalledApps(userId: Int): Flow<List<VirtualApp>> = combine(
         persistence.observeApps(userId),
@@ -148,14 +151,15 @@ class ModLabSandboxAppController @Inject constructor(
         if (userError != null) return@withContext AppResult.Failure(userError)
 
         val installedResult = persistence.observeApps(userId).first()
-        val installedPackages = (installedResult as? AppResult.Success)
-            ?.data
-            ?.map { it.packageName }
-            ?.toSet()
-            .orEmpty()
+        val installedApps = (installedResult as? AppResult.Success)?.data.orEmpty()
+        val installedPackages = installedApps.map { it.packageName }.toSet()
+        val installedVersions = installedApps
+            .groupBy { it.packageName }
+            .mapValues { (_, apps) -> apps.maxOf { it.versionCode } }
         hostAppScanner.scan(
             includeSystemApps = includeSystemApps,
             installedSandboxPackages = installedPackages,
+            installedSandboxVersionCodes = installedVersions,
         )
     }
 
@@ -402,6 +406,7 @@ class ModLabSandboxAppController @Inject constructor(
         if (validationError != null) return@withContext AppResult.Failure(validationError)
 
         coreCoordinator.stopPackage(packageName, userId)
+        snapshotStore.clearByPackage(packageName, userId)
         packageStore.remove(packageName, userId)
         iconHydrator.resetAttempt(packageName, userId)
         val cleanupResult = packageInstaller.cleanupPackageFiles(packageName, userId)

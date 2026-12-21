@@ -13,6 +13,7 @@ data class BinderContext(
     val authorityMappings: Map<String, String> = emptyMap(),
     val onDiagnostic: (EngineError.Binder) -> Unit = {},
     val guestProcessName: String = guestPackageName,
+    val slotIndex: Int = UNSET_SLOT,
 ) {
     /**
      * Constructs an [EngineError.Binder], enriches it with identity metadata, and emits it to [onDiagnostic].
@@ -45,5 +46,6 @@ data class BinderContext(
 
     companion object {
         const val UNSET_UID = -1
+        const val UNSET_SLOT = -1
     }
 }

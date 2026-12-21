@@ -96,6 +96,38 @@ class DefaultGuestEnvironmentBuilder(
                 val merged = (sharedLibraryFiles?.toList().orEmpty() + sharedLibraryJars).distinct()
                 sharedLibraryFiles = merged.toTypedArray()
             }
+        }.also { appInfo -> applyRealInstallPaths(request, appInfo) }
+    }
+
+    /**
+     * Installed packages already have a genuine `/data/app/.../base.apk` on disk. Using it
+     * instead of the spoofed `/data/app/~~virtual==/...` path keeps bionic's linker, `dladdr`,
+     * `AssetManager`, and native protections on a real, stat-able install layout. Imported-only
+     * packages keep the virtual/mapped path.
+     */
+    private fun applyRealInstallPaths(request: GuestBootstrapRequest, appInfo: ApplicationInfo) {
+        val source = request.realInstallSourceDir.takeIf { it.isNotBlank() && File(it).isFile } ?: return
+        appInfo.sourceDir = source
+        appInfo.publicSourceDir = source
+        val splits = request.realInstallSplitDirs.filter { it.isNotBlank() && File(it).isFile }
+        if (splits.isNotEmpty()) {
+            appInfo.splitSourceDirs = splits.toTypedArray()
+            appInfo.splitPublicSourceDirs = splits.toTypedArray()
+        }
+        val realNativeLibDir = request.realInstallNativeLibDir.takeIf { it.isNotBlank() }
+        val realDirSafe = realNativeLibDir != null && isSafeRealNativeLibDir(request, realNativeLibDir)
+        if (realDirSafe) {
+            appInfo.nativeLibraryDir = realNativeLibDir
+        } else if (realNativeLibDir != null && containsNativeLibraries(appInfo.nativeLibraryDir.orEmpty())) {
+            logger.i(
+                TAG,
+                "Real install native lib dir unavailable or unsafe; keeping guest lib dir",
+                mapOf(
+                    "packageName" to appInfo.packageName,
+                    "realNativeLibDir" to realNativeLibDir,
+                    "guestNativeLibDir" to appInfo.nativeLibraryDir.orEmpty(),
+                ),
+            )
         }
     }
 
@@ -112,7 +144,12 @@ class DefaultGuestEnvironmentBuilder(
         )
         if (regResult is AppResult.Failure) return regResult
 
-        val clResult = frameworkBridge.resolveLoadedApkClassLoader(loadedApk, record.nativeLibDir)
+        // Feed the linker/classloader a directory that actually contains `.so` files.
+        // Stealth-visible ApplicationInfo paths may be virtual; Android 17 refuses to
+        // resolve DT_NEEDED dependencies from those virtual paths when the real install
+        // native directory is empty (`extractNativeLibs=false`).
+        val effectiveNativeLibDir = resolveRuntimeNativeLibDir(request, appInfo)
+        val clResult = frameworkBridge.resolveLoadedApkClassLoader(loadedApk, effectiveNativeLibDir)
         val classLoader = (clResult as? AppResult.Success)?.data ?: return null
         Thread.currentThread().contextClassLoader = classLoader
 
@@ -145,11 +182,17 @@ class DefaultGuestEnvironmentBuilder(
                 appInfo.splitSourceDirs?.filter { it.isNotBlank() }?.let(::addAll)
             }.ifEmpty { record.allApkPaths() }
         } else {
-            record.allApkPaths()
+            buildList {
+                appInfo.sourceDir?.takeIf { it.isNotBlank() && File(it).isFile }?.let(::add)
+                appInfo.splitSourceDirs
+                    ?.filter { it.isNotBlank() && File(it).isFile }
+                    ?.let(::addAll)
+            }.ifEmpty { record.allApkPaths() }
         }
         val dexPath = (baseDexEntries + sharedLibraryJars).distinct().joinToString(separator = File.pathSeparator)
         val parentLoader = hostContext.classLoader?.parent ?: ClassLoader.getSystemClassLoader()
-        val baseClassLoader = frameworkBridge.createClassLoader(dexPath, record.nativeLibDir, parentLoader)
+        val effectiveNativeLibDir = resolveRuntimeNativeLibDir(request, appInfo)
+        val baseClassLoader = frameworkBridge.createClassLoader(dexPath, effectiveNativeLibDir, parentLoader)
 
         val loadedApk = if (existingLoadedApk != null) {
             existingLoadedApk
@@ -249,6 +292,32 @@ class DefaultGuestEnvironmentBuilder(
             }
         }
     }
+
+    /**
+     * Resolves the directory used by the linker/classloader, as opposed to the
+     * `ApplicationInfo.nativeLibraryDir` string exposed to the guest. Stealth code-path
+     * spoofing intentionally exposes a virtual `/data/app/~~.../lib/arm64` path; feeding
+     * that virtual path into the linker namespace makes dependency resolution fail on
+     * Android 17 when the real install `lib/arm64` is empty (`extractNativeLibs=false`).
+     * Prefer a real directory that actually contains `.so` files, then the sandbox
+     * extraction directory, and only then the visible path.
+     */
+    private fun resolveRuntimeNativeLibDir(request: GuestBootstrapRequest, appInfo: ApplicationInfo): String {
+        val realNativeLibDir = request.realInstallNativeLibDir
+            .takeIf { it.isNotBlank() && isSafeRealNativeLibDir(request, it) }
+        if (realNativeLibDir != null) return realNativeLibDir
+        val recordNativeLibDir = request.packageRecord.nativeLibDir.takeIf { it.isNotBlank() }
+        if (recordNativeLibDir != null) return recordNativeLibDir
+        return appInfo.nativeLibraryDir?.takeIf { it.isNotBlank() } ?: request.packageRecord.nativeLibDir
+    }
+
+    private fun isSafeRealNativeLibDir(request: GuestBootstrapRequest, dirPath: String): Boolean =
+        request.realInstallNativeLibDirSafe ?: com.modlab.sandbox.engine.sandbox.pkg.NativeLibExtractor
+            .isSafeRealNativeLibDir(dirPath)
+
+    private fun containsNativeLibraries(dirPath: String): Boolean = runCatching {
+        File(dirPath).listFiles()?.any { file -> file.isFile && file.name.endsWith(".so") } == true
+    }.getOrDefault(false)
 
     companion object {
         private const val TAG = "ModLab:GuestEnvBuilder"

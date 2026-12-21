@@ -1,6 +1,7 @@
 #include "dl_stealth_hooks.h"
 #include "dlopen_plt_monitor.h"
 #include "elf_got_patcher.h"
+#include "nativeloader_ns_hook.h"
 #include "plt_hook_backend.h"
 
 #include <android/log.h>
@@ -200,6 +201,7 @@ private:
 
         dlopen_monitor_.AppendMonitorEntries(entries);
         AppendDlStealthHookEntries(entries);
+        AppendNativeLoaderNsHookEntries(entries);
         if (entries.empty()) {
             return 0;
         }

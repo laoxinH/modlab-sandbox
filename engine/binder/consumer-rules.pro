@@ -6,6 +6,8 @@
 -keep class com.modlab.sandbox.engine.binder.DefaultServiceManagerHook$* { *; }
 -keep class com.modlab.sandbox.engine.binder.TypeBasedArgRewriter { *; }
 -keep class com.modlab.sandbox.engine.binder.BinderReflection { *; }
+-keep class com.modlab.sandbox.engine.binder.loopback.BinderLoopbackDispatcher { *; }
+-keep interface com.modlab.sandbox.engine.binder.loopback.StubMethodBridge { *; }
 -keep interface com.modlab.sandbox.engine.binder.** { *; }
 -keep interface com.modlab.sandbox.engine.binder.proxies.** { *; }
 

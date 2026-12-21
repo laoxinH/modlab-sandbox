@@ -38,6 +38,7 @@ object StealthProcRuleBuilder {
         "libxdl",
     )
 
+    @Suppress("LongMethod") // Path-rule assembly stays centralized so ordering is auditable.
     fun build(
         policy: StealthPolicy,
         guestPackageName: String,
@@ -45,6 +46,10 @@ object StealthProcRuleBuilder {
         sandboxRoot: String,
         userId: Int,
         virtualCodeDir: String? = null,
+        hostSourceDir: String = "",
+        hostNativeLibDir: String = "",
+        guestSourceDir: String = "",
+        guestNativeLibDir: String = "",
     ): StealthProcSpec {
         if (!policy.isProcHidingActive) {
             return StealthProcSpec.DISABLED
@@ -68,17 +73,42 @@ object StealthProcRuleBuilder {
         val externalObbDir = "$userRoot/external/Android/obb/$guestPackageName"
         val cacheDir = "$userRoot/cache/$guestPackageName"
 
-        val virtualLibDir = "$effectiveVirtualCodeDir/lib/arm64"
+        val virtualLibDir = guestNativeLibDir
+            .takeIf { it.isNotBlank() && !it.startsWith(normalizedRoot) }
+            ?: "$effectiveVirtualCodeDir/lib/arm64"
         val guestStandardDataDir = "/data/user/0/$guestPackageName"
         val guestStandardDeDataDir = "/data/user_de/0/$guestPackageName"
         val guestStandardExternalDataDir = "/storage/emulated/0/Android/data/$guestPackageName"
         val guestStandardExternalObbDir = "/storage/emulated/0/Android/obb/$guestPackageName"
 
+        val hostPathRewrites = buildHostPathRewrites(
+            hostPackageName = hostPackageName,
+            guestStandardDataDir = guestStandardDataDir,
+            guestStandardDeDataDir = guestStandardDeDataDir,
+            hostSourceDir = hostSourceDir,
+            guestSourceDir = guestSourceDir,
+            hostNativeLibDir = hostNativeLibDir,
+            guestNativeLibDir = guestNativeLibDir,
+        )
+
         val basePathRewrites = listOf(
             appDir to effectiveVirtualCodeDir,
             nativeLibDir to virtualLibDir,
             dataDir to guestStandardDataDir,
+        ) + hostPathRewrites
+
+        // Host install code (engine APK/libs) is rewritten in maps/mountinfo content so guest
+        // mappings keep a coherent, hole-free file name. fd readlink is a different surface: a
+        // guest that verifies an open fd's backing certificate must only see fds that really
+        // reference the guest APK. Attributing the host engine APK fd to the guest APK path
+        // creates a false match backed by the wrong certificate, so host install paths stay
+        // out of readlink and only host data-dir fds are relocated.
+        val hostDataReadlinkRewrites = buildHostDataDirRewrites(
+            hostPackageName = hostPackageName,
+            guestStandardDataDir = guestStandardDataDir,
+            guestStandardDeDataDir = guestStandardDeDataDir,
         )
+
         val baseReadlinkRewrites = listOf(
             dataDir to guestStandardDataDir,
             deDataDir to guestStandardDeDataDir,
@@ -86,7 +116,7 @@ object StealthProcRuleBuilder {
             externalObbDir to guestStandardExternalObbDir,
             appDir to effectiveVirtualCodeDir,
             nativeLibDir to virtualLibDir,
-        )
+        ) + hostDataReadlinkRewrites
 
         return StealthProcSpec(
             enabled = true,
@@ -96,6 +126,48 @@ object StealthProcRuleBuilder {
             processShortName = computeProcessShortName(guestPackageName),
             tempFallbackDir = cacheDir,
         )
+    }
+
+    // The guest process also loads the host sandbox engine APK/libs. Those mappings are
+    // legitimate for the process, but maps/smaps would otherwise expose
+    // `/data/app/.../com.modlab.sandbox...`. Rewrite host install/data paths to the guest
+    // real install path in every proc surface. Applying this only to readlink leaves raw
+    // maps lines to be removed by the host-package hide token, which creates executable-map
+    // holes that APK/env scanners report as unknown exec items.
+
+    /**
+     * Data-directory aliases keep the sandbox database/socket fds from advertising the host
+     * package name while staying inside a guest-private path shape. Install code paths are
+     * intentionally excluded from readlink (see [build]).
+     */
+    private fun buildHostDataDirRewrites(
+        hostPackageName: String,
+        guestStandardDataDir: String,
+        guestStandardDeDataDir: String,
+    ): List<Pair<String, String>> = buildList {
+        if (hostPackageName.isBlank()) return@buildList
+        add("/data/user/0/$hostPackageName" to guestStandardDataDir)
+        add("/data/data/$hostPackageName" to guestStandardDataDir)
+        add("/data/user_de/0/$hostPackageName" to guestStandardDeDataDir)
+    }
+
+    private fun buildHostPathRewrites(
+        hostPackageName: String,
+        guestStandardDataDir: String,
+        guestStandardDeDataDir: String,
+        hostSourceDir: String,
+        guestSourceDir: String,
+        hostNativeLibDir: String,
+        guestNativeLibDir: String,
+    ): List<Pair<String, String>> = buildList {
+        val hostDataDir = if (hostPackageName.isNotBlank()) "/data/user/0/$hostPackageName" else ""
+        val legacyHostDataDir = if (hostPackageName.isNotBlank()) "/data/data/$hostPackageName" else ""
+        val hostDeDataDir = if (hostPackageName.isNotBlank()) "/data/user_de/0/$hostPackageName" else ""
+        if (hostSourceDir.isNotBlank() && guestSourceDir.isNotBlank()) add(hostSourceDir to guestSourceDir)
+        if (hostNativeLibDir.isNotBlank() && guestNativeLibDir.isNotBlank()) add(hostNativeLibDir to guestNativeLibDir)
+        if (hostDataDir.isNotBlank()) add(hostDataDir to guestStandardDataDir)
+        if (legacyHostDataDir.isNotBlank()) add(legacyHostDataDir to guestStandardDataDir)
+        if (hostDeDataDir.isNotBlank()) add(hostDeDataDir to guestStandardDeDataDir)
     }
 
     /**

@@ -14,6 +14,8 @@ internal object ProjectConfig {
     const val NDK_VERSION = "26.1.10909125"
     const val CMAKE_VERSION = "3.22.1"
     const val STUB_SLOT_COUNT = 16
+    const val STUB_LANE_COUNT = 4
+    const val ISOLATED_SLOT_COUNT = 4
     val JAVA_VERSION: JavaVersion = JavaVersion.VERSION_21
     val ABI_FILTERS: Set<String> = setOf("arm64-v8a")
 }

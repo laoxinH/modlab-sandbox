@@ -85,23 +85,27 @@ class DefaultBinderProxyBootstrapStep(
             handlerHolder.rememberIfAbsent(handlerProxy)
             guestClassLoader?.let { handlerProxy.guestClassLoader = it }
         }
-        val report = registry.installAll()
+        val loopbackMode = BinderLoopbackBootstrapper.resolveMode(request.stealthPolicy)
+        val stubDexCacheDir = resolveStubDexCacheDir(request.sandboxRoot)
+        val loopbackPlan = BinderLoopbackBootstrapper.prepareAndInstall(
+            mode = loopbackMode,
+            registry = registry,
+            binderContext = binderContext,
+            dexCacheDir = stubDexCacheDir,
+            logger = logger,
+        )
+        val report = registry.installAll(loopbackHandledServices = loopbackPlan.boundServices)
         activeRegistry = registry
-        installSecondaryServiceFallback(binderContext, registry)
+        if (!loopbackPlan.skipServiceManagerFallback) {
+            installSecondaryServiceFallback(binderContext, registry)
+        }
         return evaluateInstallReport(request.packageRecord.packageName, report)
     }
 
     private fun buildBinderDelegates(request: GuestBootstrapRequest): BinderProxyDelegates {
         val virtualDelegate = createVirtualPackageDelegate(request)
         val pathLayout = SandboxPathLayout(request.sandboxRoot)
-        val installInterceptor = GuestPackageInstallInterceptor(
-            hostPackageName = request.hostPackageName,
-            guestPackageName = request.packageRecord.packageName,
-            userId = request.packageRecord.userId,
-            pathLayout = pathLayout,
-            contextProvider = guestContextProvider,
-            logger = logger,
-        )
+        val installInterceptor = createInstallInterceptor(request, pathLayout)
         val packageInstallerDelegate = GuestPackageInstallerDelegate(
             hostPackageName = request.hostPackageName,
             guestPackageName = request.packageRecord.packageName,
@@ -139,6 +143,23 @@ class DefaultBinderProxyBootstrapStep(
             packageInstallerDelegate = packageInstallerDelegate,
         )
     }
+
+    private fun createInstallInterceptor(
+        request: GuestBootstrapRequest,
+        pathLayout: SandboxPathLayout,
+    ): GuestPackageInstallInterceptor = GuestPackageInstallInterceptor(
+        hostPackageName = request.hostPackageName,
+        guestPackageName = request.packageRecord.packageName,
+        userId = request.packageRecord.userId,
+        pathLayout = pathLayout,
+        contextProvider = guestContextProvider,
+        isInstalledGuestPackage = { pkg ->
+            pkg == request.packageRecord.packageName ||
+                pkg in request.sandboxPackageNames ||
+                packageStore.contains(pkg, request.packageRecord.userId)
+        },
+        logger = logger,
+    )
 
     private fun createVirtualPackageDelegate(request: GuestBootstrapRequest): SandboxVirtualPackageDelegate =
         SandboxVirtualPackageDelegate(
@@ -199,6 +220,7 @@ class DefaultBinderProxyBootstrapStep(
         guestProcessName = request.resolvedProcessName,
         userId = request.packageRecord.userId,
         hostUid = request.hostUid,
+        slotIndex = request.slotIndex,
         authorityMappings = intentRewriter.currentAuthorityMappings(),
         onDiagnostic = { err ->
             logger.w(
@@ -240,17 +262,38 @@ class DefaultBinderProxyBootstrapStep(
         return target
     }
 
-    private fun createGuardedStartActivityDelegate(
+    internal fun createGuardedStartActivityDelegate(
         router: GuestSlotProcessRouter,
     ): com.modlab.sandbox.engine.binder.proxies.ActivityStartIntentDelegate {
         val inner = router.createStartActivityDelegate()
-        return com.modlab.sandbox.engine.binder.proxies.ActivityStartIntentDelegate { methodName, intent ->
-            val rewritten = inner.rewriteStartIntent(methodName, intent)
-            if (rewritten != null && handlerHolder.current()?.ensureFrontmostCallback() == true) {
-                logger.i(TAG, "Re-seated displaced ActivityThread.mH.mCallback before $methodName")
-            }
-            rewritten
+        return object : com.modlab.sandbox.engine.binder.proxies.ActivityStartIntentDelegate {
+            override fun rewriteStartIntent(
+                methodName: String,
+                intent: android.content.Intent,
+            ): android.content.Intent? = guardRewrite(methodName, inner.rewriteStartIntent(methodName, intent))
+
+            override fun rewriteStartIntent(
+                methodName: String,
+                intent: android.content.Intent,
+                hasResultTo: Boolean,
+            ): android.content.Intent? =
+                guardRewrite(methodName, inner.rewriteStartIntent(methodName, intent, hasResultTo))
+
+            override fun rewriteStartIntent(
+                methodName: String,
+                intent: android.content.Intent,
+                hasResultTo: Boolean,
+                resolvedType: String?,
+            ): android.content.Intent? =
+                guardRewrite(methodName, inner.rewriteStartIntent(methodName, intent, hasResultTo, resolvedType))
         }
+    }
+
+    private fun guardRewrite(methodName: String, rewritten: android.content.Intent?): android.content.Intent? {
+        if (rewritten != null && handlerHolder.current()?.ensureFrontmostCallback() == true) {
+            logger.i(TAG, "Re-seated displaced ActivityThread.mH.mCallback before $methodName")
+        }
+        return rewritten
     }
 
     private fun createLaunchCallback(virtualDelegate: SandboxVirtualPackageDelegate): ActivityLaunchCallback =
@@ -319,6 +362,12 @@ class DefaultBinderProxyBootstrapStep(
             .forEach { authority ->
                 intentRewriter.registerProviderAuthority(authority, request.slotIndex)
             }
+    }
+
+    private fun resolveStubDexCacheDir(sandboxRoot: String): java.io.File? {
+        val root = java.io.File(sandboxRoot)
+        val appDataRoot = root.parentFile?.takeIf { it.name == "files" }?.parentFile
+        return java.io.File(appDataRoot ?: root, "code_cache")
     }
 
     companion object {

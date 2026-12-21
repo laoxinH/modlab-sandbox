@@ -50,6 +50,13 @@ internal object GuestBootstrapBundleConverter {
             iconPath = bundle.iconPath,
             iconBadgeEnabled = bundle.iconBadgeEnabled,
             iconBadgePosition = bundle.iconBadgePosition,
+            realInstallSourceDir = bundle.realInstallSourceDir,
+            realInstallSplitDirs = bundle.realInstallSplitDirs,
+            realInstallNativeLibDir = bundle.realInstallNativeLibDir,
+            realInstallNativeLibDirSafe = bundle.realInstallNativeLibDirSafe,
+            hostInstallSourceDir = bundle.hostInstallSourceDir,
+            hostInstallSplitDirs = bundle.hostInstallSplitDirs,
+            hostInstallNativeLibDir = bundle.hostInstallNativeLibDir,
         )
     }
 }

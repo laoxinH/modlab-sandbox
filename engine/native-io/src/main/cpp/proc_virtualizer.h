@@ -2,13 +2,12 @@
 
 #include <atomic>
 #include <cstddef>
+#include <cstdint>
 #include <cstdio>
 #include <memory>
-#include <mutex>
 #include <string>
 #include <string_view>
 #include <sys/types.h>
-#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -16,17 +15,26 @@ namespace modlab::nativeio {
 
 enum class ProcFileKind {
     kNone = 0,
-    kMaps,
-    kSmaps,
-    kMountInfo,
-    kStatus,
-    kCmdline,
+    kMaps = 1,
+    kSmaps = 2,
+    kMountInfo = 3,
+    kStatus = 4,
+    kCmdline = 5,
+    kMounts = 6,
+    kAttrCurrent = 7,
+    kAttrPrev = 8,
+};
+
+struct ProcLineIdentityRewrite {
+    std::string source_path;
+    std::string target_path;
 };
 
 struct ProcStealthSnapshot {
     std::vector<std::string> hide_tokens;
     std::vector<std::pair<std::string, std::string>> path_rewrites;
     std::vector<std::pair<std::string, std::string>> reverse_readlink_rewrites;
+    std::vector<ProcLineIdentityRewrite> line_identity_rewrites;
     std::string process_short_name;
     std::string process_cmdline;
     std::string temp_fallback_dir;
@@ -53,8 +61,8 @@ public:
     bool IsEnabled() const noexcept;
     bool MatchProcFile(const char* path, ProcFileKind& out_kind) const noexcept;
 
-    int VirtualizeOpenedFd(int real_fd, ProcFileKind kind) noexcept;
-    FILE* VirtualizeOpenedFile(FILE* real_fp, ProcFileKind kind, const char* mode) noexcept;
+    int VirtualizeOpenedFd(int real_fd, ProcFileKind kind, const char* orig_path = nullptr) noexcept;
+    FILE* VirtualizeOpenedFile(FILE* real_fp, ProcFileKind kind, const char* mode, const char* orig_path = nullptr) noexcept;
 
     void OnFdClosed(int fd) noexcept;
     ssize_t RewriteReadlinkResult(const char* orig_path, char* buf, std::size_t bufsiz, ssize_t orig_len) noexcept;
@@ -62,13 +70,10 @@ public:
 
 private:
     int CreateVirtualFdWithContent(std::string_view content, const ProcStealthSnapshot& snap) noexcept;
-    void TrackVirtualFd(int fd, ProcFileKind kind) noexcept;
+    void TrackVirtualFd(int fd, ProcFileKind kind, const char* orig_path) noexcept;
 
     std::shared_ptr<const ProcStealthSnapshot> snapshot_;
     std::atomic<bool> stealth_enabled_{false};
-    mutable std::mutex fd_mutex_;
-    std::unordered_map<int, ProcFileKind> virtual_fds_;
-    std::atomic<bool> has_tracked_fds_{false};
     std::atomic<std::uint64_t> temp_seq_{0};
 };
 

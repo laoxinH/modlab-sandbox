@@ -212,7 +212,7 @@ private fun HostAppPickerRow(
     isAnyImporting: Boolean,
     onImport: () -> Unit,
 ) {
-    val canImport = !app.isAlreadyInSandbox && !isAnyImporting
+    val canImport = (!app.isAlreadyInSandbox || app.hasUpdate) && !isAnyImporting
     ModLabSegmentedListItem(
         index = index,
         count = count,
@@ -236,6 +236,7 @@ private fun HostAppPickerRow(
         trailingContent = {
             HostAppImportAction(
                 isAlreadyInSandbox = app.isAlreadyInSandbox,
+                hasUpdate = app.hasUpdate,
                 isImportingThis = isImportingThis,
                 enabled = canImport,
                 onImport = onImport,
@@ -293,12 +294,17 @@ private fun CompactBadge(
 @Composable
 private fun HostAppImportAction(
     isAlreadyInSandbox: Boolean,
+    hasUpdate: Boolean,
     isImportingThis: Boolean,
     enabled: Boolean,
     onImport: () -> Unit,
 ) {
     when {
         isImportingThis -> CircularProgressIndicator(modifier = Modifier.size(ButtonDefaults.IconSize))
+
+        hasUpdate -> FilledTonalButton(onClick = onImport, enabled = enabled) {
+            Text(text = "更新")
+        }
 
         isAlreadyInSandbox -> CompactBadge(
             text = "已导入",

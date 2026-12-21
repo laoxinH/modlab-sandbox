@@ -63,6 +63,9 @@ object NativeIoBridge {
             exemptPrefixes: Array<String>,
         ): Int = nativeSyncRules(sourcePrefixes, targetPrefixes, sandboxRoots, exemptPrefixes)
 
+        override fun configureIsolatedDeny(denyPrefixes: Array<String>, isolatedUid: Int): Int =
+            nativeConfigureIsolatedDeny(denyPrefixes, isolatedUid)
+
         override fun clearRules(): Int = nativeClearRules()
 
         override fun setInterceptionEnabled(enabled: Boolean): Int = nativeSetInterceptionEnabled(enabled)
@@ -120,6 +123,8 @@ object NativeIoBridge {
         sandboxRoots: Array<String>,
         exemptPrefixes: Array<String>,
     ): Int
+
+    private external fun nativeConfigureIsolatedDeny(denyPrefixes: Array<String>, isolatedUid: Int): Int
 
     private external fun nativeClearRules(): Int
 

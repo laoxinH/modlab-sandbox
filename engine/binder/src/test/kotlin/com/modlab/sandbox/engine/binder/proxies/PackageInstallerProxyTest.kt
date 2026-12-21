@@ -3,6 +3,7 @@ package com.modlab.sandbox.engine.binder.proxies
 import android.app.AppOpsManager
 import android.content.IntentSender
 import android.content.pm.PackageInstaller
+import android.os.IInterface
 import android.os.ParcelFileDescriptor
 import com.modlab.sandbox.engine.binder.AbstractBinderProxy
 import com.modlab.sandbox.engine.binder.BinderContext
@@ -12,6 +13,7 @@ import io.mockk.mockk
 import io.mockk.verify
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -19,7 +21,7 @@ import java.lang.reflect.Method
 import java.lang.reflect.Proxy
 
 class PackageInstallerProxyTest {
-    private interface FakeSession {
+    private interface FakeSession : IInterface {
         fun openWrite(name: String, offsetBytes: Long, lengthBytes: Long): ParcelFileDescriptor?
 
         fun getNames(): Array<String>
@@ -113,6 +115,10 @@ class PackageInstallerProxyTest {
         assertEquals(0x4000_0001, sessionId)
 
         val session = wrappedInstaller.openSession(sessionId)!!
+        val sessionBinder = session.asBinder()
+        assertEquals("android.content.pm.IPackageInstallerSession", sessionBinder.interfaceDescriptor)
+        assertSame(session, sessionBinder.queryLocalInterface("android.content.pm.IPackageInstallerSession"))
+        assertNull(sessionBinder.queryLocalInterface("android.content.pm.OtherInterface"))
         assertSame(mockPfd, session.openWrite("base.apk", 0L, 128L))
         assertArrayEquals(arrayOf("base.apk"), session.getNames())
         session.commit(mockSender, false)

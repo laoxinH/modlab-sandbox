@@ -13,6 +13,8 @@ data class IoRuleSnapshot(
     val rules: List<IoRedirectRule>,
     val sandboxRoots: Set<String> = emptySet(),
     val exemptPrefixes: Set<String> = emptySet(),
+    val isolatedDenyPrefixes: Set<String> = emptySet(),
+    val isolatedUid: Int = -1,
 )
 
 /** Result of evaluating a path against an [IoPathMatcher]. */

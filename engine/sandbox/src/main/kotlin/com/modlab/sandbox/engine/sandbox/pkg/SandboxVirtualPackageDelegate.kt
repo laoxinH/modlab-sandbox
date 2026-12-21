@@ -295,7 +295,7 @@ class SandboxVirtualPackageDelegate(
         processName = component.processName
         exported = component.exported
         permission = component.permission
-        theme = component.theme
+        theme = component.theme.takeIf { it != 0 } ?: appInfo.theme
         flags = component.flags
         launchMode = component.launchMode
         configChanges = component.configChanges

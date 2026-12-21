@@ -4,14 +4,79 @@ import com.modlab.sandbox.core.common.logging.ModLabLogger
 import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.engine.nativeio.NativeIoBridge
 import com.modlab.sandbox.engine.nativeio.SeccompSyscallStats
+import com.modlab.sandbox.engine.sandbox.ipc.CrashLoopCircuitBreaker
+import com.modlab.sandbox.engine.sandbox.ipc.CrashLoopDecision
+import com.modlab.sandbox.engine.sandbox.ipc.CrashLoopPayload
 import com.modlab.sandbox.engine.sandbox.ipc.GuestControlChannel
 import com.modlab.sandbox.engine.sandbox.ipc.GuestTelemetryPayload
 import com.modlab.sandbox.engine.sandbox.ipc.ModuleLoadFailureDto
+import com.modlab.sandbox.engine.sandbox.ipc.SlotHeartbeatPayload
+import com.modlab.sandbox.engine.sandbox.stub.StubRuntimeHooks
 
 /** Builds and dispatches guest bootstrap telemetry (including optional seccomp raw syscall counters). */
 internal object GuestBootstrapTelemetryReporter {
     private const val TAG = "GuestSlotRuntime"
     private const val MAX_SECCOMP_EVENT_LOG_LEN = 512
+    private const val MS_PER_SECOND = 1000L
+
+    fun reportSlotExitedSafe(slotIndex: Int, controlChannel: GuestControlChannel, logger: ModLabLogger) {
+        val result = controlChannel.reportSlotExited(slotIndex)
+        if (result is AppResult.Failure) {
+            logger.w(
+                TAG,
+                "Failed to report slot exit",
+                mapOf("slot" to slotIndex.toString(), "code" to result.error.code),
+            )
+        }
+    }
+
+    fun reportHeartbeatSafe(
+        slotIndex: Int,
+        packageName: String,
+        userId: Int,
+        pid: Int,
+        controlChannel: GuestControlChannel,
+        logger: ModLabLogger,
+    ) {
+        val result = controlChannel.reportSlotHeartbeat(
+            SlotHeartbeatPayload(slotIndex = slotIndex, packageName = packageName, userId = userId, pid = pid),
+        )
+        if (result is AppResult.Failure) {
+            logger.w(TAG, "Failed to report slot PID heartbeat", mapOf("code" to result.error.code))
+        }
+    }
+
+    fun handleCrashLoopTripped(
+        slotIndex: Int,
+        packageName: String,
+        userId: Int,
+        trip: CrashLoopDecision.Trip,
+        controlChannel: GuestControlChannel,
+        logger: ModLabLogger,
+    ) {
+        val message = "客体进程连续异常退出（${trip.windowMs / MS_PER_SECOND}s 内重启 ${trip.attemptCount} 次），" +
+            "可能触发应用加固/反虚拟化保护"
+        logger.e(
+            TAG,
+            message,
+            mapOf(
+                "slot" to slotIndex.toString(),
+                "packageName" to packageName,
+                "code" to CrashLoopCircuitBreaker.CODE_CRASH_LOOP_TRIPPED,
+            ),
+        )
+        val payload = CrashLoopPayload(
+            slotIndex = slotIndex,
+            packageName = packageName,
+            userId = userId,
+            attemptCount = trip.attemptCount,
+            windowMs = trip.windowMs,
+            message = message,
+        )
+        StubRuntimeHooks.markCircuitBreakerTripped(slotIndex) {
+            controlChannel.reportCrashLoop(payload)
+        }
+    }
 
     fun reportTelemetrySafe(report: GuestBootstrapReport, controlChannel: GuestControlChannel, logger: ModLabLogger) {
         val binderHealth = report.binderReport.healthSnapshot

@@ -67,6 +67,27 @@ class SandboxLaunchSnapshotStore(
         }
     }
 
+    fun clearByPackage(packageName: String, userId: Int): Int {
+        val dir = ipcDir()
+        if (!dir.isDirectory) return 0
+        var removed = 0
+        dir.listFiles { file ->
+            file.isFile && file.name.startsWith("slot_") && file.name.endsWith("_launch.json")
+        }.orEmpty().forEach { file ->
+            val bundle = runCatching {
+                json.decodeFromString<GuestLaunchBundle>(file.readText(Charsets.UTF_8))
+            }.getOrNull()
+            if (bundle != null &&
+                bundle.packageRecord.packageName == packageName &&
+                bundle.packageRecord.userId == userId &&
+                file.delete()
+            ) {
+                removed++
+            }
+        }
+        return removed
+    }
+
     private fun ipcDir(): File = File(pathLayout.sandboxRoot, IPC_DIR_NAME)
 
     private fun snapshotFile(slotIndex: Int): File = File(ipcDir(), "slot_${slotIndex}_launch.json")

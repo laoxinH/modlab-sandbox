@@ -17,11 +17,9 @@ import com.modlab.sandbox.engine.binder.LaunchActivityResolution
 import com.modlab.sandbox.engine.binder.proxies.ActivityThreadHandlerProxy
 import com.modlab.sandbox.engine.sandbox.ipc.CrashLoopCircuitBreaker
 import com.modlab.sandbox.engine.sandbox.ipc.CrashLoopDecision
-import com.modlab.sandbox.engine.sandbox.ipc.CrashLoopPayload
 import com.modlab.sandbox.engine.sandbox.ipc.GuestControlChannel
 import com.modlab.sandbox.engine.sandbox.ipc.GuestLaunchBundle
 import com.modlab.sandbox.engine.sandbox.ipc.GuestXposedLogForwarder
-import com.modlab.sandbox.engine.sandbox.ipc.SlotHeartbeatPayload
 import com.modlab.sandbox.engine.sandbox.ipc.toDomain
 import com.modlab.sandbox.engine.sandbox.path.SandboxPathLayout
 import com.modlab.sandbox.engine.sandbox.pkg.SandboxVirtualPackageDelegate
@@ -40,6 +38,7 @@ import kotlinx.coroutines.runBlocking
 import java.io.File
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Coordinates cold-start wiring inside a `:p0`..`:p15` guest slot process:
@@ -68,9 +67,10 @@ class GuestSlotRuntimeCoordinator(
 ) {
     private val earlyHooksInstalled = AtomicBoolean(false)
     private val bootstrapLock = Any()
+    private val bootstrapOwnerThread = AtomicReference<Thread?>(null)
     private val prewarmRunner = GuestPrewarmRunner(hostPackageName = hostPackageName, logger = logger)
     private val stageReportExecutor = Executors.newSingleThreadExecutor { runnable ->
-        Thread(runnable, "modlab-stage-report").apply { isDaemon = true }
+        Thread(runnable, "lifecycle-stage-worker").apply { isDaemon = true }
     }
 
     @Volatile
@@ -101,6 +101,7 @@ class GuestSlotRuntimeCoordinator(
             hostPackageName = hostPackageName,
             guestPackageName = hostPackageName,
             userId = VirtualApp.DEFAULT_USER_ID,
+            slotIndex = slotIndex,
             onDiagnostic = { err ->
                 logger.w(TAG, "Early ActivityThread.mH diagnostic", mapOf("code" to err.code), err.cause)
             },
@@ -250,6 +251,13 @@ class GuestSlotRuntimeCoordinator(
     fun ensureBootstrappedForProvider(slotIndex: Int): AppResult<GuestBootstrapReport> {
         bootstrappedReport?.let { return AppResult.Success(it) }
         val resolvedSlot = if (slotIndex >= 0) slotIndex else activeSlotIndex
+        // A guest ContentProvider query can fire during Application.attachBaseContext (for example
+        // NetEase TreasurePreferences from MMKV/startup-task threads). Bootstrapping recursively on
+        // the main thread instantiates the Application twice; posting a prewarm to the main looper
+        // from a background thread deadlocks because the main thread is waiting for those tasks.
+        // While any bootstrap is in progress, answer provider queries with a fast failure instead
+        // of blocking either thread.
+        if (bootstrapOwnerThread.get() != null) return reentrantBootstrapFailure(resolvedSlot, "")
         return prewarmRunner.runOnMainLooper(resolvedSlot) {
             bootstrappedReport?.let { return@runOnMainLooper AppResult.Success(it) }
             val bundleResult = controlChannel.fetchLaunchBundle("", VirtualApp.DEFAULT_USER_ID, resolvedSlot)
@@ -286,38 +294,63 @@ class GuestSlotRuntimeCoordinator(
         bundle: GuestLaunchBundle,
         targetPackageName: String,
         userId: Int,
-    ): AppResult<GuestBootstrapReport> = synchronized(bootstrapLock) {
-        bootstrappedReport?.takeIf { it.packageName == targetPackageName && it.userId == userId }?.let {
-            return@synchronized AppResult.Success(it)
-        }
-        val pkgRecord = bundle.packageRecord.toDomain()
-        val putRes = runBlocking { packageStore.put(pkgRecord) }
-        if (putRes is AppResult.Failure) return@synchronized putRes
+    ): AppResult<GuestBootstrapReport> {
+        if (isReentrantBootstrap()) return reentrantBootstrapFailure(bundle.slotIndex, targetPackageName)
+        return synchronized(bootstrapLock) {
+            bootstrappedReport?.takeIf { it.packageName == targetPackageName && it.userId == userId }?.let {
+                return@synchronized AppResult.Success(it)
+            }
+            if (isReentrantBootstrap()) {
+                return@synchronized reentrantBootstrapFailure(bundle.slotIndex, targetPackageName)
+            }
+            val pkgRecord = bundle.packageRecord.toDomain()
+            val putRes = runBlocking { packageStore.put(pkgRecord) }
+            if (putRes is AppResult.Failure) return@synchronized putRes
 
-        xposedLogForwarder?.updateContext(
-            slotIndex = bundle.slotIndex,
-            targetPackage = pkgRecord.packageName,
-            userId = pkgRecord.userId,
-        )
-        val request = GuestBootstrapBundleConverter.toBootstrapRequest(bundle, pkgRecord)
-        val stageReporter: (LaunchStage) -> Unit = { stage ->
-            reportLaunchStageAsync(bundle.slotIndex, pkgRecord.packageName, pkgRecord.userId, stage)
-        }
-        when (val reportResult = bootstrapper.bootstrap(request, onStageChanged = stageReporter)) {
-            is AppResult.Failure -> reportResult
+            xposedLogForwarder?.updateContext(
+                slotIndex = bundle.slotIndex,
+                targetPackage = pkgRecord.packageName,
+                userId = pkgRecord.userId,
+            )
+            val request = GuestBootstrapBundleConverter.toBootstrapRequest(bundle, pkgRecord)
+            val stageReporter: (LaunchStage) -> Unit = { stage ->
+                reportLaunchStageAsync(bundle.slotIndex, pkgRecord.packageName, pkgRecord.userId, stage)
+            }
+            bootstrapOwnerThread.set(Thread.currentThread())
+            try {
+                when (val reportResult = bootstrapper.bootstrap(request, onStageChanged = stageReporter)) {
+                    is AppResult.Failure -> reportResult
 
-            is AppResult.Success -> {
-                val report = reportResult.data
-                bootstrappedReport = report
-                if (handlerHolder.current()?.ensureFrontmostCallback() == true) {
-                    logger.i(TAG, "Re-seated displaced ActivityThread.mH.mCallback after guest Application.onCreate")
+                    is AppResult.Success -> {
+                        val report = reportResult.data
+                        bootstrappedReport = report
+                        if (handlerHolder.current()?.ensureFrontmostCallback() == true) {
+                            logger.i(
+                                TAG,
+                                "Re-seated displaced ActivityThread.mH.mCallback after guest Application.onCreate",
+                            )
+                        }
+                        reportHeartbeatSafe(report.slotIndex, report.packageName, report.userId)
+                        reportTelemetrySafe(report)
+                        AppResult.Success(report)
+                    }
                 }
-                reportHeartbeatSafe(report.slotIndex, report.packageName, report.userId)
-                reportTelemetrySafe(report)
-                AppResult.Success(report)
+            } finally {
+                bootstrapOwnerThread.set(null)
             }
         }
     }
+
+    private fun isReentrantBootstrap(): Boolean = bootstrapOwnerThread.get() === Thread.currentThread()
+
+    private fun reentrantBootstrapFailure(slotIndex: Int, packageName: String): AppResult.Failure = AppResult.Failure(
+        EngineError.Process(
+            slotIndex = slotIndex,
+            packageName = packageName,
+            code = GuestPrewarmContract.CODE_PREWARM_REENTRANT,
+            message = "Re-entrant guest bootstrap blocked during Application attach",
+        ),
+    )
 
     private fun resolveTargetActivityInfo(
         report: GuestBootstrapReport,
@@ -364,46 +397,28 @@ class GuestSlotRuntimeCoordinator(
 
     private fun resolveSlot(slotIndex: Int): Int = if (slotIndex >= 0) slotIndex else activeSlotIndex
 
-    private fun reportSlotExitedSafe(slotIndex: Int) {
-        val result = controlChannel.reportSlotExited(slotIndex)
-        if (result is AppResult.Failure) {
-            logger.w(
-                TAG,
-                "Failed to report slot exit",
-                mapOf(
-                    "slot" to slotIndex.toString(),
-                    "code" to result.error.code,
-                ),
-            )
-        }
-    }
+    private fun reportSlotExitedSafe(slotIndex: Int) =
+        GuestBootstrapTelemetryReporter.reportSlotExitedSafe(slotIndex, controlChannel, logger)
 
     private fun reportLaunchStageAsync(slotIndex: Int, packageName: String, userId: Int, stage: LaunchStage) {
         if (packageName.isBlank()) return
         runCatching {
-            stageReportExecutor.execute {
-                controlChannel.reportLaunchStage(slotIndex, packageName, userId, stage)
-            }
+            stageReportExecutor.execute { controlChannel.reportLaunchStage(slotIndex, packageName, userId, stage) }
         }
     }
 
-    private fun reportHeartbeatSafe(slotIndex: Int, packageName: String, userId: Int) {
-        val result = controlChannel.reportSlotHeartbeat(
-            SlotHeartbeatPayload(
-                slotIndex = slotIndex,
-                packageName = packageName,
-                userId = userId,
-                pid = pidProvider(),
-            ),
+    private fun reportHeartbeatSafe(slotIndex: Int, packageName: String, userId: Int) =
+        GuestBootstrapTelemetryReporter.reportHeartbeatSafe(
+            slotIndex,
+            packageName,
+            userId,
+            pidProvider(),
+            controlChannel,
+            logger,
         )
-        if (result is AppResult.Failure) {
-            logger.w(TAG, "Failed to report slot PID heartbeat", mapOf("code" to result.error.code))
-        }
-    }
 
-    private fun reportTelemetrySafe(report: GuestBootstrapReport) {
+    private fun reportTelemetrySafe(report: GuestBootstrapReport) =
         GuestBootstrapTelemetryReporter.reportTelemetrySafe(report, controlChannel, logger)
-    }
 
     private fun evaluateCrashLoopGuard(slotIndex: Int, packageName: String): CrashLoopDecision.Trip? {
         if (bootstrappedReport != null) return null
@@ -415,35 +430,18 @@ class GuestSlotRuntimeCoordinator(
         packageName: String,
         userId: Int,
         trip: CrashLoopDecision.Trip,
-    ) {
-        val message = "客体进程连续异常退出（${trip.windowMs / MS_PER_SECOND}s 内重启 ${trip.attemptCount} 次），" +
-            "可能触发应用加固/反虚拟化保护"
-        logger.e(
-            TAG,
-            message,
-            mapOf(
-                "slot" to slotIndex.toString(),
-                "packageName" to packageName,
-                "code" to CrashLoopCircuitBreaker.CODE_CRASH_LOOP_TRIPPED,
-            ),
-        )
-        val payload = CrashLoopPayload(
-            slotIndex = slotIndex,
-            packageName = packageName,
-            userId = userId,
-            attemptCount = trip.attemptCount,
-            windowMs = trip.windowMs,
-            message = message,
-        )
-        StubRuntimeHooks.markCircuitBreakerTripped(slotIndex) {
-            controlChannel.reportCrashLoop(payload)
-        }
-    }
+    ) = GuestBootstrapTelemetryReporter.handleCrashLoopTripped(
+        slotIndex,
+        packageName,
+        userId,
+        trip,
+        controlChannel,
+        logger,
+    )
 
     companion object {
         private const val TAG = "GuestSlotRuntime"
         private const val KIND_PROVIDER = "provider"
         private const val UNASSIGNED_SLOT = -1
-        private const val MS_PER_SECOND = 1000L
     }
 }

@@ -247,6 +247,7 @@ object SandboxEngineModule {
                 logger = logger,
             ),
             onAfterModuleLoad = { xposedLogForwarder.flushNow() },
+            logger = logger,
         )
         return GuestProcessBootstrapper(
             hiddenApiStep = DefaultHiddenApiExemptionStep(),
@@ -262,6 +263,7 @@ object SandboxEngineModule {
                     logger = logger,
                 ),
                 onApplicationReady = { binderStep.markGuestApplicationReady(true) },
+                logger = logger,
             ),
             telemetrySink = diagnosticsProvider,
             crashAndLaunchRecorder = crashAndLaunchRecorder,

@@ -1,6 +1,7 @@
 package com.modlab.sandbox.engine.stealth.proc
 
 import com.modlab.sandbox.core.model.StealthPolicy
+import com.modlab.sandbox.engine.stealth.path.StealthVirtualCodePath
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -89,6 +90,9 @@ class StealthProcRuleBuilderTest {
                 "$expectedDataAliasRoot/users/0/lib/arm64-v8a/$guest" to "$expectedVirtual/lib/arm64",
                 "$expectedRoot/users/0/data/$guest" to "/data/user/0/$guest",
                 "$expectedDataAliasRoot/users/0/data/$guest" to "/data/user/0/$guest",
+                "/data/user/0/com.modlab.sandbox" to "/data/user/0/$guest",
+                "/data/data/com.modlab.sandbox" to "/data/user/0/$guest",
+                "/data/user_de/0/com.modlab.sandbox" to "/data/user_de/0/$guest",
             ),
             spec.pathRewrites,
         )
@@ -108,8 +112,50 @@ class StealthProcRuleBuilderTest {
                 "$expectedDataAliasRoot/users/0/app/$guest" to expectedVirtual,
                 "$expectedRoot/users/0/lib/arm64-v8a/$guest" to "$expectedVirtual/lib/arm64",
                 "$expectedDataAliasRoot/users/0/lib/arm64-v8a/$guest" to "$expectedVirtual/lib/arm64",
+                "/data/user/0/com.modlab.sandbox" to "/data/user/0/$guest",
+                "/data/data/com.modlab.sandbox" to "/data/user/0/$guest",
+                "/data/user_de/0/com.modlab.sandbox" to "/data/user_de/0/$guest",
             ),
             spec.reverseReadlinkRewrites,
+        )
+    }
+
+    @Test
+    fun `build rewrites host install paths in maps but keeps fd readlink on real backing files`() {
+        val hostSource = "/data/app/~~host==/com.modlab.sandbox-host/base.apk"
+        val hostNative = "/data/app/~~host==/com.modlab.sandbox-host/lib/arm64"
+        val guestSource = "/data/app/~~guest==/com.coolapk.market-guest/base.apk"
+        val guestNative = "/data/app/~~guest==/com.coolapk.market-guest/lib/arm64"
+        val sandboxRoot = "/data/user/0/com.modlab.sandbox/files/modlab_sandbox"
+        val spec = StealthProcRuleBuilder.build(
+            policy = StealthPolicy(enabled = true, hideProcMapsAndMountInfo = true),
+            guestPackageName = "com.coolapk.market",
+            hostPackageName = "com.modlab.sandbox",
+            sandboxRoot = sandboxRoot,
+            userId = 0,
+            hostSourceDir = hostSource,
+            hostNativeLibDir = hostNative,
+            guestSourceDir = guestSource,
+            guestNativeLibDir = guestNative,
+        )
+
+        assertTrue(spec.pathRewrites.contains(hostSource to guestSource))
+        assertTrue(spec.pathRewrites.contains(hostNative to guestNative))
+        assertTrue(spec.pathRewrites.contains("$sandboxRoot/users/0/lib/arm64-v8a/com.coolapk.market" to guestNative))
+        assertTrue(
+            spec.pathRewrites.contains(
+                "/data/data/com.modlab.sandbox/files/modlab_sandbox/users/0/lib/arm64-v8a/com.coolapk.market" to
+                    guestNative,
+            ),
+        )
+        assertTrue(spec.pathRewrites.contains("/data/user/0/com.modlab.sandbox" to "/data/user/0/com.coolapk.market"))
+        assertTrue(spec.pathRewrites.contains("/data/data/com.modlab.sandbox" to "/data/user/0/com.coolapk.market"))
+        assertFalse(spec.reverseReadlinkRewrites.contains(hostSource to guestSource))
+        assertFalse(spec.reverseReadlinkRewrites.contains(hostNative to guestNative))
+        assertTrue(
+            spec.reverseReadlinkRewrites.contains(
+                "/data/user/0/com.modlab.sandbox" to "/data/user/0/com.coolapk.market",
+            ),
         )
     }
 
@@ -125,14 +171,15 @@ class StealthProcRuleBuilderTest {
         )
 
         assertEquals("com.demo.app", spec.processShortName)
+        val virtualAppDir = StealthVirtualCodePath.virtualAppDir("com.demo.app", 2)
         assertTrue(
             spec.pathRewrites.contains(
-                "/sandbox/users/2/app/com.demo.app" to "/data/app/~~virtual==/com.demo.app-u2",
+                "/sandbox/users/2/app/com.demo.app" to virtualAppDir,
             ),
         )
         assertTrue(
             spec.pathRewrites.contains(
-                "/sandbox/users/2/lib/arm64-v8a/com.demo.app" to "/data/app/~~virtual==/com.demo.app-u2/lib/arm64",
+                "/sandbox/users/2/lib/arm64-v8a/com.demo.app" to "$virtualAppDir/lib/arm64",
             ),
         )
         assertEquals("/sandbox/users/2/cache/com.demo.app", spec.tempFallbackDir)

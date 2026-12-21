@@ -139,7 +139,12 @@ data class HostInstalledApp(
     val splitApkPaths: List<String> = emptyList(),
     val isSystemApp: Boolean = false,
     val isAlreadyInSandbox: Boolean = false,
+    val sandboxVersionCode: Long? = null,
 ) {
     val hasSplitApks: Boolean
         get() = splitApkPaths.isNotEmpty()
+
+    /** True when the host package has a newer versionCode than the copy installed in the sandbox. */
+    val hasUpdate: Boolean
+        get() = isAlreadyInSandbox && sandboxVersionCode != null && versionCode > sandboxVersionCode
 }

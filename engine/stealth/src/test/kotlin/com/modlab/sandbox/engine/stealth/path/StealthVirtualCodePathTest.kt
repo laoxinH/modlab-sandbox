@@ -10,18 +10,15 @@ import org.junit.jupiter.api.Test
 class StealthVirtualCodePathTest {
     @Test
     fun `calculates deterministic virtual app apk and native lib paths`() {
+        val appDir = StealthVirtualCodePath.virtualAppDir("com.example.app", 0)
+        assertTrue(Regex("/data/app/~~[A-Za-z0-9_-]{13}==/com\\.example\\.app-[A-Za-z0-9_-]{18}==").matches(appDir))
+        assertEquals(appDir, StealthVirtualCodePath.virtualAppDir("com.example.app", 0))
+        assertEquals("$appDir/base.apk", StealthVirtualCodePath.virtualBaseApkPath("com.example.app", 0))
         assertEquals(
-            "/data/app/~~virtual==/com.example.app-u0",
-            StealthVirtualCodePath.virtualAppDir("com.example.app", 0),
-        )
-        assertEquals(
-            "/data/app/~~virtual==/com.example.app-u0/base.apk",
-            StealthVirtualCodePath.virtualBaseApkPath("com.example.app", 0),
-        )
-        assertEquals(
-            "/data/app/~~virtual==/com.example.app-u3/lib/arm64",
+            StealthVirtualCodePath.virtualAppDir("com.example.app", 3) + "/lib/arm64",
             StealthVirtualCodePath.virtualNativeLibDir("com.example.app", 3),
         )
+        assertTrue(appDir != StealthVirtualCodePath.virtualAppDir("com.example.app", 1))
     }
 
     @Test
@@ -33,12 +30,11 @@ class StealthVirtualCodePathTest {
             realNativeLibDir = "/sandbox/users/1/lib/arm64-v8a/com.example.app/",
         )
 
+        val virtualDir = StealthVirtualCodePath.virtualAppDir("com.example.app", 1)
         assertEquals(
             listOf(
-                "/data/app/~~virtual==/com.example.app-u1/lib/arm64" to
-                    "/sandbox/users/1/lib/arm64-v8a/com.example.app",
-                "/data/app/~~virtual==/com.example.app-u1" to
-                    "/sandbox/users/1/app/com.example.app",
+                "$virtualDir/lib/arm64" to "/sandbox/users/1/lib/arm64-v8a/com.example.app",
+                virtualDir to "/sandbox/users/1/app/com.example.app",
             ),
             pairs,
         )
@@ -60,7 +56,7 @@ class StealthVirtualCodePathTest {
             ).isEmpty(),
         )
         assertEquals(
-            "/data/app/~~virtual==/com.example.app-u0",
+            StealthVirtualCodePath.virtualAppDir("com.example.app", 0),
             StealthVirtualCodePath.resolveVirtualAppDir(activePolicy, "com.example.app", 0),
         )
         assertEquals(

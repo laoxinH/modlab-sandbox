@@ -265,7 +265,7 @@ class GuestXposedLogForwarder(
         private const val UNASSIGNED_SLOT = -1
         private const val BASE_ENVELOPE_OVERHEAD_BYTES = 256
         private const val ITEM_SEPARATOR_OVERHEAD = 4
-        private const val FLUSHER_THREAD_NAME = "modlab-xposed-log-flusher"
+        private const val FLUSHER_THREAD_NAME = "log-dispatch-worker"
         private const val TAG = "GuestXposedLogFwd"
         private val COMPACT_JSON = Json { encodeDefaults = false }
     }

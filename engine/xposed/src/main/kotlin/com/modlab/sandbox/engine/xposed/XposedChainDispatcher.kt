@@ -18,7 +18,9 @@ import java.util.concurrent.atomic.AtomicLong
  * Coordinates libxposed API 102 [XposedInterface.Chain] interceptors per hooked [Executable].
  *
  * Interceptors execute in descending priority order (FIFO on ties) and support argument mutation,
- * short-circuit return replacement, [XposedInterface.ExceptionMode] fault isolation, and dynamic unhooking.
+ * short-circuit return replacement, [XposedInterface.ExceptionMode] fault isolation, and logical
+ * dynamic unhooking (retaining the underlying ART [HookSlot] and passing through directly to
+ * `backup` when no interceptors remain, avoiding unsafe runtime `lsplant::UnHook` calls).
  */
 class XposedChainDispatcher(
     private val backend: ArtHookBackend,
@@ -58,7 +60,7 @@ class XposedChainDispatcher(
 
     fun activeHookCount(target: Executable): Int = slots[target]?.activeCount() ?: 0
 
-    fun totalHookedTargets(): Int = slots.size
+    fun totalHookedTargets(): Int = slots.values.count { it.activeCount() > 0 }
 
     private fun getOrCreateSlot(target: Executable, modulePackage: String): HookSlot {
         slots[target]?.let { return it }
@@ -83,27 +85,6 @@ class XposedChainDispatcher(
                     )
                     faultListener.onFault(err)
                     throw HookFailedError(err.message, err.cause)
-                }
-            }
-        }
-    }
-
-    private fun releaseSlotIfEmpty(target: Executable, slot: HookSlot) {
-        if (slot.activeCount() > 0) return
-        synchronized(this) {
-            if (slot.activeCount() == 0 && slots[target] === slot) {
-                slots.remove(target)
-                val unhookResult = backend.unhook(target)
-                if (unhookResult is AppResult.Failure) {
-                    faultListener.onFault(
-                        EngineError.Xposed(
-                            modulePackage = "com.modlab.sandbox.engine.xposed",
-                            code = unhookResult.error.code,
-                            message = unhookResult.error.message,
-                            cause = unhookResult.error.cause,
-                            context = unhookResult.error.context,
-                        ),
-                    )
                 }
             }
         }
@@ -160,6 +141,9 @@ class XposedChainDispatcher(
             val isStatic = target is Method && Modifier.isStatic(target.modifiers)
             val thisObj = if (isStatic || rawArgs.isEmpty()) null else rawArgs[0]
             val callArgs = if (isStatic) rawArgs else rawArgs.copyOfRange(1, rawArgs.size)
+            if (entries.isEmpty() || XposedInternalBypass.isBypassed()) {
+                return invokeExecutable(backup, thisObj, callArgs)
+            }
             return executeChain(target, backup, snapshotEntries(), thisObj, callArgs)
         }
     }
@@ -175,8 +159,10 @@ class XposedChainDispatcher(
 
         override fun unhook() {
             if (entry.hookerRef.getAndSet(null) != null) {
+                // Logical detach only: keep the ART HookSlot installed so empty chains pass
+                // straight through to `backup` without invoking lsplant::UnHook (which calls
+                // JNI FromReflectedMethod(backup) and can crash ART under JniIdType::kIndices).
                 slot.removeEntry(entry)
-                releaseSlotIfEmpty(target, slot)
             }
         }
 

@@ -129,6 +129,13 @@ object StubRuntimeHooks {
 open class StubActivity : Activity() {
     open val slotIndex: Int = UNASSIGNED_SLOT
 
+    /**
+     * Component lane inside a process slot. Lane 0 uses the legacy `StubActivity$PN` names;
+     * lanes 1..N-1 use generated `StubLaneActivityP{N}L{lane}` classes so different guest
+     * activities keep distinct AMS component identities and `REORDER_TO_FRONT` can reuse them.
+     */
+    open val laneIndex: Int = 0
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val breakerCallback = StubRuntimeHooks.consumeCircuitBreakerCallback(slotIndex)

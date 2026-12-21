@@ -119,7 +119,11 @@ internal class AppsImportCoordinator(
                         hostPicker = state.hostPicker.copy(
                             importingPackageName = null,
                             apps = state.hostPicker.apps.map { app ->
-                                if (app.packageName == packageName) app.copy(isAlreadyInSandbox = true) else app
+                                if (app.packageName == packageName) {
+                                    app.copy(isAlreadyInSandbox = true, sandboxVersionCode = app.versionCode)
+                                } else {
+                                    app
+                                }
                             },
                         ),
                     )

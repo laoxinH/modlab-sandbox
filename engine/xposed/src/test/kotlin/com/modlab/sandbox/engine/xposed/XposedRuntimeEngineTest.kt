@@ -14,6 +14,7 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import java.lang.reflect.Executable
 import java.lang.reflect.Method
 import java.util.concurrent.CopyOnWriteArrayList
@@ -118,6 +119,25 @@ class XposedRuntimeEngineTest {
         val failure = assertInstanceOf(AppResult.Failure::class.java, result)
         val error = assertInstanceOf(EngineError.Xposed::class.java, failure.error)
         assertEquals("ENG_XP_NOT_INITIALIZED", error.code)
+    }
+
+    @Test
+    fun `installFrameworkHook requires initialize and records the framework target`() {
+        val backend = InMemoryArtBackend()
+        val engine = XposedRuntimeEngine(backend = backend)
+        val target = DummySubject::class.java.getDeclaredMethod("ping")
+        val hooker = object : io.github.libxposed.api.XposedInterface.Hooker {
+            override fun intercept(chain: io.github.libxposed.api.XposedInterface.Chain): Any? = chain.proceed()
+        }
+
+        assertThrows<IllegalStateException> {
+            engine.installFrameworkHook(target, "framework-test", hooker)
+        }
+        assertInstanceOf(AppResult.Success::class.java, engine.initialize())
+        engine.installFrameworkHook(target, "framework-test", hooker)
+
+        assertTrue(backend.isHooked(target))
+        assertEquals(1, engine.dispatcher.activeHookCount(target))
     }
 
     @Test

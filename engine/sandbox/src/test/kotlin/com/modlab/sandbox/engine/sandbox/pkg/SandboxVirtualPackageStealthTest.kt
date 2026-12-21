@@ -270,8 +270,10 @@ class SandboxVirtualPackageStealthTest {
         val result = builder.buildEnvironment(request)
 
         assertTrue(result is com.modlab.sandbox.core.error.AppResult.Success)
-        assertTrue(capturedDexPath.contains("/data/app/~~virtual==/com.example.guest-u0/base.apk"))
-        assertTrue(capturedDexPath.contains("/data/app/~~virtual==/com.example.guest-u0/split_config.arm64_v8a.apk"))
+        assertTrue(capturedDexPath.contains("/data/app/~~"))
+        assertTrue(capturedDexPath.contains("/com.example.guest-"))
+        assertTrue(capturedDexPath.contains("/base.apk"))
+        assertTrue(capturedDexPath.contains("/split_config.arm64_v8a.apk"))
         assertFalse(capturedDexPath.contains("com.modlab.sandbox"))
     }
 

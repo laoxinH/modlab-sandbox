@@ -8,14 +8,20 @@ set(MODLAB_PLT_BACKEND "LSPLT" CACHE STRING "PLT Hook backend implementation: BY
 set_property(CACHE MODLAB_PLT_BACKEND PROPERTY STRINGS BYTEHOOK LSPLT)
 
 set(MODLAB_IO_SOURCES
+    binder_runtime_lookup.cpp
+    binder_transact_hook.cpp
+    guest_mount_identity.cpp
+    isolated_deny_policy.cpp
     native_crash_dump.cpp
     native_crash_recorder.cpp
     native_io_bridge.cpp
+    native_io_jni_helpers.cpp
     path_redirector.cpp
     posix_io_callbacks.cpp
     posix_io_hooks.cpp
     posix_syscall_hook.cpp
     proc_content_filter.cpp
+    proc_vfd_table.cpp
     proc_virtualizer.cpp
     seccomp_raw_syscall.cpp
     seccomp_snapshot.cpp
@@ -33,6 +39,7 @@ elseif(MODLAB_PLT_BACKEND STREQUAL "LSPLT")
         dl_stealth_hooks.cpp
         elf_android_rela.cpp
         elf_got_patcher.cpp
+        nativeloader_ns_hook.cpp
         proc_maps_protector.cpp
         dlopen_plt_monitor.cpp
     )

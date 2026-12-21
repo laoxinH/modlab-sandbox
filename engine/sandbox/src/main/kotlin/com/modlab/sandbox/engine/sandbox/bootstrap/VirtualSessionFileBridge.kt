@@ -61,7 +61,7 @@ internal object VirtualSessionFileBridge {
                     finished.countDown()
                 }
             },
-            "ModLab-FileBridge-${file.name}",
+            "session-io-${file.name}",
         ).apply {
             isDaemon = true
             start()

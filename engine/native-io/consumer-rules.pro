@@ -7,5 +7,8 @@
 -keep,includedescriptorclasses class com.modlab.sandbox.engine.nativeio.NativeCrashRecorderBridge {
     native <methods>;
 }
+-keep,includedescriptorclasses class com.modlab.sandbox.engine.nativeio.BinderTransactHookBridge {
+    native <methods>;
+}
 -keep class com.modlab.sandbox.engine.nativeio.ProcStealthConfig { *; }
 -keep class com.modlab.sandbox.engine.nativeio.ProcStealthConfig$* { *; }

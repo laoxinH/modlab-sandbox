@@ -64,6 +64,39 @@ class SandboxIoRuleBuilderTest {
     }
 
     @Test
+    fun `forGuestApp hides standard root artifacts inside an empty sandbox namespace`() {
+        val config = SandboxIoConfig(
+            guestPackageName = "com.example.game",
+            sandboxRootDir = "/data/user/0/com.modlab.sandbox/sandbox",
+            guestDataDir = "/data/user/0/com.modlab.sandbox/sandbox/users/0/data/com.example.game",
+            userId = 0,
+            profilesDir = "/data/user/0/com.modlab.sandbox/sandbox/profiles",
+        )
+
+        val result = SandboxIoRuleBuilder.forGuestApp(config)
+        val snapshot = assertInstanceOf(AppResult.Success::class.java, result).data as IoRuleSnapshot
+        val matcher = IoPathMatcher(snapshot)
+
+        assertEquals(
+            "/data/user/0/com.modlab.sandbox/sandbox/deny/data_adb/modules/zygisk",
+            matcher.resolve("/data/adb/modules/zygisk"),
+        )
+        assertEquals(
+            "/data/user/0/com.modlab.sandbox/sandbox/deny/system_bin_su",
+            matcher.resolve("/system/bin/su"),
+        )
+        assertEquals(
+            "/data/user/0/com.modlab.sandbox/sandbox/deny/system_lib64_libxposed_art.so",
+            matcher.resolve("/system/lib64/libxposed_art.so"),
+        )
+        // Segment-boundary matching must not swallow unrelated prefixes.
+        assertFalse(matcher.isRedirected("/data/address/notes.txt"))
+        assertFalse(matcher.isRedirected("/system/bin/sudo"))
+        // Seccomp snapshot keeps at most 32 rules; every sandbox feature must fit.
+        assertTrue(snapshot.rules.size <= 29, "unexpected rule count: ${snapshot.rules.size}")
+    }
+
+    @Test
     fun `forGuestApp rejects invalid package name and negative userId`() {
         val badPkg = SandboxIoRuleBuilder.forGuestApp(
             SandboxIoConfig(

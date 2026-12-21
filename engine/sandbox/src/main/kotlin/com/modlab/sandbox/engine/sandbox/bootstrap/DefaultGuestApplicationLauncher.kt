@@ -4,6 +4,8 @@ import android.app.Application
 import android.content.Context
 import android.content.pm.ProviderInfo
 import android.os.Bundle
+import com.modlab.sandbox.core.common.logging.ModLabLogger
+import com.modlab.sandbox.core.common.logging.NoOpModLabLogger
 import com.modlab.sandbox.core.common.reflection.HiddenApiReflector
 import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.core.error.EngineError
@@ -11,93 +13,6 @@ import com.modlab.sandbox.core.error.runCatchingResult
 import com.modlab.sandbox.engine.sandbox.pkg.VirtualComponentKind
 import com.modlab.sandbox.engine.sandbox.pkg.VirtualMetaEntry
 import com.modlab.sandbox.engine.sandbox.stub.StubRuntimeHooks
-import com.modlab.sandbox.engine.xposed.GuestModuleLoadRequest
-import com.modlab.sandbox.engine.xposed.ModuleLoadReport
-import com.modlab.sandbox.engine.xposed.XposedRuntimeEngine
-
-/**
- * Step 5 implementation: initializes LSPlant and loads scoped `libxposed API 102` modules.
- */
-class DefaultXposedBootstrapStep(
-    private val xposedRuntimeEngine: XposedRuntimeEngine,
-    private val assetPreparer: ModuleRuntimeAssetPreparer = ModuleRuntimeAssetPreparer(),
-    private val onAfterModuleLoad: () -> Unit = {},
-) : XposedBootstrapStep {
-    override fun initializeAndLoadModules(
-        request: GuestBootstrapRequest,
-        environment: GuestEnvironment,
-    ): AppResult<ModuleLoadReport> {
-        val hasMatchingModules = xposedRuntimeEngine.hasMatchingModules(
-            candidates = request.moduleCandidates,
-            explicitScopes = request.explicitScopes,
-            targetPackageName = request.packageRecord.packageName,
-            userId = request.packageRecord.userId,
-        )
-        if (request.stealthPolicy.isLazyXposedActive && !hasMatchingModules) {
-            return AppResult.Success(
-                ModuleLoadReport(
-                    loadedModulePackages = emptyList(),
-                    failures = emptyList(),
-                    lazySkipped = true,
-                ),
-            )
-        }
-        return when (val initResult = xposedRuntimeEngine.initialize()) {
-            is AppResult.Failure -> initResult
-
-            is AppResult.Success -> {
-                // libxposed API 102 dispatches onPackageReady once the ready ClassLoader is built
-                // and BEFORE Application.attach / onCreate so modules hooking attachBaseContext work.
-                val loadResult = xposedRuntimeEngine.loadModulesForTarget(
-                    request = buildModuleLoadRequest(request, environment),
-                    dispatchPackageReady = true,
-                )
-                runCatching { onAfterModuleLoad() }
-                loadResult
-            }
-        }
-    }
-
-    /**
-     * Phase 2 (`libxposed API 102`) dispatch invoked from Step 6 after guest [Application] is
-     * attached and bound to `ActivityThread.mInitialApplication`, right before `Application.onCreate()`.
-     */
-    fun dispatchPackageReady(request: GuestBootstrapRequest, environment: GuestEnvironment) {
-        if (!xposedRuntimeEngine.isInitialized()) return
-        xposedRuntimeEngine.dispatchPackageReady(buildModuleLoadRequest(request, environment))
-        runCatching { onAfterModuleLoad() }
-    }
-
-    private fun buildModuleLoadRequest(
-        request: GuestBootstrapRequest,
-        environment: GuestEnvironment,
-    ): GuestModuleLoadRequest = GuestModuleLoadRequest(
-        targetPackageName = request.packageRecord.packageName,
-        processName = request.resolvedProcessName,
-        targetAppInfo = environment.applicationInfo,
-        targetClassLoader = environment.classLoader,
-        candidates = request.moduleCandidates,
-        explicitScopes = request.explicitScopes,
-        userId = request.packageRecord.userId,
-        isFirstPackage = true,
-        appComponentFactory = environment.appComponentFactory,
-        moduleAppInfoFactory = { candidate -> assetPreparer.resolveApplicationInfo(candidate, request.sandboxRoot) },
-        moduleLibrarySearchPathFactory = { candidate, appInfo ->
-            assetPreparer.buildLibrarySearchPath(candidate, appInfo)
-        },
-        remotePrefsFactory = { candidate, group ->
-            assetPreparer.remoteStorageFor(request.sandboxRoot, candidate.module.packageName).getPreferences(group)
-        },
-        remoteFilesListerFactory = { candidate ->
-            val storage = assetPreparer.remoteStorageFor(request.sandboxRoot, candidate.module.packageName)
-            storage::listFiles
-        },
-        remoteFileOpenerFactory = { candidate ->
-            val storage = assetPreparer.remoteStorageFor(request.sandboxRoot, candidate.module.packageName)
-            storage::openFile
-        },
-    )
-}
 
 /**
  * Step 6 implementation: instantiates guest [Application], attaches isolated [Context],
@@ -112,6 +27,7 @@ class DefaultGuestApplicationLauncher(
     private val webViewSuffixSetter: (String) -> Unit = { suffix ->
         runCatching { android.webkit.WebView.setDataDirectorySuffix(suffix) }
     },
+    private val logger: ModLabLogger = NoOpModLabLogger,
 ) : GuestApplicationLauncher {
     override fun launchApplication(
         request: GuestBootstrapRequest,
@@ -261,6 +177,11 @@ class DefaultGuestApplicationLauncher(
             hostUid = request.hostUid,
             reflector = reflector,
         )
+        GuestActivityResourcesPatcher.installActivityResourcesPatcher(
+            application = application,
+            logger = logger,
+            reflector = reflector,
+        )
         GuestActivityOrientationPatcher.installOrientationSync(
             application = application,
             packageRecord = request.packageRecord,
@@ -406,18 +327,20 @@ class DefaultGuestApplicationLauncher(
             (reflector.invokeMethod(it, null) as? AppResult.Success)?.data
         }
         val installMethod = atClass?.let {
-            val result = reflector.findMethod(
-                it,
-                "installContentProviders",
-                Context::class.java,
-                List::class.java,
-            )
-            (result as? AppResult.Success)?.data
+            (
+                reflector.findMethod(
+                    it,
+                    "installContentProviders",
+                    Context::class.java,
+                    List::class.java,
+                ) as? AppResult.Success
+                )
+                ?.data
         }
-        val installed = activityThread != null &&
+        val ok = activityThread != null &&
             installMethod != null &&
             reflector.invokeMethod(installMethod, activityThread, application, providers) is AppResult.Success
-        return if (installed) providers.size else 0
+        return if (ok) providers.size else 0
     }
 
     companion object {

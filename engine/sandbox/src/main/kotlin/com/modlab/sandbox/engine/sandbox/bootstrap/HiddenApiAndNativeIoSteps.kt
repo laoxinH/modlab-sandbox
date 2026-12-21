@@ -88,6 +88,7 @@ class DefaultNativeIoBootstrapStep(private val nativeIoClient: NativeIoEngineCli
             layout = layout,
             userId = request.packageRecord.userId,
             packageName = request.packageRecord.packageName,
+            resolvedProcessName = request.resolvedProcessName,
             exemptPrefixes = request.exemptIoPrefixes,
         )
         val configResult = layout.toSandboxIoConfig(
@@ -110,12 +111,19 @@ class DefaultNativeIoBootstrapStep(private val nativeIoClient: NativeIoEngineCli
         layout: SandboxPathLayout,
         userId: Int,
         packageName: String,
-        exemptPrefixes: Set<String>,
+        resolvedProcessName: String = packageName,
+        exemptPrefixes: Set<String> = emptySet(),
     ) {
         runCatching {
             layout.guestDirectoriesToProvision(userId, packageName).forEach { dir ->
                 File(dir).mkdirs()
             }
+            val cmdlineFile = File(layout.procCmdlineFile(userId, packageName))
+            cmdlineFile.parentFile?.mkdirs()
+            val processLabel = resolvedProcessName.ifBlank { packageName }
+            cmdlineFile.writeBytes(processLabel.toByteArray(Charsets.UTF_8) + 0.toByte())
+            com.modlab.sandbox.engine.sandbox.pkg.NativeLibExtractor
+                .purgeAlwaysForbiddenHookLibraries(File(layout.nativeLibDir(userId, packageName)))
             val externalRoot = File(layout.externalStorageDir(userId))
             exemptPrefixes
                 .mapNotNull { prefix ->
@@ -156,7 +164,54 @@ class DefaultNativeIoBootstrapStep(private val nativeIoClient: NativeIoEngineCli
         request: GuestBootstrapRequest,
     ): AppResult<NativeIoStatus> = when (val snapshotResult = SandboxIoRuleBuilder.forGuestApp(config)) {
         is AppResult.Failure -> snapshotResult
-        is AppResult.Success -> activateNativeIo(snapshotResult.data, layout, request)
+
+        is AppResult.Success -> {
+            val denyPrefixes = buildIsolatedDenyPrefixes(layout, request)
+            val isolatedUid = computeIsolatedUid(request)
+            activateNativeIo(
+                snapshotResult.data.copy(isolatedDenyPrefixes = denyPrefixes, isolatedUid = isolatedUid),
+                layout,
+                request,
+            )
+        }
+    }
+
+    internal fun computeIsolatedUid(request: GuestBootstrapRequest): Int = if (request.isIsolatedProcess) {
+        FIRST_ISOLATED_UID + (
+            request.slotIndex.coerceAtLeast(
+                0,
+            ) % ISOLATED_UID_SPAN
+            )
+    } else {
+        -1
+    }
+
+    internal fun buildIsolatedDenyPrefixes(layout: SandboxPathLayout, request: GuestBootstrapRequest): Set<String> {
+        if (!request.isIsolatedProcess) return emptySet()
+        val pkg = request.packageRecord.packageName
+        val userId = request.packageRecord.userId
+        val physicalDirs = listOf(
+            layout.dataDir(userId, pkg),
+            layout.deDataDir(userId, pkg),
+            layout.cacheDir(userId, pkg),
+            layout.externalDataDir(userId, pkg),
+            "${layout.externalStorageDir(userId)}/Android/obb/$pkg",
+        )
+        return buildSet {
+            add("/data/user/$userId/$pkg")
+            add("/data/data/$pkg")
+            add("/data/user_de/$userId/$pkg")
+            add("/storage/emulated/$userId/Android/data/$pkg")
+            add("/storage/emulated/$userId/Android/obb/$pkg")
+            add("/sdcard/Android/data/$pkg")
+            add("/sdcard/Android/obb/$pkg")
+            for (dir in physicalDirs) {
+                add(dir)
+                if (dir.startsWith("/data/user/0/")) {
+                    add("/data/data/${dir.removePrefix("/data/user/0/")}")
+                }
+            }
+        }
     }
 
     private fun activateNativeIo(
@@ -231,6 +286,10 @@ class DefaultNativeIoBootstrapStep(private val nativeIoClient: NativeIoEngineCli
         val userId = request.packageRecord.userId
         val targetProcess = request.resolvedProcessName
         val virtualCodeDir = StealthVirtualCodePath.resolveVirtualAppDir(request.stealthPolicy, pkg, userId)
+        val guestSourceDir = request.realInstallSourceDir.takeIf { it.isNotBlank() && File(it).isFile }
+            ?: request.packageRecord.baseApkPath
+        val guestNativeLibDir = request.realInstallNativeLibDir.takeIf { it.isNotBlank() && File(it).isDirectory }
+            ?: layout.nativeLibDir(userId, pkg)
         val spec = StealthProcRuleBuilder.build(
             policy = request.stealthPolicy,
             guestPackageName = pkg,
@@ -238,6 +297,10 @@ class DefaultNativeIoBootstrapStep(private val nativeIoClient: NativeIoEngineCli
             sandboxRoot = layout.sandboxRoot,
             userId = userId,
             virtualCodeDir = virtualCodeDir,
+            hostSourceDir = request.hostInstallSourceDir,
+            hostNativeLibDir = request.hostInstallNativeLibDir,
+            guestSourceDir = guestSourceDir,
+            guestNativeLibDir = guestNativeLibDir,
         )
         val processShortName = StealthProcRuleBuilder.computeProcessShortName(targetProcess)
         val procConfig = ProcStealthConfig(
@@ -256,6 +319,8 @@ class DefaultNativeIoBootstrapStep(private val nativeIoClient: NativeIoEngineCli
     }
 
     companion object {
+        private const val FIRST_ISOLATED_UID = 99000
+        private const val ISOLATED_UID_SPAN = 1000
         private const val SDCARD_PREFIX = "/sdcard/"
         private const val EMULATED_ZERO_PREFIX = "/storage/emulated/0/"
     }

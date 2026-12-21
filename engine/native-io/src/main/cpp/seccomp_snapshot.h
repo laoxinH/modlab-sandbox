@@ -13,6 +13,9 @@ enum class SeccompProcKind : std::uint8_t {
     kMountInfo = 3,
     kStatus = 4,
     kCmdline = 5,
+    kMounts = 6,
+    kAttrCurrent = 7,
+    kAttrPrev = 8,
 };
 
 struct FlatPathStr {
@@ -42,6 +45,7 @@ struct SeccompFlatSnapshot {
     static constexpr std::size_t kMaxExempts = 16;
     static constexpr std::size_t kMaxHideTokens = 24;
     static constexpr std::size_t kMaxRewrites = 16;
+    static constexpr std::size_t kMaxDenyPrefixes = 16;
 
     bool path_redirect_enabled = false;
     std::uint16_t rule_count = 0;
@@ -52,6 +56,9 @@ struct SeccompFlatSnapshot {
 
     std::uint16_t exempt_count = 0;
     FlatPathStr exempt_prefixes[kMaxExempts];
+
+    std::uint16_t isolated_deny_count = 0;
+    FlatPathStr isolated_deny_prefixes[kMaxDenyPrefixes];
 
     bool proc_stealth_enabled = false;
     std::uint16_t hide_token_count = 0;
@@ -71,6 +78,7 @@ struct SeccompFlatSnapshot {
 
     FlatPathStr temp_fallback_dir;
     std::int32_t self_pid = 0;
+    std::int32_t isolated_uid = -1;
 };
 
 /** Publishes a new immutable flat snapshot from PathRedirector + ProcVirtualizer. */
@@ -88,6 +96,8 @@ bool RedirectPathAsyncSafe(
     const char* raw_path,
     char* out_buf,
     std::size_t out_cap) noexcept;
+
+bool IsIsolatedDeniedAsyncSafe(const SeccompFlatSnapshot& snap, const char* raw_path) noexcept;
 
 /**
  * Pure-stack, async-signal-safe /proc target matcher.
@@ -109,7 +119,8 @@ bool MatchProcPathAsyncSafe(
 int VirtualizeProcFdAsyncSafe(
     const SeccompFlatSnapshot& snap,
     int real_fd,
-    SeccompProcKind kind) noexcept;
+    SeccompProcKind kind,
+    const char* orig_path = nullptr) noexcept;
 
 /**
  * Pure-stack, async-signal-safe readlinkat result desanitizer (Double-Guard /proc/self/fd

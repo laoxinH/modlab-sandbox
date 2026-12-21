@@ -24,6 +24,7 @@ import com.modlab.sandbox.engine.sandbox.process.ProcessSlotPool
 import com.modlab.sandbox.engine.sandbox.process.StubComponentNames
 import com.modlab.sandbox.engine.sandbox.process.StubIntentRewriter
 import com.modlab.sandbox.engine.sandbox.process.StubProviderUriCodec
+import com.modlab.sandbox.engine.sandbox.process.activityLaneForTarget
 import com.modlab.sandbox.engine.sandbox.stub.StubRuntimeHooks
 import java.util.concurrent.ConcurrentHashMap
 
@@ -47,13 +48,20 @@ internal class GuestSlotProcessRouter(
     private val authorityToStubMap = ConcurrentHashMap<String, String>()
     private val nonVirtualAuthorityCache = ConcurrentHashMap.newKeySet<String>()
     private val inFlightAuthorityLookups = ThreadLocal.withInitial { mutableSetOf<String>() }
+    private val isolatedRouteDecider = IsolatedServiceRouteDecider(request, controlChannel, logger = logger)
 
     fun createStartActivityDelegate(): ActivityStartIntentDelegate = object : ActivityStartIntentDelegate {
-        override fun rewriteStartIntent(methodName: String, intent: Intent): Intent? =
-            rewriteIfVirtualActivity(intent, hasResultTo = false)
+        override fun rewriteStartIntent(methodName: String, intent: Intent): Intent? = rewriteIfVirtualActivity(intent)
 
         override fun rewriteStartIntent(methodName: String, intent: Intent, hasResultTo: Boolean): Intent? =
             rewriteIfVirtualActivity(intent, hasResultTo = hasResultTo)
+
+        override fun rewriteStartIntent(
+            methodName: String,
+            intent: Intent,
+            hasResultTo: Boolean,
+            resolvedType: String?,
+        ): Intent? = rewriteIfVirtualActivity(intent, hasResultTo = hasResultTo, resolvedType = resolvedType)
     }
 
     fun createServiceIntentDelegate(): ActivityServiceIntentDelegate =
@@ -238,23 +246,22 @@ internal class GuestSlotProcessRouter(
     private fun lookupOrResolveStubAuthority(guestAuthority: String): String? =
         authorityToStubMap[guestAuthority] ?: resolveStubProvider(guestAuthority)?.stubAuthority
 
-    private fun rewriteIfVirtualActivity(intent: Intent, hasResultTo: Boolean = false): Intent? {
-        packageInstallInterceptor?.interceptIfPackageInstall(intent)?.let { return it }
+    private fun rewriteIfVirtualActivity(
+        intent: Intent,
+        hasResultTo: Boolean = false,
+        resolvedType: String? = null,
+    ): Intent? {
+        packageInstallInterceptor?.interceptIfPackageInstall(intent, resolvedType)?.let { return it }
         val resolved = resolveVirtualTarget(intent, VirtualComponentKind.ACTIVITY) ?: return null
-        val targetSlot = resolveTargetSlot(
-            targetPackageName = resolved.packageName,
-            targetProcessName = resolved.processName,
-            userId = request.packageRecord.userId,
-        )
+        val targetSlot = resolveTargetSlot(resolved.packageName, resolved.processName, request.packageRecord.userId)
         val active = GuestContextIdentityPatcher.activeGuestActivity
-        val stripOuterSingleTop = targetSlot == request.slotIndex &&
+        val differentGuestActivity = targetSlot == request.slotIndex &&
             active != null &&
             (active.first != resolved.packageName || active.second != resolved.className)
-        val stripOuterNewTask = shouldStripOuterNewTask(
-            hasResultTo = hasResultTo,
-            sameSlot = targetSlot == request.slotIndex,
-            flags = intent.flags,
-        )
+        val sameLane = differentGuestActivity &&
+            StubComponentNames.activityLaneForTarget(active.second) ==
+            StubComponentNames.activityLaneForTarget(resolved.className)
+        val stripOuterNewTask = shouldStripOuterNewTask(hasResultTo, targetSlot == request.slotIndex, intent.flags)
         val rewritten = intentRewriter.rewriteActivityIntent(
             targetIntent = intent,
             slotIndex = targetSlot,
@@ -263,7 +270,8 @@ internal class GuestSlotProcessRouter(
             userId = request.packageRecord.userId,
             isTranslucent = resolved.isTranslucent,
             screenOrientation = resolved.screenOrientation,
-            stripOuterSingleTop = stripOuterSingleTop,
+            stripOuterSingleTop = differentGuestActivity,
+            stripOuterReorderToFront = sameLane,
             stripOuterNewTask = stripOuterNewTask,
         )
         return (rewritten as? AppResult.Success)?.data
@@ -277,23 +285,33 @@ internal class GuestSlotProcessRouter(
 
     private fun rewriteIfVirtualService(intent: Intent): Intent? {
         val resolved = resolveVirtualTarget(intent, VirtualComponentKind.SERVICE) ?: return null
-        val targetSlot = resolveTargetSlot(
-            targetPackageName = resolved.packageName,
-            targetProcessName = resolved.processName,
-            userId = request.packageRecord.userId,
-        )
+        isolatedRouteDecider.tryRewriteIsolatedService(
+            intent,
+            resolved.packageName,
+            resolved.className,
+            resolved.processName,
+            resolved.flags,
+        )?.let { return it }
+        val targetSlot = resolveTargetSlot(resolved.packageName, resolved.processName, request.packageRecord.userId)
         val rewritten = intentRewriter.rewriteServiceIntent(
-            targetIntent = intent,
-            slotIndex = targetSlot,
-            targetPackageName = resolved.packageName,
-            targetClassName = resolved.className,
-            userId = request.packageRecord.userId,
+            intent,
+            targetSlot,
+            resolved.packageName,
+            resolved.className,
+            request.packageRecord.userId,
         )
         return (rewritten as? AppResult.Success)?.data
     }
 
     private fun handleStopVirtualService(intent: Intent): Intent? {
         val resolved = resolveVirtualTarget(intent, VirtualComponentKind.SERVICE) ?: return null
+        isolatedRouteDecider.tryRewriteStopIsolatedService(
+            intent,
+            resolved.packageName,
+            resolved.className,
+            resolved.processName,
+            resolved.flags,
+        )?.let { return it }
         StubRuntimeHooks.serviceDispatcher?.stopVirtualService(resolved.packageName, resolved.className)
         return null
     }
@@ -327,7 +345,10 @@ internal class GuestSlotProcessRouter(
                 packageStore.contains(component.packageName, userId) -> component.packageName
 
                 component.packageName == request.hostPackageName &&
-                    componentResolver.resolveComponent(guestPkg, component.className, kind, userId) != null -> guestPkg
+                    (
+                        !component.className.startsWith("${request.hostPackageName}.") ||
+                            componentResolver.resolveComponent(guestPkg, component.className, kind, userId) != null
+                        ) -> guestPkg
 
                 else -> null
             }
@@ -340,6 +361,7 @@ internal class GuestSlotProcessRouter(
                     isTranslucent = record?.isTranslucent == true,
                     screenOrientation = record?.screenOrientation
                         ?: VirtualComponentRecord.SCREEN_ORIENTATION_UNSPECIFIED,
+                    flags = record?.flags ?: 0,
                 )
             }
         } else {
@@ -350,6 +372,7 @@ internal class GuestSlotProcessRouter(
                     processName = matched.processName,
                     isTranslucent = matched.isTranslucent,
                     screenOrientation = matched.screenOrientation,
+                    flags = matched.flags,
                 )
             }
         }
@@ -391,6 +414,7 @@ internal class GuestSlotProcessRouter(
         val processName: String,
         val isTranslucent: Boolean,
         val screenOrientation: Int = VirtualComponentRecord.SCREEN_ORIENTATION_UNSPECIFIED,
+        val flags: Int = 0,
     )
 
     companion object {
