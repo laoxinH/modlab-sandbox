@@ -18,10 +18,10 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Set up JDK 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "21"
@@ -33,7 +33,7 @@ jobs:
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -maxdepth 3 -name sdkmanager -type f 2>/dev/null | sort -V | tail -n 1 || true)"
           if [ -z "$SDKMANAGER" ]; then
-            echo "ERROR: sdkmanager not found under $SDK_ROOT/cmdline-tools" >&2
+            echo "::error::sdkmanager not found under $SDK_ROOT/cmdline-tools"
             exit 1
           fi
           echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
@@ -48,72 +48,58 @@ jobs:
           "$SDKMANAGER" --sdk_root="$SDK_ROOT" \
             "platforms;android-37.1" \
             "build-tools;36.0.0" \
+            "build-tools;37.0.0" \
             "ndk;26.1.10909125" \
             "cmake;3.22.1"
 
+          if [ ! -f "$SDK_ROOT/platforms/android-37.1/android.jar" ]; then
+            echo "::error::Android platform 37.1 was not installed at $SDK_ROOT/platforms/android-37.1"
+            ls -la "$SDK_ROOT/platforms" || true
+            exit 1
+          fi
+          echo "sdk.dir=$SDK_ROOT" > local.properties
           chmod +x ./gradlew
 
       - name: Setup Gradle cache
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v5
 
       - name: Run Spotless & Full Quality Gate (verifyAll)
-        run: ./gradlew spotlessCheck verifyAll --no-daemon
+        shell: bash
+        run: |
+          set -o pipefail
+          if ! ./gradlew spotlessCheck verifyAll --no-daemon 2>&1 | tee /tmp/gradle-verify.log; then
+            python3 - <<'PY'
+          import re
+          from pathlib import Path
+
+          text = Path("/tmp/gradle-verify.log").read_text(errors="replace")
+          lines = text.splitlines()
+          highlights = []
+          for i, line in enumerate(lines):
+              if re.search(r"(^> Task .* FAILED|^e: |FAILURE:|^\* What went wrong:|Caused by:|FAILED$)", line):
+                  highlights.extend(lines[i : min(len(lines), i + 4)])
+          if not highlights:
+              highlights = lines[-20:]
+          seen = set()
+          for h in highlights:
+              h = h.strip()
+              if h and h not in seen:
+                  seen.add(h)
+                  print(f"::error::{h[:300]}")
+                  if len(seen) >= 15:
+                      break
+          PY
+            exit 1
+          fi
 
       - name: Assemble R8 releaseVerify APK
         run: ./gradlew :app:assembleReleaseVerify --no-daemon
 
       - name: Verify 16KB (0x4000) ELF Alignment & Zero libbytehook.so
-        shell: bash
-        run: |
-          python3 - <<'PY'
-          import struct
-          import sys
-          import zipfile
-          from pathlib import Path
-
-          apk_path = Path("app/build/outputs/apk/releaseVerify/app-releaseVerify.apk")
-          if not apk_path.is_file():
-              sys.exit(f"Missing APK artifact: {apk_path}")
-
-          MIN_ALIGN = 0x4000
-          checked = 0
-          failures = []
-          with zipfile.ZipFile(apk_path, "r") as zf:
-              so_entries = sorted(n for n in zf.namelist() if n.startswith("lib/") and n.endswith(".so"))
-              if not so_entries:
-                  sys.exit("No .so libraries found inside APK")
-              for entry in so_entries:
-                  name = Path(entry).name
-                  if "bytehook" in name.lower():
-                      failures.append(f"Forbidden library packaged in default LSPLT APK: {entry}")
-                  data = zf.read(entry)
-                  if len(data) < 64 or data[:4] != b"\x7fELF" or data[4] != 2:
-                      failures.append(f"Non-ELF64 library: {entry}")
-                      continue
-                  e_phoff = struct.unpack_from("<Q", data, 32)[0]
-                  e_phentsize, e_phnum = struct.unpack_from("<HH", data, 54)
-                  aligns = []
-                  for i in range(e_phnum):
-                      off = e_phoff + i * e_phentsize
-                      p_type = struct.unpack_from("<I", data, off)[0]
-                      if p_type == 1:  # PT_LOAD
-                          p_align = struct.unpack_from("<Q", data, off + 48)[0]
-                          aligns.append(p_align)
-                  checked += 1
-                  if not aligns or any(a < MIN_ALIGN for a in aligns):
-                      failures.append(f"4KB unaligned PT_LOAD in {entry}: {[hex(a) for a in aligns]}")
-                  else:
-                      print(f"[16KB OK] {entry} ({', '.join(hex(a) for a in aligns)})")
-
-          print(f"Verified {checked} arm64-v8a shared libraries ({apk_path.stat().st_size:,} bytes APK).")
-          if failures:
-              for msg in failures:
-                  print(f"ERROR: {msg}", file=sys.stderr)
-              sys.exit(1)
-          PY
+        run: python3 scripts/verify_16kb_apk.py app/build/outputs/apk/releaseVerify/app-releaseVerify.apk
 
       - name: Upload releaseVerify APK artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: modlab-sandbox-releaseVerify-apk
           path: app/build/outputs/apk/releaseVerify/app-releaseVerify.apk

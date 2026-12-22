@@ -1,9 +1,15 @@
 pluginManagement {
     includeBuild("build-logic")
     repositories {
-        maven("https://maven.aliyun.com/repository/gradle-plugin")
-        maven("https://maven.aliyun.com/repository/google")
-        maven("https://maven.aliyun.com/repository/public")
+        if (!System.getenv("CI").equals("true", ignoreCase = true)) {
+            maven("https://maven.aliyun.com/repository/gradle-plugin")
+            maven("https://maven.aliyun.com/repository/google")
+            maven("https://maven.aliyun.com/repository/public") {
+                content {
+                    excludeGroupByRegex("dev\\.detekt.*")
+                }
+            }
+        }
         google {
             content {
                 includeGroupByRegex("com\\.android.*")
@@ -19,15 +25,17 @@ pluginManagement {
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.PREFER_SETTINGS)
     repositories {
-        maven(url = uri("third-party/maven-repo")) {
+        maven(url = rootDir.resolve("third-party/maven-repo")) {
             content {
                 includeGroup("org.lsposed.lsplant")
             }
         }
-        maven("https://maven.aliyun.com/repository/google")
-        maven("https://maven.aliyun.com/repository/public") {
-            content {
-                excludeGroupByRegex("dev\\.detekt.*")
+        if (!System.getenv("CI").equals("true", ignoreCase = true)) {
+            maven("https://maven.aliyun.com/repository/google")
+            maven("https://maven.aliyun.com/repository/public") {
+                content {
+                    excludeGroupByRegex("dev\\.detekt.*")
+                }
             }
         }
         google()

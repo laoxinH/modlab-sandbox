@@ -1,8 +1,14 @@
 dependencyResolutionManagement {
     repositories {
-        maven("https://maven.aliyun.com/repository/gradle-plugin")
-        maven("https://maven.aliyun.com/repository/google")
-        maven("https://maven.aliyun.com/repository/public")
+        if (!System.getenv("CI").equals("true", ignoreCase = true)) {
+            maven("https://maven.aliyun.com/repository/gradle-plugin")
+            maven("https://maven.aliyun.com/repository/google")
+            maven("https://maven.aliyun.com/repository/public") {
+                content {
+                    excludeGroupByRegex("dev\\.detekt.*")
+                }
+            }
+        }
         google()
         mavenCentral()
         gradlePluginPortal()

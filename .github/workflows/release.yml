@@ -1,0 +1,174 @@
+name: ModLab Sandbox Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to build and publish (e.g. v1.2.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-release:
+    name: Build, Verify 16KB & Publish GitHub Release
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Resolve release tag
+        id: meta
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ inputs.tag }}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout repository
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ steps.meta.outputs.tag }}
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Android SDK, Platform 37.1, NDK 26.1 & CMake 3.22.1
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -maxdepth 3 -name sdkmanager -type f 2>/dev/null | sort -V | tail -n 1 || true)"
+          if [ -z "$SDKMANAGER" ]; then
+            echo "::error::sdkmanager not found under $SDK_ROOT/cmdline-tools"
+            exit 1
+          fi
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
+          echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
+
+          set +o pipefail
+          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null 2>&1 || true
+          set -o pipefail
+
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" \
+            "platforms;android-37.1" \
+            "build-tools;36.0.0" \
+            "build-tools;37.0.0" \
+            "ndk;26.1.10909125" \
+            "cmake;3.22.1"
+
+          if [ ! -f "$SDK_ROOT/platforms/android-37.1/android.jar" ]; then
+            echo "::error::Android platform 37.1 was not installed at $SDK_ROOT/platforms/android-37.1"
+            exit 1
+          fi
+          echo "sdk.dir=$SDK_ROOT" > local.properties
+          chmod +x ./gradlew
+
+      - name: Setup Gradle cache
+        uses: gradle/actions/setup-gradle@v5
+
+      - name: Run Spotless & Full Quality Gate (verifyAll)
+        run: ./gradlew spotlessCheck verifyAll --no-daemon
+
+      - name: Decode optional release signing keystore
+        id: signing
+        shell: bash
+        env:
+          KEYSTORE_B64: ${{ secrets.MODLAB_SIGNING_KEYSTORE_BASE64 }}
+          STORE_PW: ${{ secrets.MODLAB_SIGNING_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.MODLAB_SIGNING_KEY_ALIAS }}
+          KEY_PW: ${{ secrets.MODLAB_SIGNING_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -n "$KEYSTORE_B64" ] && [ -n "$STORE_PW" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PW" ]; then
+            KEYSTORE_FILE="${RUNNER_TEMP}/modlab-release.jks"
+            printf '%s' "$KEYSTORE_B64" | base64 -d > "$KEYSTORE_FILE"
+            echo "MODLAB_SIGNING_STORE_FILE=$KEYSTORE_FILE" >> "$GITHUB_ENV"
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Assemble releaseVerify APK
+        run: ./gradlew :app:assembleReleaseVerify --no-daemon
+
+      - name: Assemble signed release APK (when signing secrets configured)
+        if: steps.signing.outputs.signed == 'true'
+        env:
+          MODLAB_SIGNING_STORE_PASSWORD: ${{ secrets.MODLAB_SIGNING_STORE_PASSWORD }}
+          MODLAB_SIGNING_KEY_ALIAS: ${{ secrets.MODLAB_SIGNING_KEY_ALIAS }}
+          MODLAB_SIGNING_KEY_PASSWORD: ${{ secrets.MODLAB_SIGNING_KEY_PASSWORD }}
+        run: ./gradlew :app:assembleRelease --no-daemon
+
+      - name: Verify 16KB ELF Alignment & Stage Release Assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="${{ steps.meta.outputs.tag }}"
+          OUT_DIR="${RUNNER_TEMP}/release-assets"
+          mkdir -p "$OUT_DIR"
+
+          VERIFY_APK="app/build/outputs/apk/releaseVerify/app-releaseVerify.apk"
+          python3 scripts/verify_16kb_apk.py "$VERIFY_APK"
+          cp "$VERIFY_APK" "$OUT_DIR/modlab-sandbox-${TAG}-arm64-v8a-releaseVerify.apk"
+
+          if [ "${{ steps.signing.outputs.signed }}" = "true" ]; then
+            SIGNED_APK="app/build/outputs/apk/release/app-release.apk"
+            python3 scripts/verify_16kb_apk.py "$SIGNED_APK"
+            cp "$SIGNED_APK" "$OUT_DIR/modlab-sandbox-${TAG}-arm64-v8a-release.apk"
+          fi
+
+          (cd "$OUT_DIR" && sha256sum *.apk > SHA256SUMS.txt)
+          ls -lh "$OUT_DIR"
+
+      - name: Extract Release Notes from CHANGELOG.md
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import os
+          import re
+          from pathlib import Path
+
+          version = "${{ steps.meta.outputs.version }}"
+          changelog = Path("CHANGELOG.md").read_text(encoding="utf-8") if Path("CHANGELOG.md").is_file() else ""
+          pattern = re.compile(rf"^## \[{re.escape(version)}\][^\n]*\n(.*?)(?=^## \[|\Z)", re.M | re.S)
+          m = pattern.search(changelog)
+          notes = m.group(1).strip() if m else f"ModLab Sandbox {version} release."
+          Path(os.environ["RUNNER_TEMP"]).joinpath("release-notes.md").write_text(notes + "\n", encoding="utf-8")
+          PY
+
+      - name: Create or Update GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="${{ steps.meta.outputs.tag }}"
+          OUT_DIR="${RUNNER_TEMP}/release-assets"
+          NOTES="${RUNNER_TEMP}/release-notes.md"
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$OUT_DIR"/* --clobber
+            gh release edit "$TAG" --title "ModLab Sandbox ${TAG}" --notes-file "$NOTES"
+          else
+            gh release create "$TAG" "$OUT_DIR"/* \
+              --title "ModLab Sandbox ${TAG}" \
+              --notes-file "$NOTES"
+          fi
