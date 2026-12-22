@@ -1,6 +1,7 @@
 package com.modlab.sandbox.feature.apps.components
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -8,6 +9,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -26,7 +28,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import com.modlab.sandbox.core.designsystem.components.ModLabSegmentedListItem
 import com.modlab.sandbox.core.designsystem.icon.ModLabIcons
 import com.modlab.sandbox.core.designsystem.theme.ModLabSpacing
@@ -147,6 +151,14 @@ private fun AppRunningBadge(isRunning: Boolean) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(ModLabSpacing.ExtraSmall),
         ) {
+            if (isRunning) {
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primary),
+                )
+            }
             Text(
                 text = if (isRunning) "运行中" else "已停止",
                 style = MaterialTheme.typography.labelSmall,
@@ -247,7 +259,7 @@ private fun AppActionSplitButton(
 }
 
 @Composable
-private fun AppOverflowMenu(
+internal fun AppOverflowMenu(
     expanded: Boolean,
     isRunning: Boolean,
     onDismiss: () -> Unit,
@@ -265,7 +277,7 @@ private fun AppOverflowMenu(
 ) {
     DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
         DropdownMenuItem(
-            text = { Text(text = "启动沙盒实例") },
+            text = { Text(text = "启动沙盒应用") },
             leadingIcon = { Icon(imageVector = ModLabIcons.PlayArrow, contentDescription = null) },
             onClick = {
                 onDismiss()
@@ -322,7 +334,7 @@ private fun AppOverflowMenu(
             },
         )
         DropdownMenuItem(
-            text = { Text(text = "隐身策略") },
+            text = { Text(text = "隐身与防检测") },
             leadingIcon = { Icon(imageVector = ModLabIcons.Shield, contentDescription = null) },
             onClick = {
                 onDismiss()

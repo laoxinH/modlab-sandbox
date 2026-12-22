@@ -210,7 +210,7 @@ class ModulesViewModel private constructor(
             val result = withContext(dispatchers.io) { moduleController.refreshHostModules() }
             mutableUiState.update { it.copy(isRefreshingHost = false) }
             when (result) {
-                is AppResult.Success -> showInfo("已扫描宿主机模块 (${result.data.size} 个)")
+                is AppResult.Success -> showInfo("已扫描本机模块 (${result.data.size} 个)")
                 is AppResult.Failure -> recordError(result.error)
             }
         }

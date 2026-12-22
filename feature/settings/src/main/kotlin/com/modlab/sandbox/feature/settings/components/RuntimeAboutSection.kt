@@ -1,165 +1,113 @@
 package com.modlab.sandbox.feature.settings.components
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
-import com.modlab.sandbox.core.designsystem.components.ModLabSegmentedListItem
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+import com.modlab.sandbox.core.designsystem.components.ModLabIconTone
+import com.modlab.sandbox.core.designsystem.components.ModLabTonalIconBadge
 import com.modlab.sandbox.core.designsystem.icon.ModLabIcons
 import com.modlab.sandbox.core.designsystem.theme.ModLabSpacing
 import com.modlab.sandbox.engine.api.EngineHealthSnapshot
-import com.modlab.sandbox.feature.settings.RuntimeEnvironmentSpec
-import com.modlab.sandbox.feature.settings.RuntimeSpecId
 import com.modlab.sandbox.feature.settings.SettingsUiState
 
+/**
+ * Group 5: Diagnostics & About (Brand Hero Card + live Diagnostics entry + Runtime/Licenses sheet entry).
+ */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun RuntimeAboutSection(
-    runtimeSpecs: List<RuntimeEnvironmentSpec>,
     engineHealth: EngineHealthSnapshot?,
     onNavigateToDiagnostics: () -> Unit,
+    onOpenRuntimeAboutSheet: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val resolvedSpecs = if (engineHealth != null) {
-        runtimeSpecs.map { spec ->
-            if (spec.id == RuntimeSpecId.NATIVE_IO_BACKEND) {
-                SettingsUiState.nativeIoBackendSpec(engineHealth.nativeIoBackend)
-            } else {
-                spec
-            }
-        }
-    } else {
-        runtimeSpecs
-    }
-    val totalCount = resolvedSpecs.size + 1
+    val healthTone = resolveHealthDotTone(engineHealth)
+    val healthSummary = formatHealthSummary(engineHealth)
 
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(ModLabSpacing.Small),
     ) {
-        SettingsSectionHeader(title = "关于与运行环境")
+        SettingsSectionHeader(title = "诊断与关于")
+        ModLabBrandHeroCard()
         Column(verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
-            resolvedSpecs.forEachIndexed { index, spec ->
-                RuntimeSpecRow(
-                    spec = spec,
-                    index = index,
-                    count = totalCount,
-                )
-            }
-            DiagnosticsShortcutRow(
-                index = resolvedSpecs.size,
-                count = totalCount,
-                engineHealth = engineHealth,
-                onNavigateToDiagnostics = onNavigateToDiagnostics,
+            SettingsNavigationRow(
+                title = "引擎诊断中心",
+                supportingText = healthSummary,
+                icon = ModLabIcons.HealthAndSafety,
+                iconTone = ModLabIconTone.NEUTRAL,
+                index = 0,
+                count = ABOUT_ACTION_ROW_COUNT,
+                onClick = onNavigateToDiagnostics,
+                leadingBadge = {
+                    DiagnosticsStatusIconBadge(dotColor = healthTone)
+                },
+            )
+            SettingsNavigationRow(
+                title = "运行环境与开源致谢",
+                supportingText = "查看架构规格、核心技术栈、开源协议与能力边界",
+                icon = ModLabIcons.Info,
+                iconTone = ModLabIconTone.NEUTRAL,
+                index = 1,
+                count = ABOUT_ACTION_ROW_COUNT,
+                onClick = onOpenRuntimeAboutSheet,
             )
         }
     }
 }
 
 @Composable
-private fun RuntimeSpecRow(spec: RuntimeEnvironmentSpec, index: Int, count: Int) {
-    ModLabSegmentedListItem(
-        index = index,
-        count = count,
-        onClick = {},
-        leadingContent = {
-            Icon(
-                imageVector = spec.id.toIcon(),
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.secondary,
-            )
-        },
-        supportingContent = {
-            Text(
-                text = spec.detail,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        },
-        trailingContent = {
-            Surface(
-                shape = MaterialTheme.shapes.small,
-                color = MaterialTheme.colorScheme.secondaryContainer,
-                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-            ) {
-                Text(
-                    text = spec.value,
-                    style = MaterialTheme.typography.labelMedium,
-                    modifier = Modifier.padding(
-                        horizontal = ModLabSpacing.Small,
-                        vertical = ModLabSpacing.ExtraSmall,
-                    ),
-                )
-            }
-        },
-    ) {
-        Text(
-            text = spec.title,
-            style = MaterialTheme.typography.titleMedium,
+private fun DiagnosticsStatusIconBadge(dotColor: Color) {
+    Box(modifier = Modifier.size(40.dp)) {
+        ModLabTonalIconBadge(
+            icon = ModLabIcons.HealthAndSafety,
+            tone = ModLabIconTone.NEUTRAL,
+        )
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .size(12.dp)
+                .clip(CircleShape)
+                .background(dotColor)
+                .border(2.dp, MaterialTheme.colorScheme.surfaceContainerLowest, CircleShape),
         )
     }
 }
 
 @Composable
-private fun DiagnosticsShortcutRow(
-    index: Int,
-    count: Int,
-    engineHealth: EngineHealthSnapshot?,
-    onNavigateToDiagnostics: () -> Unit,
-) {
-    val summary = formatHealthSummary(engineHealth)
-    ModLabSegmentedListItem(
-        index = index,
-        count = count,
-        onClick = onNavigateToDiagnostics,
-        leadingContent = {
-            Icon(
-                imageVector = ModLabIcons.HealthAndSafety,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-            )
-        },
-        supportingContent = {
-            Text(
-                text = summary,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        },
-        trailingContent = {
-            Icon(
-                imageVector = ModLabIcons.KeyboardArrowRight,
-                contentDescription = "进入诊断中心",
-            )
-        },
-    ) {
-        Text(
-            text = "引擎诊断中心",
-            style = MaterialTheme.typography.titleMedium,
-        )
-    }
+private fun resolveHealthDotTone(health: EngineHealthSnapshot?): Color = when {
+    health == null -> MaterialTheme.colorScheme.secondary
+    !health.isPageSize16KbAligned -> MaterialTheme.colorScheme.error
+    health.isGuestIdle() -> MaterialTheme.colorScheme.secondary
+    health.isAllCoreReady() -> MaterialTheme.colorScheme.primary
+    else -> MaterialTheme.colorScheme.error
 }
 
 private fun formatHealthSummary(health: EngineHealthSnapshot?): String {
     if (health == null) {
-        return "查看引擎健康状态、进程槽位与导出诊断 JSON"
+        return "查看引擎健康状态、运行进程与崩溃日志"
     }
     val statusText = when {
-        !health.isPageSize16KbAligned -> "存在未就绪子系统"
+        !health.isPageSize16KbAligned -> "存在异常项"
         health.isGuestIdle() -> "引擎待命中"
-        health.isAllCoreReady() -> "引擎运行健康"
-        else -> "存在未就绪子系统"
+        health.isAllCoreReady() -> "运行正常"
+        else -> "存在未就绪项"
     }
-    return "$statusText · 活跃进程槽 ${health.activeSlotCount}/${SettingsUiState.MAX_PROCESS_SLOTS}"
+    return "$statusText · 运行进程 ${health.activeSlotCount}/${SettingsUiState.MAX_PROCESS_SLOTS}"
 }
 
 private fun EngineHealthSnapshot.isGuestIdle(): Boolean = activeSlotCount == 0 &&
@@ -173,10 +121,4 @@ private fun EngineHealthSnapshot.isAllCoreReady(): Boolean = isHiddenApiExempted
     (isXposedReady || xposedLazySkipped) &&
     isPageSize16KbAligned
 
-@Composable
-private fun RuntimeSpecId.toIcon(): ImageVector = when (this) {
-    RuntimeSpecId.ANDROID_BASELINE -> ModLabIcons.Android
-    RuntimeSpecId.ABI_PAGE_SIZE -> ModLabIcons.Memory
-    RuntimeSpecId.XPOSED_RUNTIME -> ModLabIcons.Code
-    RuntimeSpecId.NATIVE_IO_BACKEND -> ModLabIcons.FolderCopy
-}
+private const val ABOUT_ACTION_ROW_COUNT = 2

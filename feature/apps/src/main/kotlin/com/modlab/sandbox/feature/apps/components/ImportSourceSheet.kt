@@ -47,9 +47,9 @@ fun ImportSourceSheet(
                 index = 0,
                 count = 2,
                 icon = ModLabIcons.PhoneAndroid,
-                overline = "推荐 · 支持 Split APK",
-                title = "从已安装应用导入",
-                subtitle = "直接克隆本机已安装应用及其全套 Split APK 到隔离沙盒",
+                overline = "推荐 · 兼容多包应用",
+                title = "从本机应用导入",
+                subtitle = "直接复制本机已安装应用到隔离沙盒，数据互不影响",
                 highlighted = true,
                 onClick = onSelectHostInstalledApps,
             )
@@ -58,8 +58,8 @@ fun ImportSourceSheet(
                 count = 2,
                 icon = ModLabIcons.FolderOpen,
                 overline = "系统文件选择器",
-                title = "从本地 APK 文件导入（SAF）",
-                subtitle = "通过文件选择器导入本地 arm64-v8a APK 安装包",
+                title = "从本地 APK 文件导入",
+                subtitle = "通过文件选择器导入本地 64 位 APK 安装包",
                 highlighted = false,
                 onClick = onSelectLocalApkFile,
             )

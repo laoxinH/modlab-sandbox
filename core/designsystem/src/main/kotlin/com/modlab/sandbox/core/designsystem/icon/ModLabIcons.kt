@@ -4,6 +4,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.rounded.List
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.Add
@@ -63,6 +64,7 @@ object ModLabIcons {
     val Refresh: ImageVector get() = Icons.Rounded.Refresh
     val Search: ImageVector get() = Icons.Rounded.Search
     val Share: ImageVector get() = Icons.Rounded.Share
+    val ViewList: ImageVector get() = Icons.AutoMirrored.Rounded.List
     val Warning: ImageVector get() = Icons.Rounded.Warning
 
     // -------------------------------------------------------------------------

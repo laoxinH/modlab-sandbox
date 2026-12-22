@@ -23,6 +23,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import com.modlab.sandbox.core.designsystem.components.ModLabSectionHeader
 import com.modlab.sandbox.core.designsystem.icon.ModLabIcons
 import com.modlab.sandbox.core.designsystem.theme.ModLabSpacing
 import com.modlab.sandbox.core.model.ManagedProcessSlot
@@ -42,7 +43,7 @@ internal fun ProcessSlotsTabContent(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(
             horizontal = ModLabSpacing.Medium,
-            vertical = ModLabSpacing.Small,
+            vertical = ModLabSpacing.Medium,
         ),
         verticalArrangement = Arrangement.spacedBy(ModLabSpacing.Medium),
     ) {
@@ -97,16 +98,19 @@ private fun ProcessSlotSummaryCard(activeCount: Int, totalCount: Int, isStopping
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(ModLabSpacing.ExtraSmall)) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(ModLabSpacing.ExtraSmall),
+                ) {
                     Text(
-                        text = "$activeCount / $totalCount 活跃进程槽",
+                        text = "$activeCount / $totalCount 个运行进程",
                         style = MaterialTheme.typography.headlineSmallEmphasized,
                     )
                     Text(
                         text = if (activeCount > 0) {
-                            "支持单槽精准强停或一键释放全部运行中应用"
+                            "支持按进程单独停止，或一键释放全部运行中的沙盒应用"
                         } else {
-                            "全部 16 个客体槽位空闲待命"
+                            "当前没有运行中的沙盒应用（共 $totalCount 个可用槽位）"
                         },
                         style = MaterialTheme.typography.bodyMedium,
                     )
@@ -142,20 +146,15 @@ private fun ActiveSlotsSection(
     onStopSlot: (Int) -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(ModLabSpacing.Small)) {
-        Text(
-            text = "运行中槽位 (${activeSlots.size})",
-            style = MaterialTheme.typography.titleMediumEmphasized,
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.padding(horizontal = ModLabSpacing.ExtraSmall),
-        )
+        ModLabSectionHeader(title = "正在运行的进程 (${activeSlots.size})")
         if (activeSlots.isEmpty()) {
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = MaterialTheme.shapes.large,
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
             ) {
                 Text(
-                    text = "暂无活跃槽位，从「应用」页启动任意沙盒应用后将在此实时显示进程、PID 与耗时。",
+                    text = "暂无运行中的沙盒应用，从「应用」页启动后将在此实时显示进程、PID 与启动时间。",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(ModLabSpacing.Medium),

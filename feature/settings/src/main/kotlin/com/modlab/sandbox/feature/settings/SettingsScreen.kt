@@ -23,26 +23,39 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.tooling.preview.Preview
 import com.modlab.sandbox.core.data.preferences.ThemeMode
 import com.modlab.sandbox.core.data.preferences.UserPreferences
+import com.modlab.sandbox.core.designsystem.components.ModLabCollapsingTopAppBar
 import com.modlab.sandbox.core.designsystem.components.ModLabErrorBanner
-import com.modlab.sandbox.core.designsystem.components.ModLabTopAppBar
+import com.modlab.sandbox.core.designsystem.components.ModLabOptionInfoDialog
+import com.modlab.sandbox.core.designsystem.components.ModLabOptionInfoSpec
 import com.modlab.sandbox.core.designsystem.icon.ModLabIcons
 import com.modlab.sandbox.core.designsystem.theme.ModLabSpacing
 import com.modlab.sandbox.core.designsystem.theme.ModLabTheme
 import com.modlab.sandbox.core.model.StealthPolicy
 import com.modlab.sandbox.engine.api.EngineHealthSnapshot
-import com.modlab.sandbox.feature.settings.components.AboutModLabSection
 import com.modlab.sandbox.feature.settings.components.AppearanceSettingsSection
 import com.modlab.sandbox.feature.settings.components.EngineSettingsSection
-import com.modlab.sandbox.feature.settings.components.IconBadgeSettingsSection
 import com.modlab.sandbox.feature.settings.components.PublicStorageSettingsSection
+import com.modlab.sandbox.feature.settings.components.PublicStorageSheet
 import com.modlab.sandbox.feature.settings.components.RuntimeAboutSection
+import com.modlab.sandbox.feature.settings.components.RuntimeAndAboutSheet
+import com.modlab.sandbox.feature.settings.components.SettingsResetConfirmDialog
+import com.modlab.sandbox.feature.settings.components.StealthMitigationsSheet
 import com.modlab.sandbox.feature.settings.components.StealthSettingsSection
+
+private enum class SettingsSheet {
+    PUBLIC_STORAGE,
+    STEALTH_MITIGATIONS,
+    RUNTIME_ABOUT,
+}
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -54,19 +67,23 @@ fun SettingsScreen(
     onRequestStoragePermission: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
-    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
+    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    var activeSheet by remember { mutableStateOf<SettingsSheet?>(null) }
+    var activeInfoSpec by remember { mutableStateOf<ModLabOptionInfoSpec?>(null) }
+    var showResetConfirm by remember { mutableStateOf(false) }
 
     Scaffold(
         modifier = modifier
             .fillMaxSize()
             .nestedScroll(scrollBehavior.nestedScrollConnection),
+        containerColor = MaterialTheme.colorScheme.surfaceContainer,
         topBar = {
-            ModLabTopAppBar(
+            ModLabCollapsingTopAppBar(
                 title = "设置",
-                subtitle = "外观、引擎与运行环境",
+                subtitle = "外观、存储、隐身与运行环境",
                 actions = {
                     IconButton(
-                        onClick = { onEvent(SettingsUiEvent.ResetDefaults) },
+                        onClick = { showResetConfirm = true },
                         enabled = !uiState.isUpdating,
                     ) {
                         Icon(
@@ -84,12 +101,26 @@ fun SettingsScreen(
             uiState = uiState,
             onEvent = onEvent,
             onNavigateToDiagnostics = onNavigateToDiagnostics,
-            onRequestStoragePermission = onRequestStoragePermission,
+            onOpenSheet = { activeSheet = it },
+            onShowInfo = { activeInfoSpec = it },
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding),
         )
     }
+
+    SettingsModalOverlays(
+        uiState = uiState,
+        activeSheet = activeSheet,
+        activeInfoSpec = activeInfoSpec,
+        showResetConfirm = showResetConfirm,
+        onEvent = onEvent,
+        onRequestStoragePermission = onRequestStoragePermission,
+        onShowInfo = { activeInfoSpec = it },
+        onDismissSheet = { activeSheet = null },
+        onDismissInfo = { activeInfoSpec = null },
+        onDismissReset = { showResetConfirm = false },
+    )
 }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -98,7 +129,8 @@ private fun SettingsContentList(
     uiState: SettingsUiState,
     onEvent: (SettingsUiEvent) -> Unit,
     onNavigateToDiagnostics: () -> Unit,
-    onRequestStoragePermission: () -> Unit,
+    onOpenSheet: (SettingsSheet) -> Unit,
+    onShowInfo: (ModLabOptionInfoSpec) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     LazyColumn(
@@ -109,74 +141,138 @@ private fun SettingsContentList(
         ),
         verticalArrangement = Arrangement.spacedBy(ModLabSpacing.Large),
     ) {
-        item(key = "appearance_section") {
+        item(key = "group_appearance") {
             Column {
-                AnimatedVisibility(
-                    visible = uiState.bannerError != null,
-                    enter = expandVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) +
-                        fadeIn(MaterialTheme.motionScheme.defaultEffectsSpec()),
-                    exit = shrinkVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) +
-                        fadeOut(MaterialTheme.motionScheme.defaultEffectsSpec()),
-                ) {
-                    uiState.bannerError?.let { error ->
-                        ModLabErrorBanner(
-                            error = error,
-                            onInspectDiagnostics = onNavigateToDiagnostics,
-                            onDismiss = { onEvent(SettingsUiEvent.DismissErrorBanner) },
-                            modifier = Modifier.padding(bottom = ModLabSpacing.Medium),
-                        )
-                    }
-                }
+                SettingsErrorBannerSlot(
+                    uiState = uiState,
+                    onNavigateToDiagnostics = onNavigateToDiagnostics,
+                    onDismiss = { onEvent(SettingsUiEvent.DismissErrorBanner) },
+                )
                 AppearanceSettingsSection(
                     preferences = uiState.preferences,
+                    iconBadgePolicy = uiState.iconBadgePolicy,
                     isUpdating = uiState.isUpdating,
                     onEvent = onEvent,
+                    onShowInfo = onShowInfo,
                 )
             }
         }
-        item(key = "icon_badge_section") {
-            IconBadgeSettingsSection(
-                iconBadgePolicy = uiState.iconBadgePolicy,
-                isUpdating = uiState.isUpdating,
-                onEvent = onEvent,
-            )
-        }
-        item(key = "engine_section") {
-            EngineSettingsSection(
-                preferences = uiState.preferences,
-                isUpdating = uiState.isUpdating,
-                onEvent = onEvent,
-            )
-        }
-        item(key = "public_storage_section") {
+        item(key = "group_storage") {
             PublicStorageSettingsSection(
                 preferences = uiState.preferences,
                 hasAllFilesAccess = uiState.hasAllFilesAccess,
                 isUpdating = uiState.isUpdating,
-                onEvent = onEvent,
-                onRequestStoragePermission = onRequestStoragePermission,
+                onOpenSheet = { onOpenSheet(SettingsSheet.PUBLIC_STORAGE) },
+                onShowInfo = onShowInfo,
             )
         }
-        item(key = "stealth_section") {
+        item(key = "group_stealth") {
             StealthSettingsSection(
                 stealthPolicy = uiState.preferences.stealthPolicy,
                 isUpdating = uiState.isUpdating,
                 onEvent = onEvent,
+                onOpenMitigationsSheet = { onOpenSheet(SettingsSheet.STEALTH_MITIGATIONS) },
+                onShowInfo = onShowInfo,
             )
         }
-        item(key = "runtime_about_section") {
+        item(key = "group_engine") {
+            EngineSettingsSection(
+                preferences = uiState.preferences,
+                isUpdating = uiState.isUpdating,
+                onEvent = onEvent,
+                onShowInfo = onShowInfo,
+            )
+        }
+        item(key = "group_diagnostics_about") {
             RuntimeAboutSection(
-                runtimeSpecs = uiState.runtimeSpecs,
                 engineHealth = uiState.engineHealth,
                 onNavigateToDiagnostics = onNavigateToDiagnostics,
+                onOpenRuntimeAboutSheet = { onOpenSheet(SettingsSheet.RUNTIME_ABOUT) },
             )
-        }
-        item(key = "about_modlab_section") {
-            AboutModLabSection()
         }
         item(key = "bottom_spacer") {
             Spacer(modifier = Modifier.height(ModLabSpacing.Large))
         }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun SettingsErrorBannerSlot(
+    uiState: SettingsUiState,
+    onNavigateToDiagnostics: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AnimatedVisibility(
+        visible = uiState.bannerError != null,
+        enter = expandVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) +
+            fadeIn(MaterialTheme.motionScheme.defaultEffectsSpec()),
+        exit = shrinkVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) +
+            fadeOut(MaterialTheme.motionScheme.defaultEffectsSpec()),
+    ) {
+        uiState.bannerError?.let { error ->
+            ModLabErrorBanner(
+                error = error,
+                onInspectDiagnostics = onNavigateToDiagnostics,
+                onDismiss = onDismiss,
+                modifier = Modifier.padding(bottom = ModLabSpacing.Medium),
+            )
+        }
+    }
+}
+
+@Suppress("LongParameterList")
+@Composable
+private fun SettingsModalOverlays(
+    uiState: SettingsUiState,
+    activeSheet: SettingsSheet?,
+    activeInfoSpec: ModLabOptionInfoSpec?,
+    showResetConfirm: Boolean,
+    onEvent: (SettingsUiEvent) -> Unit,
+    onRequestStoragePermission: () -> Unit,
+    onShowInfo: (ModLabOptionInfoSpec) -> Unit,
+    onDismissSheet: () -> Unit,
+    onDismissInfo: () -> Unit,
+    onDismissReset: () -> Unit,
+) {
+    when (activeSheet) {
+        SettingsSheet.PUBLIC_STORAGE -> PublicStorageSheet(
+            preferences = uiState.preferences,
+            hasAllFilesAccess = uiState.hasAllFilesAccess,
+            isUpdating = uiState.isUpdating,
+            onEvent = onEvent,
+            onRequestStoragePermission = onRequestStoragePermission,
+            onDismiss = onDismissSheet,
+        )
+
+        SettingsSheet.STEALTH_MITIGATIONS -> StealthMitigationsSheet(
+            stealthPolicy = uiState.preferences.stealthPolicy,
+            isUpdating = uiState.isUpdating,
+            onEvent = onEvent,
+            onShowInfo = onShowInfo,
+            onDismiss = onDismissSheet,
+        )
+
+        SettingsSheet.RUNTIME_ABOUT -> RuntimeAndAboutSheet(
+            runtimeSpecs = uiState.runtimeSpecs,
+            onDismiss = onDismissSheet,
+        )
+
+        null -> Unit
+    }
+
+    if (showResetConfirm) {
+        SettingsResetConfirmDialog(
+            onConfirm = {
+                onDismissReset()
+                onEvent(SettingsUiEvent.ResetDefaults)
+            },
+            onDismiss = onDismissReset,
+        )
+    }
+
+    activeInfoSpec?.let { spec ->
+        ModLabOptionInfoDialog(spec = spec, onDismiss = onDismissInfo)
     }
 }
 
@@ -190,9 +286,7 @@ private fun SettingsScreenLightPreview() {
                     themeMode = ThemeMode.SYSTEM,
                     dynamicColorEnabled = true,
                     xposedEnabled = true,
-                    xposedDebugLogEnabled = false,
                     nativeIoEnabled = true,
-                    nativeIoDebugLogEnabled = false,
                 ),
                 isLoading = false,
                 engineHealth = EngineHealthSnapshot(
@@ -200,7 +294,7 @@ private fun SettingsScreenLightPreview() {
                     isNativeIoReady = true,
                     isXposedReady = true,
                     isPageSize16KbAligned = true,
-                    activeBinderProxyCount = 15,
+                    activeBinderProxyCount = 23,
                     activeSlotCount = 1,
                 ),
             ),
@@ -220,10 +314,6 @@ private fun SettingsScreenDarkPreview() {
                 preferences = UserPreferences(
                     themeMode = ThemeMode.DARK,
                     dynamicColorEnabled = false,
-                    xposedEnabled = false,
-                    xposedDebugLogEnabled = true,
-                    nativeIoEnabled = true,
-                    nativeIoDebugLogEnabled = true,
                     stealthPolicy = StealthPolicy(enabled = true),
                 ),
                 isLoading = false,

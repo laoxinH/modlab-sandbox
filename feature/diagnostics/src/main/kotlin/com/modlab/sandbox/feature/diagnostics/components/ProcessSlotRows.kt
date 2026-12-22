@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -14,13 +15,15 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
-import com.modlab.sandbox.core.designsystem.components.ModLabSegmentedListItem
+import com.modlab.sandbox.core.designsystem.components.ModLabSectionHeader
 import com.modlab.sandbox.core.designsystem.icon.ModLabIcons
 import com.modlab.sandbox.core.designsystem.theme.ModLabSpacing
 import com.modlab.sandbox.core.model.ManagedProcessSlot
@@ -48,11 +51,19 @@ internal fun ActiveProcessSlotRow(
         ProcessSlotStatus.STOPPING -> "停止中"
         ProcessSlotStatus.IDLE -> "空闲"
     }
-    ModLabSegmentedListItem(
-        index = index,
-        count = count,
-        onClick = {},
-        leadingContent = {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = ListItemDefaults.segmentedShapes(index = index, count = count).shape,
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = ModLabSpacing.Medium, vertical = ModLabSpacing.Medium),
+            horizontalArrangement = Arrangement.spacedBy(ModLabSpacing.Medium),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Surface(
                 shape = MaterialTheme.shapes.small,
                 color = MaterialTheme.colorScheme.primaryContainer,
@@ -67,9 +78,16 @@ internal fun ActiveProcessSlotRow(
                     ),
                 )
             }
-        },
-        supportingContent = {
-            Column(verticalArrangement = Arrangement.spacedBy(ModLabSpacing.ExtraSmall)) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(ModLabSpacing.ExtraSmall),
+            ) {
+                Text(
+                    text = "${slot.displayName}$userTag",
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
                 Text(
                     text = slot.processName ?: slot.packageName.orEmpty(),
                     style = MaterialTheme.typography.bodySmall,
@@ -83,8 +101,6 @@ internal fun ActiveProcessSlotRow(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-        },
-        trailingContent = {
             FilledTonalButton(
                 onClick = onStop,
                 enabled = !isStopping,
@@ -99,16 +115,9 @@ internal fun ActiveProcessSlotRow(
                     modifier = Modifier.size(ButtonDefaults.IconSize),
                 )
                 Spacer(modifier = Modifier.size(ButtonDefaults.IconSpacing))
-                Text(text = if (isStopping) "停止中" else "终止")
+                Text(text = if (isStopping) "停止中" else "停止")
             }
-        },
-    ) {
-        Text(
-            text = "${slot.displayName}$userTag",
-            style = MaterialTheme.typography.titleMedium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        }
     }
 }
 
@@ -116,16 +125,11 @@ internal fun ActiveProcessSlotRow(
 @Composable
 internal fun IdleSlotsOverviewCard(idleSlots: List<ManagedProcessSlot>) {
     Column(verticalArrangement = Arrangement.spacedBy(ModLabSpacing.Small)) {
-        Text(
-            text = "空闲槽位 (${idleSlots.size})",
-            style = MaterialTheme.typography.titleMediumEmphasized,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = ModLabSpacing.ExtraSmall),
-        )
+        ModLabSectionHeader(title = "空闲进程槽位 (${idleSlots.size})")
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = MaterialTheme.shapes.large,
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
         ) {
             FlowRow(
                 modifier = Modifier.padding(ModLabSpacing.Medium),
@@ -135,7 +139,7 @@ internal fun IdleSlotsOverviewCard(idleSlots: List<ManagedProcessSlot>) {
                 idleSlots.forEach { slot ->
                     Surface(
                         shape = MaterialTheme.shapes.small,
-                        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
                         contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                     ) {
                         Text(

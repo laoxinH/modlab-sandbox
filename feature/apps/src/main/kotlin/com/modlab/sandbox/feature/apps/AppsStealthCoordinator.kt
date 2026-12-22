@@ -129,7 +129,7 @@ internal class AppsStealthCoordinator(
                 is AppResult.Failure -> onError(result.error)
 
                 is AppResult.Success -> if (announceModeChange) {
-                    val label = if (mode == AppStealthMode.CUSTOM) "独立隐身策略" else "跟随全局隐身策略"
+                    val label = if (mode == AppStealthMode.CUSTOM) "独立隐身与防检测" else "跟随全局隐身与防检测"
                     onInfo("${app.displayTitle} 已切换为$label（重启后生效）")
                 }
             }

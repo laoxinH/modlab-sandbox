@@ -177,7 +177,7 @@ private fun HostPickerBody(
 
         filtered.isEmpty() -> Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Text(
-                text = if (state.searchQuery.isBlank()) "未找到可导入的宿主机应用" else "未匹配到符合条件的应用",
+                text = if (state.searchQuery.isBlank()) "未找到可导入的本机应用" else "未匹配到符合条件的应用",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

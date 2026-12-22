@@ -16,7 +16,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -24,6 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
+import com.modlab.sandbox.core.designsystem.components.ModLabExpressiveSwitch
 import com.modlab.sandbox.core.designsystem.icon.ModLabIcons
 import com.modlab.sandbox.core.designsystem.theme.ModLabSpacing
 import com.modlab.sandbox.core.model.ModuleSource
@@ -53,11 +53,16 @@ fun ModuleListItem(
     onOpenCompat: () -> Unit = {},
 ) {
     val shapes = ListItemDefaults.segmentedShapes(index = index, count = count)
+    val cardColor = if (module.isEnabled) {
+        MaterialTheme.colorScheme.surfaceContainerLowest
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerLow
+    }
     Surface(
         onClick = onOpenScopes,
         enabled = !isBusy,
         shape = shapes.shape,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        color = cardColor,
         contentColor = MaterialTheme.colorScheme.onSurface,
         modifier = modifier.fillMaxWidth(),
     ) {
@@ -122,7 +127,7 @@ private fun ModuleCardHeaderRow(module: XposedModule, isBusy: Boolean, onToggleE
         if (isBusy) {
             CircularProgressIndicator(modifier = Modifier.size(ModLabSpacing.Large))
         } else {
-            Switch(
+            ModLabExpressiveSwitch(
                 checked = module.isEnabled,
                 onCheckedChange = onToggleEnabled,
             )
@@ -188,13 +193,13 @@ private fun resolveSourceBadgeStyle(module: XposedModule, isInstalledInSandbox: 
         )
 
         module.source == ModuleSource.HOST_INSTALLED && isInstalledInSandbox -> Triple(
-            "宿主机 · 含残留副本",
+            "本机 · 含残留副本",
             MaterialTheme.colorScheme.tertiaryContainer,
             MaterialTheme.colorScheme.onTertiaryContainer,
         )
 
         module.source == ModuleSource.HOST_INSTALLED -> Triple(
-            "宿主机",
+            "本机直连",
             MaterialTheme.colorScheme.secondaryContainer,
             MaterialTheme.colorScheme.onSecondaryContainer,
         )

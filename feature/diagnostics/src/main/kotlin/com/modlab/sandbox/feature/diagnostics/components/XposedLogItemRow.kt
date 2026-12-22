@@ -49,7 +49,7 @@ internal fun XposedLogItemRow(
             .animateContentSize(animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec()),
         shape = if (isExpanded) MaterialTheme.shapes.large else MaterialTheme.shapes.medium,
         colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
             contentColor = MaterialTheme.colorScheme.onSurface,
         ),
     ) {
@@ -120,9 +120,9 @@ private fun LogItemExpandedDetails(entry: XposedLogEntry, isExpanded: Boolean) {
             fadeOut(MaterialTheme.motionScheme.defaultEffectsSpec()),
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(ModLabSpacing.Small)) {
-            val slotInfo = if (entry.slotIndex >= 0) "P${entry.slotIndex}" else "宿主"
+            val slotInfo = if (entry.slotIndex >= 0) "P${entry.slotIndex}" else "本机"
             Text(
-                text = "模块：${entry.modulePackage}\n客体：${entry.targetPackage} (userId=${entry.userId}, $slotInfo)",
+                text = "模块：${entry.modulePackage}\n沙盒应用：${entry.targetPackage} (分身 ${entry.userId}, $slotInfo)",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
