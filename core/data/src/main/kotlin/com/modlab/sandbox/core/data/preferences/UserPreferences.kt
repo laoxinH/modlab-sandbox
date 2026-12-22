@@ -2,6 +2,7 @@ package com.modlab.sandbox.core.data.preferences
 
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import com.modlab.sandbox.core.model.IconBadgePolicy
@@ -31,12 +32,28 @@ data class UserPreferences(
     val stealthPolicy: StealthPolicy = StealthPolicy(),
     val iconBadgePolicy: IconBadgePolicy = IconBadgePolicy(),
     val showModulesInAppList: Boolean = false,
+    val acceptedTermsVersion: Int = 0,
+    val onboardingCompleted: Boolean = false,
 ) {
     val showSandboxIconBadge: Boolean
         get() = iconBadgePolicy.enabled
 
     val sandboxIconBadgePosition: IconBadgePosition
         get() = iconBadgePolicy.position
+
+    val needsOnboarding: Boolean
+        get() = !onboardingCompleted || acceptedTermsVersion < CURRENT_TERMS_VERSION
+
+    companion object {
+        const val CURRENT_TERMS_VERSION: Int = 1
+
+        val DEFAULT_ONBOARDING_SHARED_DIRECTORIES: Set<SharedPublicDirectory> = setOf(
+            SharedPublicDirectory.DOWNLOAD,
+            SharedPublicDirectory.DCIM,
+            SharedPublicDirectory.PICTURES,
+            SharedPublicDirectory.DOCUMENTS,
+        )
+    }
 }
 
 internal object UserPreferenceKeys {
@@ -58,6 +75,8 @@ internal object UserPreferenceKeys {
     val SHOW_SANDBOX_ICON_BADGE = booleanPreferencesKey("show_sandbox_icon_badge")
     val SANDBOX_ICON_BADGE_POSITION = stringPreferencesKey("sandbox_icon_badge_position")
     val SHOW_MODULES_IN_APP_LIST = booleanPreferencesKey("show_modules_in_app_list")
+    val ACCEPTED_TERMS_VERSION = intPreferencesKey("accepted_terms_version")
+    val ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed")
 }
 
 internal fun Preferences.toUserPreferences(): UserPreferences = UserPreferences(
@@ -74,10 +93,12 @@ internal fun Preferences.toUserPreferences(): UserPreferences = UserPreferences(
     stealthPolicy = toStealthPolicy(),
     iconBadgePolicy = toIconBadgePolicy(),
     showModulesInAppList = this[UserPreferenceKeys.SHOW_MODULES_IN_APP_LIST] ?: false,
+    acceptedTermsVersion = this[UserPreferenceKeys.ACCEPTED_TERMS_VERSION] ?: 0,
+    onboardingCompleted = this[UserPreferenceKeys.ONBOARDING_COMPLETED] ?: false,
 )
 
 private fun Preferences.toStealthPolicy(): StealthPolicy = StealthPolicy(
-    enabled = this[UserPreferenceKeys.STEALTH_ENABLED] ?: false,
+    enabled = this[UserPreferenceKeys.STEALTH_ENABLED] ?: true,
     hideProcMapsAndMountInfo = this[UserPreferenceKeys.STEALTH_HIDE_PROC_MAPS] ?: true,
     spoofOriginalSignature = this[UserPreferenceKeys.STEALTH_SPOOF_SIGNATURE] ?: true,
     hideHostAndXposedPackages = this[UserPreferenceKeys.STEALTH_HIDE_HOST_PACKAGES] ?: true,

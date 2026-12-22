@@ -284,6 +284,7 @@ class GuestProcessBootstrapper(
             xposedReport = xposedReport,
             environment = environment,
             applicationSession = applicationSession,
+            stealthPolicy = request.stealthPolicy,
         )
         StubRuntimeHooks.jobDispatcher = VirtualJobDispatcher(report = report, logger = logger)
         return report

@@ -24,11 +24,11 @@
    - `feature:*` 与 `core:*` **禁止**依赖 `engine:sandbox`、`engine:binder`、`engine:native-io`、`engine:xposed`、`engine:stealth`；只能依赖 `engine:api`。
    - `engine:binder`、`engine:native-io`、`engine:xposed`、`engine:stealth` 四者平级隔离，禁止互相依赖，仅由 `engine:sandbox` 统一编排。
    - `core:model` 与 `core:error` 必须保持为纯 JVM Kotlin 模块，禁止依赖 Android SDK。
-6. **UI 规范红线（Material 3 Expressive `1.5.0+`）**：
-   - 100% Jetpack Compose + Material 3 Expressive（`MaterialExpressiveTheme` + `MotionScheme.expressive()`）。
+6. **UI 与动效规范红线（Pixel Android 17 M3 Expressive，详见 `docs/UI_AND_MOTION_SPEC.md`）**：
+   - 100% Jetpack Compose + Material 3 Expressive（`MaterialExpressiveTheme` + `MotionScheme.expressive()`）；统一采用 `surfaceContainer` 画布 + `surfaceContainerLowest` 分组圆角卡片层级与 `ModLabTonalIconBadge` 语义圆形底托。
    - `feature/*` 中禁止硬编码 `Color(...)`、`sp`、`dp` 魔法值，必须使用 `core:designsystem` 提供的 Token 与组件。
-   - **动效红线**：统一使用 `MaterialTheme.motionScheme`（明确区分 **Spatial** 空间位移/尺寸弹簧与 **Effects** 透明/颜色效果弹簧），**严禁硬编码 `tween(300)` 等魔法毫秒数**。
-   - **组件形态红线**：列表优先使用 `ModLabSegmentedListItem`（Segmented List Items）；页面主操作优先使用 **Floating Toolbar / Split Button**；选中或开关状态切换优先使用 **Shape-morphing** 交互反馈；顶栏与区块标题优先使用 `*Emphasized` 强调排版。
+   - **动效红线（`ModLabMotion`）**：统一使用 `core/designsystem/motion/ModLabMotion.kt`（基于 `MaterialTheme.motionScheme` 的 Spatial / Effects 分层，并支持系统「移除动画」`LocalModLabReducedMotion` 自动降级），**严禁硬编码 `tween(300)` 等魔法毫秒数**。
+   - **组件与文案红线**：主 Tab 统一使用 `ModLabCollapsingTopAppBar`（`MediumTopAppBar`）、`ExtendedFloatingActionButton`、`PullToRefreshBox`（模块页）与 `PrimaryTabRow + HorizontalPager`（诊断页）；布尔开关统一 `ModLabExpressiveSwitch`、单选分段统一 `ModLabSingleChoiceSegmentedRow`；复杂配置走渐进披露 `ModalBottomSheet`，严禁 `onClick = {}` 假水波纹，高危操作必弹确认框；用户可见文案严格遵循全 App 统一通俗术语表并配 `?` 说明弹窗（`ModLabOptionInfoDialog`）。
 7. **代码规模红线**（详见 `docs/CODING_STANDARDS.md`，由 Detekt 强制拦截）：
    - Kotlin 单文件推荐 ≤ 300 行，**硬上限 450 行**；
    - 单函数 ≤ 50 行；圈复杂度 ≤ 12；参数 ≤ 6；
@@ -98,10 +98,10 @@ clang-format --dry-run --Werror -style=file:config/clang-format/.clang-format en
 5. 在 `BinderProxyRegistry` 注册该代理，并在 `engine/binder/src/test/` 补齐 JVM 参数改写单元测试。
 6. 执行 `./gradlew :engine:binder:spotlessCheck :engine:binder:detekt :engine:binder:testDebugUnitTest`。
 
-### SOP-B：新增一个 `feature/*` 页面（M3 Expressive）
+### SOP-B：新增一个 `feature/*` 页面（Pixel Android 17 M3 Expressive）
 1. 在目标 feature 模块按职责拆分为独立文件：`*Route.kt`（NavEntry + ViewModel 绑定）、`*Screen.kt`（无状态 Composable）、`*UiState.kt`（不可变状态 + UiEvent）、`*ViewModel.kt`（UDF 状态机）、`components/*.kt`（子组件，单个 ≤ 80 行）。
-2. 必须复用 `core:designsystem` 的 `ModLabTopAppBar`、`ModLabSegmentedListItem`、`ModLabErrorBanner` / `ModLabErrorFormatter` 与 `ModLabSpacing`；动效一律引用 `MaterialTheme.motionScheme`（Spatial / Effects），禁止写死毫秒数。
-3. 主操作优先使用 Floating Toolbar / Split Button，选中切换优先使用 Shape-morphing 交互反馈。
+2. 必须复用 `core:designsystem` 的 `ModLabCollapsingTopAppBar` / `ModLabTopAppBar`、`ModLabSegmentedListItem`、`ModLabTonalIconBadge`、`ModLabExpressiveSwitch`、`ModLabSingleChoiceSegmentedRow`、`ModLabOptionInfoDialog`、`ModLabErrorBanner` 与 `ModLabSpacing`；动效一律经由 `ModLabMotion`（基于 `MaterialTheme.motionScheme` 且自动支持 Reduced Motion 降级），禁止写死毫秒数。
+3. 页面画布使用 `surfaceContainer`、卡片使用 `surfaceContainerLowest`，主操作使用滚动收缩 `ExtendedFloatingActionButton`，二级复杂配置收口至 `ModalBottomSheet`；严禁 `onClick = {}` 假水波纹；文案遵循 `docs/UI_AND_MOTION_SPEC.md` 统一通俗术语表。
 4. 仅注入 `engine:api` 或 `core:data` 接口，禁止直接依赖引擎实现。
 5. 在 `app` 的 Type-Safe `NavHost` 注册路由，并补齐 `ViewModel`（JUnit 5 + Turbine）单测与关键 Compose UI 测试。
 6. 执行 `./gradlew verifyAll`。
@@ -127,5 +127,6 @@ clang-format --dry-run --Werror -style=file:config/clang-format/.clang-format en
 - 架构与进程启动管线：`docs/ARCHITECTURE.md`
 - Phase 1 真机兼容性报告与 Phase 2 规划：`docs/COMPATIBILITY_REPORT.md`
 - 编码规模、M3 Expressive 风格与拆分规范：`docs/CODING_STANDARDS.md`
+- UI 设计系统、统一术语与 `ModLabMotion` 全局动效规范：`docs/UI_AND_MOTION_SPEC.md`
 - 统一错误层级与边界转换：`docs/ERROR_HANDLING.md`
 - 分层测试金字塔与真机烟测：`docs/TESTING.md`

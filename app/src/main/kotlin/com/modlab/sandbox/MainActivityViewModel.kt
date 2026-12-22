@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.modlab.sandbox.core.common.DispatcherProvider
 import com.modlab.sandbox.core.common.logging.ModLabLogger
 import com.modlab.sandbox.core.data.preferences.ThemeMode
+import com.modlab.sandbox.core.data.preferences.UserPreferences
 import com.modlab.sandbox.core.data.repository.UserPreferencesRepository
 import com.modlab.sandbox.core.error.AppResult
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -27,6 +28,12 @@ sealed interface MainActivityUiState {
             is Ready -> dynamicColorEnabled
         }
 
+    val needsOnboarding: Boolean
+        get() = when (this) {
+            Loading -> false
+            is Ready -> !onboardingCompleted || acceptedTermsVersion < UserPreferences.CURRENT_TERMS_VERSION
+        }
+
     fun resolveDarkTheme(isSystemInDarkTheme: Boolean): Boolean = when (this) {
         Loading -> isSystemInDarkTheme
 
@@ -39,8 +46,12 @@ sealed interface MainActivityUiState {
 
     data object Loading : MainActivityUiState
 
-    data class Ready(val themeMode: ThemeMode = ThemeMode.SYSTEM, val dynamicColorEnabled: Boolean = true) :
-        MainActivityUiState
+    data class Ready(
+        val themeMode: ThemeMode = ThemeMode.SYSTEM,
+        val dynamicColorEnabled: Boolean = true,
+        val acceptedTermsVersion: Int = 0,
+        val onboardingCompleted: Boolean = false,
+    ) : MainActivityUiState
 }
 
 @HiltViewModel
@@ -54,6 +65,33 @@ class MainActivityViewModel @Inject constructor(
 
     init {
         observePreferences()
+    }
+
+    fun completeOnboarding(enableDefaultPublicDirectories: Boolean) {
+        viewModelScope.launch(dispatchers.main) {
+            val result = preferencesRepository.completeOnboarding(
+                termsVersion = UserPreferences.CURRENT_TERMS_VERSION,
+                enableDefaultPublicDirectories = enableDefaultPublicDirectories,
+            )
+            if (result is AppResult.Failure) {
+                logger.e(
+                    tag = TAG,
+                    message = "Failed to persist onboarding completion: ${result.error.message}",
+                    fields = mapOf("code" to result.error.code),
+                    throwable = result.error.cause,
+                )
+            }
+            mutableUiState.update { current ->
+                if (current is MainActivityUiState.Ready) {
+                    current.copy(
+                        acceptedTermsVersion = UserPreferences.CURRENT_TERMS_VERSION,
+                        onboardingCompleted = true,
+                    )
+                } else {
+                    current
+                }
+            }
+        }
     }
 
     private fun observePreferences() {
@@ -74,6 +112,8 @@ class MainActivityViewModel @Inject constructor(
                             mutableUiState.value = MainActivityUiState.Ready(
                                 themeMode = result.data.themeMode,
                                 dynamicColorEnabled = result.data.dynamicColorEnabled,
+                                acceptedTermsVersion = result.data.acceptedTermsVersion,
+                                onboardingCompleted = result.data.onboardingCompleted,
                             )
                         }
 

@@ -2,6 +2,8 @@ package com.modlab.sandbox.navigation
 
 import android.widget.Toast
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -18,6 +20,8 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import com.modlab.sandbox.core.designsystem.components.ModLabAdaptiveNavigationScaffold
+import com.modlab.sandbox.core.designsystem.motion.LocalModLabReducedMotion
+import com.modlab.sandbox.core.designsystem.motion.ModLabMotion
 import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.core.model.IconBadgePolicy
 import com.modlab.sandbox.core.model.VirtualApp
@@ -113,6 +117,7 @@ fun ModLabApp(
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun ModLabNavHost(
     navController: NavHostController,
@@ -124,10 +129,32 @@ private fun ModLabNavHost(
     onRequestViewGlobalCrashLog: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val motionScheme = MaterialTheme.motionScheme
+    val reducedMotion = LocalModLabReducedMotion.current
     NavHost(
         navController = navController,
         startDestination = AppsDestination,
         modifier = modifier,
+        enterTransition = {
+            val fromIdx = TopLevelDestination.fromNavDestination(initialState.destination).ordinal
+            val toIdx = TopLevelDestination.fromNavDestination(targetState.destination).ordinal
+            ModLabMotion.tabEnterTransition(motionScheme, reducedMotion, direction = toIdx - fromIdx)
+        },
+        exitTransition = {
+            val fromIdx = TopLevelDestination.fromNavDestination(initialState.destination).ordinal
+            val toIdx = TopLevelDestination.fromNavDestination(targetState.destination).ordinal
+            ModLabMotion.tabExitTransition(motionScheme, reducedMotion, direction = toIdx - fromIdx)
+        },
+        popEnterTransition = {
+            val fromIdx = TopLevelDestination.fromNavDestination(initialState.destination).ordinal
+            val toIdx = TopLevelDestination.fromNavDestination(targetState.destination).ordinal
+            ModLabMotion.tabEnterTransition(motionScheme, reducedMotion, direction = toIdx - fromIdx)
+        },
+        popExitTransition = {
+            val fromIdx = TopLevelDestination.fromNavDestination(initialState.destination).ordinal
+            val toIdx = TopLevelDestination.fromNavDestination(targetState.destination).ordinal
+            ModLabMotion.tabExitTransition(motionScheme, reducedMotion, direction = toIdx - fromIdx)
+        },
     ) {
         composable<AppsDestination> {
             AppsRoute(

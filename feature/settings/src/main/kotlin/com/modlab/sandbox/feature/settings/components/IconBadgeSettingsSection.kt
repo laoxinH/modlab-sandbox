@@ -1,5 +1,6 @@
 package com.modlab.sandbox.feature.settings.components
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -25,6 +26,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.unit.dp
 import com.modlab.sandbox.core.designsystem.components.ModLabSingleChoiceSegmentedRow
 import com.modlab.sandbox.core.designsystem.icon.ModLabIcons
+import com.modlab.sandbox.core.designsystem.motion.LocalModLabReducedMotion
+import com.modlab.sandbox.core.designsystem.motion.ModLabMotion
 import com.modlab.sandbox.core.designsystem.theme.ModLabSpacing
 import com.modlab.sandbox.core.model.IconBadgePosition
 
@@ -86,47 +89,56 @@ internal fun SandboxIconBadgePreviewCard(
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun LiveBadgedAppIconPreview(position: IconBadgePosition) {
     val primary = MaterialTheme.colorScheme.primary
     val tertiary = MaterialTheme.colorScheme.tertiary
-    val badgeAlignment = when (position) {
-        IconBadgePosition.BOTTOM_END -> Alignment.BottomEnd
-        IconBadgePosition.BOTTOM_START -> Alignment.BottomStart
-    }
-    Box(
-        modifier = Modifier.size(PREVIEW_CONTAINER_SIZE),
-        contentAlignment = Alignment.Center,
-    ) {
-        Box(
-            modifier = Modifier
-                .size(PREVIEW_ICON_SIZE)
-                .clip(RoundedCornerShape(14.dp))
-                .background(Brush.linearGradient(listOf(primary, tertiary))),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = ModLabIcons.Apps,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onPrimary,
-                modifier = Modifier.size(26.dp),
-            )
+    val motionScheme = MaterialTheme.motionScheme
+    val reducedMotion = LocalModLabReducedMotion.current
+    AnimatedContent(
+        targetState = position,
+        transitionSpec = { ModLabMotion.contentSwapTransform(motionScheme, reducedMotion) },
+        label = "IconBadgePreviewPosition",
+    ) { targetPosition ->
+        val badgeAlignment = when (targetPosition) {
+            IconBadgePosition.BOTTOM_END -> Alignment.BottomEnd
+            IconBadgePosition.BOTTOM_START -> Alignment.BottomStart
         }
         Box(
-            modifier = Modifier
-                .align(badgeAlignment)
-                .size(PREVIEW_BADGE_SIZE)
-                .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.primaryContainer)
-                .border(2.dp, MaterialTheme.colorScheme.surfaceContainerLowest, CircleShape),
+            modifier = Modifier.size(PREVIEW_CONTAINER_SIZE),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(
-                imageVector = ModLabIcons.Shield,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                modifier = Modifier.size(12.dp),
-            )
+            Box(
+                modifier = Modifier
+                    .size(PREVIEW_ICON_SIZE)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Brush.linearGradient(listOf(primary, tertiary))),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = ModLabIcons.Apps,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onPrimary,
+                    modifier = Modifier.size(26.dp),
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .align(badgeAlignment)
+                    .size(PREVIEW_BADGE_SIZE)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primaryContainer)
+                    .border(2.dp, MaterialTheme.colorScheme.surfaceContainerLowest, CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = ModLabIcons.Shield,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.size(12.dp),
+                )
+            }
         }
     }
 }

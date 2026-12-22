@@ -30,6 +30,7 @@ import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import java.io.File
@@ -89,6 +90,7 @@ class SandboxPackageInstallActivity : ComponentActivity() {
                 SandboxPackageInstallScreen(
                     uiState = uiState,
                     badgePolicy = preferences.iconBadgePolicy,
+                    onToggleSyncSiblings = ::toggleSyncSiblings,
                     onConfirmInstall = ::startInstallOrUpdate,
                     onCancel = ::cancelAndFinish,
                     onOpenInstalledApp = ::openInstalledAppAndFinish,
@@ -123,7 +125,23 @@ class SandboxPackageInstallActivity : ComponentActivity() {
         ) {
             is AppResult.Success -> {
                 previewIconPathToCleanup = result.data.previewIconPath
-                uiState = SandboxInstallUiState.ReadyToConfirm(result.data)
+                val allInstances = runCatching {
+                    sandboxAppController.observeAllInstalledApps()
+                        .first()
+                        .filter { it.packageName == result.data.packageName }
+                        .sortedBy { it.userId }
+                }.getOrDefault(emptyList())
+                val targetApp = allInstances.firstOrNull { it.userId == request.userId }
+                val siblings = allInstances.filterNot { it.userId == request.userId }
+                uiState = SandboxInstallUiState.ReadyToConfirm(
+                    preview = result.data,
+                    targetInstanceLabel = formatInstallTargetLabel(
+                        userId = request.userId,
+                        displayAlias = targetApp?.displayAlias ?: result.data.installedDisplayAlias,
+                    ),
+                    siblingInstances = siblings,
+                    syncSiblingInstances = false,
+                )
             }
 
             is AppResult.Failure -> {
@@ -138,55 +156,105 @@ class SandboxPackageInstallActivity : ComponentActivity() {
         }
     }
 
+    private fun toggleSyncSiblings(sync: Boolean) {
+        val current = uiState as? SandboxInstallUiState.ReadyToConfirm ?: return
+        uiState = current.copy(syncSiblingInstances = sync)
+    }
+
     private fun startInstallOrUpdate() {
         val request = activeRequest ?: return
         val ready = uiState as? SandboxInstallUiState.ReadyToConfirm ?: return
         val preview = ready.preview
-        uiState = SandboxInstallUiState.Installing(preview)
+        val siblingsToSync = if (ready.syncSiblingInstances) ready.siblingInstances else emptyList()
+        uiState = SandboxInstallUiState.Installing(
+            preview = preview,
+            targetInstanceLabel = ready.targetInstanceLabel,
+            totalTargetCount = 1 + siblingsToSync.size,
+        )
         lifecycleScope.launch(Dispatchers.Main) {
             val result = sandboxAppController.installOrUpdateFromApkPaths(
                 apkPath = request.apkPath,
                 userId = request.userId,
                 explicitSplitPaths = request.splitApkPaths,
             )
+            val syncedSiblings = if (result is AppResult.Success && siblingsToSync.isNotEmpty()) {
+                syncSiblingClones(request, siblingsToSync)
+            } else {
+                0
+            }
             cleanupStagedFiles()
-            when (result) {
-                is AppResult.Success -> {
-                    val app = result.data
-                    logger.i(
-                        TAG,
-                        "In-sandbox package install/update completed",
-                        mapOf(
-                            "packageName" to app.packageName,
-                            "userId" to app.userId.toString(),
-                            "versionName" to app.versionName,
-                            "wasUpdate" to preview.isUpdate.toString(),
-                        ),
-                    )
-                    val isSelfUpdate = preview.isUpdate && app.packageName == request.callingPackageName
-                    if (!isSelfUpdate) {
-                        notifyStatusReceiver(
-                            status = PackageInstaller.STATUS_SUCCESS,
-                            packageName = app.packageName,
-                            message = null,
-                        )
-                    } else {
-                        statusSent.set(true)
-                    }
-                    uiState = SandboxInstallUiState.Completed(app = app, wasUpdate = preview.isUpdate)
-                }
+            handleInstallOutcome(request, preview, result, syncedSiblings)
+        }
+    }
 
-                is AppResult.Failure -> {
-                    logger.e(TAG, "In-sandbox install/update failed: ${result.error.message}")
+    private fun handleInstallOutcome(
+        request: SandboxInstallRequest,
+        preview: com.modlab.sandbox.core.model.SandboxApkPreview,
+        result: AppResult<VirtualApp>,
+        syncedSiblings: Int,
+    ) {
+        when (result) {
+            is AppResult.Success -> {
+                val app = result.data
+                logger.i(
+                    TAG,
+                    "In-sandbox package install/update completed",
+                    mapOf(
+                        "packageName" to app.packageName,
+                        "userId" to app.userId.toString(),
+                        "versionName" to app.versionName,
+                        "wasUpdate" to preview.isUpdate.toString(),
+                        "syncedSiblings" to syncedSiblings.toString(),
+                    ),
+                )
+                val isSelfUpdate = preview.isUpdate && app.packageName == request.callingPackageName
+                if (!isSelfUpdate) {
                     notifyStatusReceiver(
-                        status = PackageInstaller.STATUS_FAILURE,
-                        packageName = preview.packageName,
-                        message = result.error.message,
+                        status = PackageInstaller.STATUS_SUCCESS,
+                        packageName = app.packageName,
+                        message = null,
                     )
-                    uiState = SandboxInstallUiState.Failed(result.error)
+                } else {
+                    statusSent.set(true)
                 }
+                uiState = SandboxInstallUiState.Completed(
+                    app = app,
+                    wasUpdate = preview.isUpdate,
+                    updatedSiblingCount = syncedSiblings,
+                )
+            }
+
+            is AppResult.Failure -> {
+                logger.e(TAG, "In-sandbox install/update failed: ${result.error.message}")
+                notifyStatusReceiver(
+                    status = PackageInstaller.STATUS_FAILURE,
+                    packageName = preview.packageName,
+                    message = result.error.message,
+                )
+                uiState = SandboxInstallUiState.Failed(result.error)
             }
         }
+    }
+
+    private suspend fun syncSiblingClones(request: SandboxInstallRequest, siblings: List<VirtualApp>): Int {
+        var syncedCount = 0
+        for (sibling in siblings) {
+            val siblingResult = sandboxAppController.installOrUpdateFromApkPaths(
+                apkPath = request.apkPath,
+                userId = sibling.userId,
+                explicitSplitPaths = request.splitApkPaths,
+            )
+            when (siblingResult) {
+                is AppResult.Success -> syncedCount += 1
+
+                is AppResult.Failure -> logger.w(
+                    TAG,
+                    "Sibling clone update skipped for ${sibling.packageName}:u${sibling.userId}: " +
+                        siblingResult.error.message,
+                )
+            }
+        }
+        return syncedCount
     }
 
     private fun openInstalledAppAndFinish(app: VirtualApp) {

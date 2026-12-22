@@ -1,10 +1,6 @@
 package com.modlab.sandbox.feature.settings
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -36,11 +32,16 @@ import com.modlab.sandbox.core.designsystem.components.ModLabCollapsingTopAppBar
 import com.modlab.sandbox.core.designsystem.components.ModLabErrorBanner
 import com.modlab.sandbox.core.designsystem.components.ModLabOptionInfoDialog
 import com.modlab.sandbox.core.designsystem.components.ModLabOptionInfoSpec
+import com.modlab.sandbox.core.designsystem.components.ModLabTermsModalSheet
 import com.modlab.sandbox.core.designsystem.icon.ModLabIcons
+import com.modlab.sandbox.core.designsystem.motion.LocalModLabReducedMotion
+import com.modlab.sandbox.core.designsystem.motion.ModLabMotion
 import com.modlab.sandbox.core.designsystem.theme.ModLabSpacing
 import com.modlab.sandbox.core.designsystem.theme.ModLabTheme
+import com.modlab.sandbox.core.model.ModLabVersion
 import com.modlab.sandbox.core.model.StealthPolicy
 import com.modlab.sandbox.engine.api.EngineHealthSnapshot
+import com.modlab.sandbox.feature.settings.components.AppUpdateDialog
 import com.modlab.sandbox.feature.settings.components.AppearanceSettingsSection
 import com.modlab.sandbox.feature.settings.components.EngineSettingsSection
 import com.modlab.sandbox.feature.settings.components.PublicStorageSettingsSection
@@ -54,9 +55,11 @@ import com.modlab.sandbox.feature.settings.components.StealthSettingsSection
 private enum class SettingsSheet {
     PUBLIC_STORAGE,
     STEALTH_MITIGATIONS,
+    TERMS_PRIVACY,
     RUNTIME_ABOUT,
 }
 
+@Suppress("LongParameterList")
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun SettingsScreen(
@@ -65,6 +68,8 @@ fun SettingsScreen(
     onEvent: (SettingsUiEvent) -> Unit,
     onNavigateToDiagnostics: () -> Unit,
     onRequestStoragePermission: () -> Unit = {},
+    onOpenUrl: (String) -> Unit = {},
+    onCopyUrl: (label: String, url: String) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
 ) {
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
@@ -101,6 +106,8 @@ fun SettingsScreen(
             uiState = uiState,
             onEvent = onEvent,
             onNavigateToDiagnostics = onNavigateToDiagnostics,
+            onOpenUrl = onOpenUrl,
+            onCopyUrl = onCopyUrl,
             onOpenSheet = { activeSheet = it },
             onShowInfo = { activeInfoSpec = it },
             modifier = Modifier
@@ -116,6 +123,7 @@ fun SettingsScreen(
         showResetConfirm = showResetConfirm,
         onEvent = onEvent,
         onRequestStoragePermission = onRequestStoragePermission,
+        onOpenUrl = onOpenUrl,
         onShowInfo = { activeInfoSpec = it },
         onDismissSheet = { activeSheet = null },
         onDismissInfo = { activeInfoSpec = null },
@@ -123,12 +131,15 @@ fun SettingsScreen(
     )
 }
 
+@Suppress("LongParameterList")
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun SettingsContentList(
     uiState: SettingsUiState,
     onEvent: (SettingsUiEvent) -> Unit,
     onNavigateToDiagnostics: () -> Unit,
+    onOpenUrl: (String) -> Unit,
+    onCopyUrl: (String, String) -> Unit,
     onOpenSheet: (SettingsSheet) -> Unit,
     onShowInfo: (ModLabOptionInfoSpec) -> Unit,
     modifier: Modifier = Modifier,
@@ -186,7 +197,12 @@ private fun SettingsContentList(
         item(key = "group_diagnostics_about") {
             RuntimeAboutSection(
                 engineHealth = uiState.engineHealth,
+                isCheckingUpdate = uiState.isCheckingUpdate,
                 onNavigateToDiagnostics = onNavigateToDiagnostics,
+                onCheckForUpdates = { onEvent(SettingsUiEvent.CheckForUpdates) },
+                onOpenRepoUrl = onOpenUrl,
+                onCopyRepoUrl = { url -> onCopyUrl("ModLab GitHub", url) },
+                onOpenTermsSheet = { onOpenSheet(SettingsSheet.TERMS_PRIVACY) },
                 onOpenRuntimeAboutSheet = { onOpenSheet(SettingsSheet.RUNTIME_ABOUT) },
             )
         }
@@ -203,12 +219,12 @@ private fun SettingsErrorBannerSlot(
     onNavigateToDiagnostics: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val motionScheme = MaterialTheme.motionScheme
+    val reducedMotion = LocalModLabReducedMotion.current
     AnimatedVisibility(
         visible = uiState.bannerError != null,
-        enter = expandVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) +
-            fadeIn(MaterialTheme.motionScheme.defaultEffectsSpec()),
-        exit = shrinkVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) +
-            fadeOut(MaterialTheme.motionScheme.defaultEffectsSpec()),
+        enter = ModLabMotion.expandSection(motionScheme, reducedMotion),
+        exit = ModLabMotion.collapseSection(motionScheme, reducedMotion),
     ) {
         uiState.bannerError?.let { error ->
             ModLabErrorBanner(
@@ -230,6 +246,7 @@ private fun SettingsModalOverlays(
     showResetConfirm: Boolean,
     onEvent: (SettingsUiEvent) -> Unit,
     onRequestStoragePermission: () -> Unit,
+    onOpenUrl: (String) -> Unit,
     onShowInfo: (ModLabOptionInfoSpec) -> Unit,
     onDismissSheet: () -> Unit,
     onDismissInfo: () -> Unit,
@@ -253,6 +270,8 @@ private fun SettingsModalOverlays(
             onDismiss = onDismissSheet,
         )
 
+        SettingsSheet.TERMS_PRIVACY -> ModLabTermsModalSheet(onDismiss = onDismissSheet)
+
         SettingsSheet.RUNTIME_ABOUT -> RuntimeAndAboutSheet(
             runtimeSpecs = uiState.runtimeSpecs,
             onDismiss = onDismissSheet,
@@ -273,6 +292,16 @@ private fun SettingsModalOverlays(
 
     activeInfoSpec?.let { spec ->
         ModLabOptionInfoDialog(spec = spec, onDismiss = onDismissInfo)
+    }
+
+    uiState.availableUpdate?.let { release ->
+        AppUpdateDialog(
+            currentVersion = ModLabVersion.VERSION_NAME,
+            release = release,
+            onOpenDownload = onOpenUrl,
+            onOpenReleasePage = onOpenUrl,
+            onDismiss = { onEvent(SettingsUiEvent.DismissUpdateDialog) },
+        )
     }
 }
 

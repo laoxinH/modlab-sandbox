@@ -222,6 +222,44 @@ class UserPreferencesRepositoryTest {
     }
 
     @Test
+    fun `completeOnboarding persists terms version and optional shared dirs while resetToDefaults preserves onboarding`(
+        @TempDir tempDir: File,
+    ) = runTest {
+        val dispatcher = UnconfinedTestDispatcher(testScheduler)
+        val repo = createTempRepository(tempDir, "onboarding_prefs.preferences_pb", backgroundScope, dispatcher)
+        repo.observePreferences().test {
+            val initial = (awaitItem() as AppResult.Success).data
+            assertEquals(true, initial.needsOnboarding)
+            assertEquals(true, initial.stealthPolicy.enabled)
+
+            assertEquals(
+                AppResult.Success(Unit),
+                repo.completeOnboarding(
+                    termsVersion = UserPreferences.CURRENT_TERMS_VERSION,
+                    enableDefaultPublicDirectories = true,
+                ),
+            )
+            val onboarded = (awaitItem() as AppResult.Success).data
+            assertEquals(false, onboarded.needsOnboarding)
+            assertEquals(UserPreferences.CURRENT_TERMS_VERSION, onboarded.acceptedTermsVersion)
+            assertEquals(true, onboarded.onboardingCompleted)
+            assertEquals(UserPreferences.DEFAULT_ONBOARDING_SHARED_DIRECTORIES, onboarded.sharedPublicDirectories)
+
+            assertEquals(AppResult.Success(Unit), repo.setThemeMode(ThemeMode.DARK))
+            awaitItem()
+
+            assertEquals(AppResult.Success(Unit), repo.resetToDefaults())
+            val afterReset = (awaitItem() as AppResult.Success).data
+            assertEquals(ThemeMode.SYSTEM, afterReset.themeMode)
+            assertEquals(emptySet<SharedPublicDirectory>(), afterReset.sharedPublicDirectories)
+            assertEquals(false, afterReset.needsOnboarding)
+            assertEquals(UserPreferences.CURRENT_TERMS_VERSION, afterReset.acceptedTermsVersion)
+            assertEquals(true, afterReset.onboardingCompleted)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
     fun `ThemeMode fromStoredValue falls back to SYSTEM on unknown values`() {
         assertEquals(ThemeMode.LIGHT, ThemeMode.fromStoredValue("LIGHT"))
         assertEquals(ThemeMode.DARK, ThemeMode.fromStoredValue("DARK"))

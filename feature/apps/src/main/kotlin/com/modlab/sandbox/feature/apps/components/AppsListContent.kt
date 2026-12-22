@@ -31,6 +31,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import com.modlab.sandbox.core.designsystem.components.ModLabErrorBanner
+import com.modlab.sandbox.core.designsystem.motion.ModLabMotion
 import com.modlab.sandbox.core.designsystem.theme.ModLabSpacing
 import com.modlab.sandbox.core.model.IconBadgePolicy
 import com.modlab.sandbox.core.model.VirtualApp
@@ -225,6 +226,11 @@ private fun LazyListScope.appSection(
             isBusy = app.instanceKey in uiState.busyInstances,
             isXposedModule = app.packageName in uiState.xposedModulePackages,
             hasCustomStealth = hasCustomStealth,
+            modifier = Modifier.animateItem(
+                fadeInSpec = ModLabMotion.listItemFadeSpec(),
+                placementSpec = ModLabMotion.listItemPlacementSpec(),
+                fadeOutSpec = ModLabMotion.listItemFadeSpec(),
+            ),
             onLaunch = {
                 val customLauncher = callbacks.onRequestLaunchApp
                 if (customLauncher != null) {

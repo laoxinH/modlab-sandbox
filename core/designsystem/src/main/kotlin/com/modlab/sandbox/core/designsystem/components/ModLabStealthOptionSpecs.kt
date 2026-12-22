@@ -7,11 +7,11 @@ package com.modlab.sandbox.core.designsystem.components
 object ModLabStealthOptionSpecs {
     val globalStealth = ModLabOptionInfoSpec(
         title = "隐身与防检测",
-        summary = "开启后会自动隐藏沙盒环境和模块痕迹，减少金融、社交或加固应用误判当前处于双开/虚拟环境。",
-        recommendation = "按需开启",
-        impact = "修改后需重启对应沙盒应用才会生效；关闭总开关时不会对沙盒应用做额外环境伪装。",
+        summary = "默认已开启推荐防护，可自动隐藏沙盒环境和模块痕迹，减少应用误判当前处于双开或虚拟环境。",
+        recommendation = "推荐开启（默认）",
+        impact = "修改后需重启对应沙盒应用才会生效；如个别应用兼容性异常，可在「沙盒应用」页为其单独调整。",
         technicalDetails = "按子策略启用 /proc 虚拟化、原包签名还原、包列表过滤、代码路径对齐与 Binder Stub 回环。",
-        recommendationTone = ModLabIconTone.SECONDARY,
+        recommendationTone = ModLabIconTone.PRIMARY,
     )
 
     val lazyLoadXposed = ModLabOptionInfoSpec(

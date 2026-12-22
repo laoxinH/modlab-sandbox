@@ -1,17 +1,17 @@
 package com.modlab.sandbox.core.model
 
 /**
- * Configuration policy governing Phase 2B anti-detection / stealth mitigations
+ * Configuration policy governing anti-detection / stealth mitigations
  * inside guest sandbox processes.
  *
- * The global [enabled] master switch defaults to `false` so existing sandbox
- * behavior remains opt-in and non-invasive unless explicitly enabled.
- * [lazyLoadXposedRuntime] is independently controllable and defaults to `true`
- * because skipping LSPlant/ShadowHook initialization when zero modules target
- * the guest package is safe and reduces startup overhead.
+ * The global [enabled] master switch defaults to `true` alongside the four stable
+ * mitigations (`hideProcMapsAndMountInfo`, `spoofOriginalSignature`,
+ * `hideHostAndXposedPackages`, `spoofProcessAndCodePath`) and [lazyLoadXposedRuntime],
+ * while high-overhead/experimental [interceptRawSyscall] defaults to `false`.
+ * Use [StealthPolicy.DISABLED] for sandbox-hosted Xposed module manager processes.
  */
 data class StealthPolicy(
-    val enabled: Boolean = false,
+    val enabled: Boolean = true,
     val hideProcMapsAndMountInfo: Boolean = true,
     val spoofOriginalSignature: Boolean = true,
     val hideHostAndXposedPackages: Boolean = true,

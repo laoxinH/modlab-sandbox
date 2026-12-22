@@ -33,22 +33,23 @@
 
 ---
 
-## 3. Jetpack Compose & Material 3 Expressive (`1.5.0+`) 规范
+## 3. Jetpack Compose & Pixel Android 17 M3 Expressive 规范
 
-1. **主题与设计 Token**：
-   - 全局必须包裹 `ModLabTheme`（基于 `MaterialExpressiveTheme` + `MotionScheme.expressive()`，提供 Dynamic Color 与静态品牌色回退）。
+完整视觉与动效细则见 `docs/UI_AND_MOTION_SPEC.md`。
+
+1. **主题与 Surface 色阶**：
+   - 全局必须包裹 `ModLabTheme`（基于 `MaterialExpressiveTheme` + `MotionScheme.expressive()`，并自动向下注入 `LocalModLabReducedMotion`）。
+   - 页面画布底色统一使用 `MaterialTheme.colorScheme.surfaceContainer`，分组圆角卡片使用 `surfaceContainerLowest`，图标容器使用 `ModLabTonalIconBadge`（40dp 语义圆形底托）。
    - **禁止**在 `feature/*` 中直接写 `Color(0xFF...)`、`16.dp` 魔法间距或硬编码字号，一律通过 `MaterialTheme.colorScheme`、`MaterialTheme.typography`（含 `*Emphasized` 强调排版）、`MaterialTheme.shapes` 与 `ModLabSpacing` 获取。
-2. **动效规范（强制使用 `MotionScheme`）**：
-   - 所有交互与状态过渡动效必须取自 `MaterialTheme.motionScheme`：
-     - **Spatial（空间弹簧）**：`defaultSpatialSpec()` / `fastSpatialSpec()` / `slowSpatialSpec()` 用于位置移动、尺寸缩放、形状形变与容器展开；
-     - **Effects（效果弹簧）**：`defaultEffectsSpec()` / `fastEffectsSpec()` / `slowEffectsSpec()` 用于透明度（alpha）与颜色渐变（无过冲）。
+2. **全局统一动效规范（`ModLabMotion`）**：
+   - 所有页面切换、视图切换、折叠展开、列表重排与微交互必须经由 `core/designsystem/motion/ModLabMotion.kt` 获取，100% 基于 `MaterialTheme.motionScheme`（**Spatial** 空间弹簧 vs **Effects** 透明/颜色效果弹簧），并在系统「移除动画」（`ANIMATOR_DURATION_SCALE == 0f`）时自动降级为无位移/即时过渡。
    - **严禁硬编码 `tween(300)`、`spring(dampingRatio = ...)` 等魔法毫秒数或散落物理参数**。
-3. **Expressive 组件选型红线**：
-   - **列表**：应用列表、模块列表、设置项优先采用 `ModLabSegmentedListItem`（分段圆角列表项 + `ListItemDefaults.SegmentedGap` 间距）。
-   - **主操作**：页面级高频主操作优先采用 **Floating Toolbar** 或 **Split Button**，替代传统孤立文本按钮堆叠。
-   - **选中与开关反馈**：Toggle 按钮、Filter Chip、列表选中态优先采用 **Shape-morphing** 形状过渡反馈。
-   - **全局导航与全面屏**：全局导航统一基于 `ModLabAdaptiveNavigationScaffold`（`NavigationSuiteScaffold`），并完整处理 Edge-to-Edge `WindowInsets` 与冷启动深浅色 SplashScreen 防白屏。
-4. **性能与稳定性**：`LazyColumn` 必须提供稳定 `key`，所有 `UiState` 字段使用不可变数据结构。
+3. **组件选型与通俗文案红线**：
+   - **顶栏与主操作**：主 Tab 顶栏统一使用 `ModLabCollapsingTopAppBar`（`MediumTopAppBar` 折叠大标题）；列表页主操作使用自动收缩 `ExtendedFloatingActionButton`；模块页使用 `PullToRefreshBox` 下拉刷新；诊断页使用 `PrimaryTabRow + HorizontalPager`。
+   - **控件 100% 统一**：布尔开关统一 `ModLabExpressiveSwitch`（禁止宽大 `FilledTonalToggleButton`）；单选分段统一 `ModLabSingleChoiceSegmentedRow`；列表项优先 `ModLabSegmentedListItem`。
+   - **渐进披露与防误触**：二级复杂配置收口至 `ModalBottomSheet`；**严禁**只读行使用 `onClick = {}` 假水波纹；高危操作必弹 M3 `AlertDialog` 二次确认。
+   - **通俗术语与 `?` 说明弹窗**：统一使用「沙盒应用 / 本机 / 隐身与防检测 / 沙盒角标 / 公共文件夹共享 / 运行进程」，高阶选项配 `ModLabInfoIconButton` + `ModLabOptionInfoDialog`。
+4. **性能与稳定性**：`LazyColumn` / `LazyVerticalGrid` 必须提供稳定 `key` 与 `Modifier.animateItem(...)`，所有 `UiState` 字段使用不可变数据结构。
 
 ---
 

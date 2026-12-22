@@ -33,6 +33,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.modlab.sandbox.core.designsystem.components.ModLabErrorBanner
+import com.modlab.sandbox.core.designsystem.motion.ModLabMotion
 import com.modlab.sandbox.core.designsystem.theme.ModLabSpacing
 import com.modlab.sandbox.core.model.IconBadgePolicy
 import com.modlab.sandbox.core.model.VirtualApp
@@ -110,6 +111,11 @@ fun AppsGridContent(
                     app = app,
                     iconBadgePolicy = uiState.iconBadgePolicy,
                     isBusy = app.instanceKey in uiState.busyInstances,
+                    modifier = Modifier.animateItem(
+                        fadeInSpec = ModLabMotion.listItemFadeSpec(),
+                        placementSpec = ModLabMotion.listItemPlacementSpec(),
+                        fadeOutSpec = ModLabMotion.listItemFadeSpec(),
+                    ),
                     onLaunch = {
                         val customLauncher = onRequestLaunchApp
                         if (customLauncher != null) {
@@ -171,10 +177,11 @@ private fun AppGridTile(
     onConfigureStealth: () -> Unit,
     onExportLaunchLog: () -> Unit,
     onUninstall: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
 
-    Box(contentAlignment = Alignment.TopCenter) {
+    Box(modifier = modifier, contentAlignment = Alignment.TopCenter) {
         Surface(
             shape = MaterialTheme.shapes.large,
             color = MaterialTheme.colorScheme.surfaceContainerLowest,

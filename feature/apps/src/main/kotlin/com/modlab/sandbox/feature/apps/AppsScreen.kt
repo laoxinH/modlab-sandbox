@@ -1,5 +1,6 @@
 package com.modlab.sandbox.feature.apps
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -38,6 +39,8 @@ import androidx.compose.ui.unit.dp
 import com.modlab.sandbox.core.designsystem.components.ModLabCollapsingTopAppBar
 import com.modlab.sandbox.core.designsystem.components.ModLabErrorFormatter
 import com.modlab.sandbox.core.designsystem.icon.ModLabIcons
+import com.modlab.sandbox.core.designsystem.motion.LocalModLabReducedMotion
+import com.modlab.sandbox.core.designsystem.motion.ModLabMotion
 import com.modlab.sandbox.core.designsystem.theme.ModLabTheme
 import com.modlab.sandbox.core.model.IconBadgePolicy
 import com.modlab.sandbox.core.model.VirtualApp
@@ -50,6 +53,7 @@ import com.modlab.sandbox.feature.apps.components.BackupProgressDialog
 import com.modlab.sandbox.feature.apps.components.CreateCloneDialog
 import com.modlab.sandbox.feature.apps.components.HostAppPickerSheet
 import com.modlab.sandbox.feature.apps.components.ImportSourceSheet
+import com.modlab.sandbox.feature.apps.components.ManualUpdateSheet
 import com.modlab.sandbox.feature.apps.components.RenameAppDialog
 import com.modlab.sandbox.feature.apps.components.RestoreBackupConfirmDialog
 import com.modlab.sandbox.feature.apps.components.UninstallAppDialog
@@ -142,32 +146,42 @@ fun AppsScreen(
                 .fillMaxSize()
                 .padding(innerPadding),
         ) {
+            val motionScheme = MaterialTheme.motionScheme
+            val reducedMotion = LocalModLabReducedMotion.current
             if (uiState.isLoading) {
                 AppsLoadingState()
-            } else if (isGridView) {
-                AppsGridContent(
-                    uiState = uiState,
-                    gridState = gridState,
-                    onEvent = onEvent,
-                    onRequestImportApk = { onEvent(AppsUiEvent.OpenImportSourceChooser) },
-                    onRequestExportBackup = onRequestExportBackup,
-                    onRequestExportLaunchLog = onRequestExportLaunchLog,
-                    onNavigateToDiagnostics = onNavigateToDiagnostics,
-                    onRequestLaunchApp = onRequestLaunchApp,
-                    onRequestPinShortcut = onRequestPinShortcut,
-                )
             } else {
-                AppsListContent(
-                    uiState = uiState,
-                    listState = listState,
-                    onEvent = onEvent,
-                    onRequestImportApk = { onEvent(AppsUiEvent.OpenImportSourceChooser) },
-                    onRequestExportBackup = onRequestExportBackup,
-                    onRequestExportLaunchLog = onRequestExportLaunchLog,
-                    onNavigateToDiagnostics = onNavigateToDiagnostics,
-                    onRequestLaunchApp = onRequestLaunchApp,
-                    onRequestPinShortcut = onRequestPinShortcut,
-                )
+                AnimatedContent(
+                    targetState = isGridView,
+                    transitionSpec = { ModLabMotion.contentSwapTransform(motionScheme, reducedMotion) },
+                    label = "AppsViewModeSwap",
+                ) { gridMode ->
+                    if (gridMode) {
+                        AppsGridContent(
+                            uiState = uiState,
+                            gridState = gridState,
+                            onEvent = onEvent,
+                            onRequestImportApk = { onEvent(AppsUiEvent.OpenImportSourceChooser) },
+                            onRequestExportBackup = onRequestExportBackup,
+                            onRequestExportLaunchLog = onRequestExportLaunchLog,
+                            onNavigateToDiagnostics = onNavigateToDiagnostics,
+                            onRequestLaunchApp = onRequestLaunchApp,
+                            onRequestPinShortcut = onRequestPinShortcut,
+                        )
+                    } else {
+                        AppsListContent(
+                            uiState = uiState,
+                            listState = listState,
+                            onEvent = onEvent,
+                            onRequestImportApk = { onEvent(AppsUiEvent.OpenImportSourceChooser) },
+                            onRequestExportBackup = onRequestExportBackup,
+                            onRequestExportLaunchLog = onRequestExportLaunchLog,
+                            onNavigateToDiagnostics = onNavigateToDiagnostics,
+                            onRequestLaunchApp = onRequestLaunchApp,
+                            onRequestPinShortcut = onRequestPinShortcut,
+                        )
+                    }
+                }
             }
         }
     }
@@ -301,6 +315,16 @@ private fun AppsModalOverlays(
             onCancelClearData = { onEvent(AppsUiEvent.CancelClearAppData) },
             onConfirmClearData = { onEvent(AppsUiEvent.ConfirmClearAppData) },
             onDismiss = { onEvent(AppsUiEvent.DismissStorageDialog) },
+        )
+    }
+
+    uiState.pendingManualUpdate?.let { updateState ->
+        ManualUpdateSheet(
+            state = updateState,
+            onToggleTarget = { uid -> onEvent(AppsUiEvent.ToggleManualUpdateTarget(uid)) },
+            onToggleAll = { selectAll -> onEvent(AppsUiEvent.ToggleAllManualUpdateTargets(selectAll)) },
+            onConfirm = { onEvent(AppsUiEvent.ConfirmManualUpdate) },
+            onDismiss = { onEvent(AppsUiEvent.DismissManualUpdate) },
         )
     }
 

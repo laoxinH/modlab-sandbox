@@ -46,6 +46,7 @@ class DefaultGuestEnvironmentBuilder(
     private val frameworkBridge: GuestFrameworkBridge = AndroidGuestFrameworkBridge(),
     private val stateBinder: ActivityThreadStateBinder = ActivityThreadStateBinder(),
     private val sharedLibraryJarProvider: () -> List<String> = ::defaultFrameworkSharedLibraryJars,
+    private val sharedLibraryInfoAccessor: SharedLibraryInfoAccessor = ReflectiveSharedLibraryInfoAccessor,
     private val logger: ModLabLogger = NoOpModLabLogger,
 ) : GuestEnvironmentBuilder {
     override fun buildEnvironment(request: GuestBootstrapRequest): AppResult<GuestEnvironment> {
@@ -117,6 +118,15 @@ class DefaultGuestEnvironmentBuilder(
             if (sharedLibraryJars.isNotEmpty()) {
                 val merged = (sharedLibraryFiles?.toList().orEmpty() + sharedLibraryJars).distinct()
                 sharedLibraryFiles = merged.toTypedArray()
+            }
+            val hostSharedInfos = sharedLibraryInfoAccessor.readSharedLibraryInfos(hostContext.applicationInfo)
+            val existingSharedInfos = sharedLibraryInfoAccessor.readSharedLibraryInfos(this)
+            val mergedSharedInfos = ReflectiveSharedLibraryInfoAccessor.mergeSharedLibraryInfos(
+                existing = existingSharedInfos,
+                hostInfos = hostSharedInfos,
+            )
+            if (mergedSharedInfos.isNotEmpty()) {
+                sharedLibraryInfoAccessor.writeSharedLibraryInfos(this, mergedSharedInfos)
             }
         }.also { appInfo -> applyRealInstallPaths(request, appInfo) }
     }

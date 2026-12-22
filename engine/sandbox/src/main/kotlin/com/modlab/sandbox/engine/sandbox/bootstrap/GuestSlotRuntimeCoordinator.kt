@@ -372,6 +372,7 @@ class GuestSlotRuntimeCoordinator(
             resolver = componentResolver,
             pathLayout = SandboxPathLayout(resolvedRoot),
             userId = userId,
+            stealthPolicy = report.stealthPolicy,
         )
         val resolvedAppInfo = if (report.environment.applicationInfo.dataDir.isNullOrBlank()) {
             delegate.toApplicationInfo(report.environment.packageRecord)

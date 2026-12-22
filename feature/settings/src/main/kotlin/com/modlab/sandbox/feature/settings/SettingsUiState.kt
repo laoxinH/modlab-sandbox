@@ -8,6 +8,7 @@ import com.modlab.sandbox.core.model.IconBadgePosition
 import com.modlab.sandbox.core.model.SharedPublicDirectory
 import com.modlab.sandbox.core.model.StealthPolicy
 import com.modlab.sandbox.engine.api.EngineHealthSnapshot
+import com.modlab.sandbox.feature.settings.update.GitHubReleaseInfo
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -30,6 +31,8 @@ data class SettingsUiState(
     val hasAllFilesAccess: Boolean = false,
     val engineHealth: EngineHealthSnapshot? = null,
     val runtimeSpecs: List<RuntimeEnvironmentSpec> = buildRuntimeSpecs(engineHealth),
+    val isCheckingUpdate: Boolean = false,
+    val availableUpdate: GitHubReleaseInfo? = null,
     val bannerError: ModLabError? = null,
     val snackbarMessage: String? = null,
 ) {
@@ -101,6 +104,12 @@ sealed interface SettingsUiEvent {
     data class UpdateStealthPolicy(val policy: StealthPolicy) : SettingsUiEvent
 
     data class RefreshStoragePermission(val granted: Boolean) : SettingsUiEvent
+
+    data object CheckForUpdates : SettingsUiEvent
+
+    data object DismissUpdateDialog : SettingsUiEvent
+
+    data class ShowInfoMessage(val message: String) : SettingsUiEvent
 
     data object ResetDefaults : SettingsUiEvent
 

@@ -255,7 +255,13 @@ internal class GuestSlotProcessRouter(
         hasResultTo: Boolean = false,
         resolvedType: String? = null,
     ): Intent? {
-        packageInstallInterceptor?.interceptIfPackageInstall(intent, resolvedType)?.let { return it }
+        val intercepted = packageInstallInterceptor?.interceptIfPackageInstall(intent, resolvedType)
+            ?: GuestSystemSettingsIntentRewriter.rewriteIfSelfSettingsIntent(
+                intent = intent,
+                guestPackageName = request.packageRecord.packageName,
+                hostPackageName = request.hostPackageName,
+            )
+        if (intercepted != null) return intercepted
         val resolved = resolveVirtualTarget(intent, VirtualComponentKind.ACTIVITY) ?: return null
         val targetSlot = resolveTargetSlot(resolved.packageName, resolved.processName, request.packageRecord.userId)
         val active = GuestContextIdentityPatcher.activeGuestActivity

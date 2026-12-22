@@ -248,6 +248,73 @@ class AospLoadedApkBootstrapTest {
         assertFalse(bridge.hasLoadedDexCodeInChain(emptyChainChild) { it === emptyChainChild })
     }
 
+    @Test
+    fun `DefaultGuestEnvironmentBuilder forwards host sharedLibraryInfos alongside sharedLibraryFiles`() {
+        val store = VirtualPackageStore()
+        val resolver = VirtualComponentResolver(store)
+        val hostAppInfo = ApplicationInfo()
+        val hostContext = mockk<Context>(relaxed = true) {
+            every { packageName } returns "com.modlab.sandbox"
+            every { classLoader } returns javaClass.classLoader
+            every { applicationInfo } returns hostAppInfo
+        }
+        val libName = "org.apache.http.legacy"
+        val fakeSharedLibInfo = object {
+            @Suppress("unused")
+            fun getName(): String = libName
+        }
+        val storedInfos = mutableMapOf<ApplicationInfo, List<Any>>(hostAppInfo to listOf(fakeSharedLibInfo))
+        val fakeAccessor = object : SharedLibraryInfoAccessor {
+            override fun readSharedLibraryInfos(applicationInfo: ApplicationInfo?): List<Any> =
+                applicationInfo?.let { storedInfos[it].orEmpty() }.orEmpty()
+
+            override fun writeSharedLibraryInfos(applicationInfo: ApplicationInfo, infos: List<Any>) {
+                storedInfos[applicationInfo] = infos
+            }
+        }
+        var capturedAppInfo: ApplicationInfo? = null
+        val bridge = object : GuestFrameworkBridge {
+            override fun createClassLoader(dexPath: String, nativeLibDir: String, parent: ClassLoader): ClassLoader =
+                parent
+
+            override fun createLoadedApk(applicationInfo: ApplicationInfo, classLoader: ClassLoader): AppResult<Any?> =
+                AppResult.Success(Any())
+
+            override fun createRawLoadedApk(applicationInfo: ApplicationInfo): AppResult<Any?> {
+                capturedAppInfo = applicationInfo
+                return AppResult.Success(Any())
+            }
+
+            override fun resolveLoadedApkClassLoader(loadedApk: Any, nativeLibDir: String): AppResult<ClassLoader?> =
+                AppResult.Success(object : ClassLoader(javaClass.classLoader) {})
+
+            override fun createIsolatedContext(loadedApk: Any?, hostContext: Context): AppResult<Context> =
+                AppResult.Success(hostContext)
+        }
+        val adapter = mockk<ActivityThreadBindingAdapter>(relaxed = true) {
+            every { clearActivityThreadInitialApplication() } returns AppResult.Success(Unit)
+            every { clearActivityThreadAllApplications() } returns AppResult.Success(Unit)
+            every { registerLoadedApkInPackages(any(), any()) } returns AppResult.Success(Unit)
+            every { updateBoundApplication(any(), any(), any()) } returns AppResult.Success(Unit)
+        }
+        val builder = DefaultGuestEnvironmentBuilder(
+            hostContext = hostContext,
+            packageStore = store,
+            componentResolver = resolver,
+            frameworkBridge = bridge,
+            stateBinder = ActivityThreadStateBinder(adapter),
+            sharedLibraryJarProvider = { listOf("/system/framework/org.apache.http.legacy.jar") },
+            sharedLibraryInfoAccessor = fakeAccessor,
+        )
+
+        val result = builder.buildEnvironment(sampleRequest())
+
+        assertTrue(result is AppResult.Success)
+        val builtInfo = capturedAppInfo!!
+        assertTrue(builtInfo.sharedLibraryFiles?.contains("/system/framework/org.apache.http.legacy.jar") == true)
+        assertEquals(listOf(fakeSharedLibInfo), storedInfos[builtInfo])
+    }
+
     private fun sampleRequest(): GuestBootstrapRequest = GuestBootstrapRequest(
         slotIndex = 0,
         sandboxRoot = tempDir.absolutePath,

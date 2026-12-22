@@ -7,7 +7,11 @@ import com.modlab.sandbox.core.data.repository.UserPreferencesRepository
 import com.modlab.sandbox.core.designsystem.components.ModLabErrorFormatter
 import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.core.error.ModLabError
+import com.modlab.sandbox.core.model.ModLabVersion
 import com.modlab.sandbox.engine.api.EngineDiagnosticsProvider
+import com.modlab.sandbox.feature.settings.update.AppUpdateChecker
+import com.modlab.sandbox.feature.settings.update.GitHubReleaseUpdateChecker
+import com.modlab.sandbox.feature.settings.update.UpdateCheckOutcome
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -18,11 +22,25 @@ import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 @HiltViewModel
-class SettingsViewModel @Inject constructor(
+class SettingsViewModel internal constructor(
     private val preferencesRepository: UserPreferencesRepository,
     private val diagnosticsProvider: EngineDiagnosticsProvider,
     private val dispatchers: DispatcherProvider,
+    private val updateChecker: AppUpdateChecker,
+    private val currentVersionProvider: () -> String = { ModLabVersion.VERSION_NAME },
 ) : ViewModel() {
+    @Inject
+    constructor(
+        preferencesRepository: UserPreferencesRepository,
+        diagnosticsProvider: EngineDiagnosticsProvider,
+        dispatchers: DispatcherProvider,
+    ) : this(
+        preferencesRepository = preferencesRepository,
+        diagnosticsProvider = diagnosticsProvider,
+        dispatchers = dispatchers,
+        updateChecker = GitHubReleaseUpdateChecker(),
+    )
+
     private val mutableUiState = MutableStateFlow(
         SettingsUiState(engineHealth = diagnosticsProvider.health.value),
     )
@@ -38,6 +56,12 @@ class SettingsViewModel @Inject constructor(
             is SettingsUiEvent.RefreshStoragePermission -> mutableUiState.update {
                 it.copy(hasAllFilesAccess = event.granted)
             }
+
+            SettingsUiEvent.CheckForUpdates -> checkForUpdates()
+
+            SettingsUiEvent.DismissUpdateDialog -> mutableUiState.update { it.copy(availableUpdate = null) }
+
+            is SettingsUiEvent.ShowInfoMessage -> mutableUiState.update { it.copy(snackbarMessage = event.message) }
 
             SettingsUiEvent.ResetDefaults -> updatePreference(successMessage = MSG_RESET_DEFAULTS) {
                 preferencesRepository.resetToDefaults()
@@ -94,6 +118,40 @@ class SettingsViewModel @Inject constructor(
             }
 
             else -> Unit
+        }
+    }
+
+    private fun checkForUpdates() {
+        if (mutableUiState.value.isCheckingUpdate) return
+        val currentVersion = currentVersionProvider()
+        viewModelScope.launch(dispatchers.main) {
+            mutableUiState.update { it.copy(isCheckingUpdate = true) }
+            val result = withContext(dispatchers.io) { updateChecker.checkLatestRelease(currentVersion) }
+            when (result) {
+                is AppResult.Success -> when (val outcome = result.data) {
+                    is UpdateCheckOutcome.UpdateAvailable -> mutableUiState.update {
+                        it.copy(
+                            isCheckingUpdate = false,
+                            availableUpdate = outcome.release,
+                        )
+                    }
+
+                    is UpdateCheckOutcome.UpToDate -> mutableUiState.update {
+                        it.copy(
+                            isCheckingUpdate = false,
+                            availableUpdate = null,
+                            snackbarMessage = "当前已是最新版本 (v${outcome.currentVersion})",
+                        )
+                    }
+                }
+
+                is AppResult.Failure -> mutableUiState.update {
+                    it.copy(
+                        isCheckingUpdate = false,
+                        snackbarMessage = result.error.message,
+                    )
+                }
+            }
         }
     }
 

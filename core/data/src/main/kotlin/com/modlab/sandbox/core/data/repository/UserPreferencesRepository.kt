@@ -45,6 +45,11 @@ interface UserPreferencesRepository {
 
     suspend fun setShowModulesInAppList(show: Boolean): AppResult<Unit> = AppResult.Success(Unit)
 
+    suspend fun completeOnboarding(
+        termsVersion: Int = UserPreferences.CURRENT_TERMS_VERSION,
+        enableDefaultPublicDirectories: Boolean = false,
+    ): AppResult<Unit> = AppResult.Success(Unit)
+
     suspend fun resetToDefaults(): AppResult<Unit>
 }
 
@@ -150,8 +155,28 @@ class DefaultUserPreferencesRepository @Inject constructor(
         prefs[UserPreferenceKeys.SHOW_MODULES_IN_APP_LIST] = show
     }
 
+    override suspend fun completeOnboarding(
+        termsVersion: Int,
+        enableDefaultPublicDirectories: Boolean,
+    ): AppResult<Unit> = editPreferences(keyName = "onboarding_complete") { prefs ->
+        prefs[UserPreferenceKeys.ACCEPTED_TERMS_VERSION] = termsVersion
+        prefs[UserPreferenceKeys.ONBOARDING_COMPLETED] = true
+        if (enableDefaultPublicDirectories) {
+            prefs[UserPreferenceKeys.SHARED_PUBLIC_DIRECTORIES] =
+                UserPreferences.DEFAULT_ONBOARDING_SHARED_DIRECTORIES.mapTo(linkedSetOf()) { it.name }
+        }
+    }
+
     override suspend fun resetToDefaults(): AppResult<Unit> = editPreferences(keyName = "reset") { prefs ->
+        val savedTermsVersion = prefs[UserPreferenceKeys.ACCEPTED_TERMS_VERSION]
+        val savedOnboardingCompleted = prefs[UserPreferenceKeys.ONBOARDING_COMPLETED]
         prefs.clear()
+        if (savedTermsVersion != null) {
+            prefs[UserPreferenceKeys.ACCEPTED_TERMS_VERSION] = savedTermsVersion
+        }
+        if (savedOnboardingCompleted != null) {
+            prefs[UserPreferenceKeys.ONBOARDING_COMPLETED] = savedOnboardingCompleted
+        }
     }
 
     private suspend fun editPreferences(keyName: String, transform: (MutablePreferences) -> Unit): AppResult<Unit> =

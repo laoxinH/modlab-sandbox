@@ -260,6 +260,7 @@ class GuestSlotRuntimeCoordinatorTest {
                 hostPackageName = "com.modlab.sandbox",
                 hostUid = 10200,
                 packageRecord = record.toDto(),
+                stealthPolicy = com.modlab.sandbox.core.model.StealthPolicy.DISABLED.toDto(),
             ),
         )
 

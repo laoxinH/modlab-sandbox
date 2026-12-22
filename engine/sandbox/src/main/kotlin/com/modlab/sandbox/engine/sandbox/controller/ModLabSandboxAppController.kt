@@ -150,12 +150,12 @@ class ModLabSandboxAppController @Inject constructor(
         val userError = SandboxPathLayout.validateUserId(userId)
         if (userError != null) return@withContext AppResult.Failure(userError)
 
-        val installedResult = persistence.observeApps(userId).first()
+        val installedResult = persistence.observeAllApps().first()
         val installedApps = (installedResult as? AppResult.Success)?.data.orEmpty()
         val installedPackages = installedApps.map { it.packageName }.toSet()
         val installedVersions = installedApps
             .groupBy { it.packageName }
-            .mapValues { (_, apps) -> apps.maxOf { it.versionCode } }
+            .mapValues { (_, apps) -> apps.minOf { it.versionCode } }
         val knownModulePackages = (persistence.observeModules().first() as? AppResult.Success)
             ?.data
             .orEmpty()

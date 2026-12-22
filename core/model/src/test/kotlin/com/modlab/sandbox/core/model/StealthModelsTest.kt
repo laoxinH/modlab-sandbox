@@ -7,23 +7,28 @@ import org.junit.jupiter.api.Test
 
 class StealthModelsTest {
     @Test
-    fun `StealthPolicy defaults keep global stealth off and lazy Xposed on`() {
+    fun `StealthPolicy defaults enable recommended stealth and lazy Xposed while keeping raw syscall off`() {
         val policy = StealthPolicy()
 
-        assertFalse(policy.enabled)
+        assertTrue(policy.enabled)
         assertTrue(policy.hideProcMapsAndMountInfo)
         assertTrue(policy.spoofOriginalSignature)
         assertTrue(policy.hideHostAndXposedPackages)
         assertTrue(policy.spoofProcessAndCodePath)
         assertTrue(policy.lazyLoadXposedRuntime)
+        assertFalse(policy.interceptRawSyscall)
         assertEquals(StealthPolicy.DEFAULT_INSTALLER_PACKAGE, policy.spoofedInstallerPackage)
         assertEquals("com.android.vending", StealthPolicy.DEFAULT_INSTALLER_PACKAGE)
 
-        assertFalse(policy.isProcHidingActive)
-        assertFalse(policy.isSignatureSpoofingActive)
-        assertFalse(policy.isPackageHidingActive)
-        assertFalse(policy.isCodePathSpoofingActive)
+        assertTrue(policy.isProcHidingActive)
+        assertTrue(policy.isSignatureSpoofingActive)
+        assertTrue(policy.isPackageHidingActive)
+        assertTrue(policy.isCodePathSpoofingActive)
         assertTrue(policy.isLazyXposedActive)
+        assertFalse(policy.isRawSyscallInterceptionActive)
+
+        assertFalse(StealthPolicy.DISABLED.enabled)
+        assertFalse(StealthPolicy.DISABLED.isProcHidingActive)
     }
 
     @Test

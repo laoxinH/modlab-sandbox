@@ -1,10 +1,6 @@
 package com.modlab.sandbox.feature.settings.components
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -19,6 +15,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
 import com.modlab.sandbox.core.data.preferences.UserPreferences
 import com.modlab.sandbox.core.designsystem.components.ModLabIconTone
 import com.modlab.sandbox.core.designsystem.components.ModLabOptionInfoSpec
@@ -26,6 +23,8 @@ import com.modlab.sandbox.core.designsystem.components.ModLabSegmentedListItem
 import com.modlab.sandbox.core.designsystem.components.ModLabStealthOptionSpecs
 import com.modlab.sandbox.core.designsystem.components.ModLabTonalIconBadge
 import com.modlab.sandbox.core.designsystem.icon.ModLabIcons
+import com.modlab.sandbox.core.designsystem.motion.LocalModLabReducedMotion
+import com.modlab.sandbox.core.designsystem.motion.ModLabMotion
 import com.modlab.sandbox.core.designsystem.theme.ModLabSpacing
 import com.modlab.sandbox.feature.settings.SettingsUiEvent
 
@@ -91,12 +90,12 @@ internal fun EngineSettingsSection(
                 count = totalCount,
                 onToggleExpanded = { developerExpanded = !developerExpanded },
             )
+            val motionScheme = MaterialTheme.motionScheme
+            val reducedMotion = LocalModLabReducedMotion.current
             AnimatedVisibility(
                 visible = developerExpanded,
-                enter = expandVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) +
-                    fadeIn(MaterialTheme.motionScheme.defaultEffectsSpec()),
-                exit = shrinkVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) +
-                    fadeOut(MaterialTheme.motionScheme.defaultEffectsSpec()),
+                enter = ModLabMotion.expandSection(motionScheme, reducedMotion),
+                exit = ModLabMotion.collapseSection(motionScheme, reducedMotion),
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
                     SettingsSwitchRow(
@@ -164,10 +163,15 @@ private fun DeveloperExpanderRow(
             )
         },
         trailingContent = {
+            val chevronRotation by ModLabMotion.animateChevronRotationAsState(
+                expanded = expanded,
+                label = "DeveloperSectionChevron",
+            )
             Icon(
-                imageVector = if (expanded) ModLabIcons.KeyboardArrowUp else ModLabIcons.KeyboardArrowDown,
+                imageVector = ModLabIcons.KeyboardArrowDown,
                 contentDescription = if (expanded) "收起开发者排错选项" else "展开开发者排错选项",
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.rotate(chevronRotation),
             )
         },
     ) {

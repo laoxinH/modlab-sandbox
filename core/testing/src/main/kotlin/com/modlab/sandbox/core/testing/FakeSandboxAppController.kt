@@ -4,7 +4,9 @@ import com.modlab.sandbox.core.error.AppError
 import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.core.error.EngineError
 import com.modlab.sandbox.core.error.ModLabError
+import com.modlab.sandbox.core.model.ApkSignatureStatus
 import com.modlab.sandbox.core.model.HostInstalledApp
+import com.modlab.sandbox.core.model.SandboxApkPreview
 import com.modlab.sandbox.core.model.SandboxAppStorageStats
 import com.modlab.sandbox.core.model.SandboxBackupSummary
 import com.modlab.sandbox.core.model.SandboxRestoreSummary
@@ -80,6 +82,49 @@ class FakeSandboxAppController(
         return AppResult.Success(installed)
     }
 
+    override suspend fun inspectApkForInstall(
+        apkPath: String,
+        userId: Int,
+        explicitSplitPaths: List<String>,
+    ): AppResult<SandboxApkPreview> {
+        if (apkPath.isBlank()) {
+            return AppResult.Failure(
+                AppError.Validation(
+                    field = "apkPath",
+                    code = "APP_VALID_APK_001",
+                    message = "APK path must not be blank",
+                ),
+            )
+        }
+        errorInjector.consumeError(SandboxAppOperation.INSTALL)?.let { return AppResult.Failure(it) }
+        val candidate = apkInstaller(apkPath, userId)
+        val existing = appsState.value.firstOrNull {
+            it.packageName == candidate.packageName && it.userId == userId
+        }
+        return AppResult.Success(
+            SandboxApkPreview(
+                packageName = candidate.packageName,
+                label = candidate.label,
+                versionName = candidate.versionName,
+                versionCode = candidate.versionCode,
+                userId = userId,
+                sourceApkPath = apkPath,
+                splitApkPaths = explicitSplitPaths,
+                isUpdate = existing != null,
+                installedVersionName = existing?.versionName,
+                installedVersionCode = existing?.versionCode,
+                installedDisplayAlias = existing?.displayAlias,
+                installedIconPath = existing?.iconPath,
+                isDowngrade = existing != null && candidate.versionCode < existing.versionCode,
+                signatureStatus = if (existing != null) {
+                    ApkSignatureStatus.MATCHED
+                } else {
+                    ApkSignatureStatus.NOT_APPLICABLE
+                },
+            ),
+        )
+    }
+
     override suspend fun listHostInstalledApps(
         includeSystemApps: Boolean,
         userId: Int,
@@ -87,9 +132,8 @@ class FakeSandboxAppController(
         calls += RecordedAppCall(SandboxAppOperation.LIST_HOST_APPS, includeSystemApps.toString(), userId)
         errorInjector.consumeError(SandboxAppOperation.LIST_HOST_APPS)?.let { return AppResult.Failure(it) }
         val installedVersions = appsState.value
-            .filter { it.userId == userId }
             .groupBy { it.packageName }
-            .mapValues { (_, instances) -> instances.maxOf { it.versionCode } }
+            .mapValues { (_, instances) -> instances.minOf { it.versionCode } }
         val result = hostAppsState.value
             .filter { includeSystemApps || !it.isSystemApp }
             .map { app ->
@@ -330,13 +374,7 @@ class FakeSandboxAppController(
         errorInjector.consumeError(SandboxAppOperation.UNINSTALL)?.let { return AppResult.Failure(it) }
         val exists = appsState.value.any { it.packageName == packageName && it.userId == userId }
         return if (!exists) {
-            AppResult.Failure(
-                EngineError.Package(
-                    packageName = packageName,
-                    code = "ENG_PKG_NOT_FOUND",
-                    message = "App $packageName is not installed for user $userId",
-                ),
-            )
+            notInstalledError(packageName, userId)
         } else {
             appsState.update { current ->
                 current.filterNot { it.packageName == packageName && it.userId == userId }

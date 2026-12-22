@@ -82,6 +82,33 @@ data class AppStealthSheetState(
 )
 
 @Immutable
+sealed interface ManualUpdateSource {
+    data class ApkFile(val apkPath: String) : ManualUpdateSource
+
+    data class HostPackage(val packageName: String) : ManualUpdateSource
+}
+
+@Immutable
+data class PendingManualUpdateState(
+    val source: ManualUpdateSource,
+    val packageName: String,
+    val label: String,
+    val targetVersionName: String,
+    val targetVersionCode: Long,
+    val instances: List<VirtualApp>,
+    val selectedUserIds: Set<Int> = instances.mapTo(linkedSetOf()) { it.userId },
+    val isDowngrade: Boolean = false,
+    val isSignatureMismatched: Boolean = false,
+    val isUpdating: Boolean = false,
+) {
+    val isMultiInstance: Boolean
+        get() = instances.size > 1
+
+    val allSelected: Boolean
+        get() = instances.isNotEmpty() && selectedUserIds.size == instances.size
+}
+
+@Immutable
 data class AppsUiState(
     val isLoading: Boolean = true,
     val isImporting: Boolean = false,
@@ -100,6 +127,7 @@ data class AppsUiState(
     val pendingCloneSourceApp: VirtualApp? = null,
     val pendingRenameApp: VirtualApp? = null,
     val pendingRestoreConfirmApp: VirtualApp? = null,
+    val pendingManualUpdate: PendingManualUpdateState? = null,
     val backupProgress: BackupProgressState? = null,
     val storageDialog: AppStorageDialogState? = null,
     val stealthSheet: AppStealthSheetState? = null,
@@ -170,6 +198,14 @@ sealed interface AppsUiEvent {
     data class ImportHostPackage(val packageName: String) : AppsUiEvent
 
     data class ImportApkPath(val apkPath: String) : AppsUiEvent
+
+    data class ToggleManualUpdateTarget(val userId: Int) : AppsUiEvent
+
+    data class ToggleAllManualUpdateTargets(val selectAll: Boolean) : AppsUiEvent
+
+    data object ConfirmManualUpdate : AppsUiEvent
+
+    data object DismissManualUpdate : AppsUiEvent
 
     data class ImportFailed(val error: ModLabError) : AppsUiEvent
 

@@ -1,10 +1,6 @@
 package com.modlab.sandbox.feature.settings.components
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -26,6 +22,8 @@ import com.modlab.sandbox.core.designsystem.components.ModLabOptionInfoSpec
 import com.modlab.sandbox.core.designsystem.components.ModLabSingleChoiceSegmentedRow
 import com.modlab.sandbox.core.designsystem.components.ModLabTonalIconBadge
 import com.modlab.sandbox.core.designsystem.icon.ModLabIcons
+import com.modlab.sandbox.core.designsystem.motion.LocalModLabReducedMotion
+import com.modlab.sandbox.core.designsystem.motion.ModLabMotion
 import com.modlab.sandbox.core.designsystem.theme.ModLabSpacing
 import com.modlab.sandbox.core.model.IconBadgePolicy
 import com.modlab.sandbox.feature.settings.SettingsUiEvent
@@ -86,12 +84,12 @@ internal fun AppearanceSettingsSection(
                 count = itemCount,
                 onShowInfo = onShowInfo,
             )
+            val motionScheme = MaterialTheme.motionScheme
+            val reducedMotion = LocalModLabReducedMotion.current
             AnimatedVisibility(
                 visible = iconBadgePolicy.enabled,
-                enter = expandVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) +
-                    fadeIn(MaterialTheme.motionScheme.defaultEffectsSpec()),
-                exit = shrinkVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) +
-                    fadeOut(MaterialTheme.motionScheme.defaultEffectsSpec()),
+                enter = ModLabMotion.expandSection(motionScheme, reducedMotion),
+                exit = ModLabMotion.collapseSection(motionScheme, reducedMotion),
             ) {
                 SandboxIconBadgePreviewCard(
                     selectedPosition = iconBadgePolicy.position,
