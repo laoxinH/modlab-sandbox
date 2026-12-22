@@ -25,7 +25,7 @@ dependencies {
     compileOnly("io.github.libxposed:api:102.0.0")
 
     // 2. 可选：ModLab 轻量 Hook & RemotePreferences Kotlin DSL（零三方依赖）
-    implementation("com.modlab.sandbox:hook-dsl:1.1.0")
+    implementation("com.modlab.sandbox:hook-dsl:1.2.0")
     // 仓库内多模块开发也可直接写：implementation(projects.sdk.hookDsl)
 
     // 3. 可选：若模块包含配置管理页并需要与框架通信，引入 libxposed-service AIDL 接口

@@ -6,6 +6,28 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [1.2.0] - 2026-12-22
+
+### Added
+- **Native `RegisterNatives(BinderProxy.transactNative)` + Dynamic `IXxx$Stub` Loopback Engine**: Eliminates JDK dynamic proxies on `ServiceManager.sCache` / `sServiceManager` while preserving authentic `BinderProxy` instances, dynamically discovering system Java AIDL services via `ServiceManager.listServices()`, precompiling stubs into a single read-only cached DEX loaded via `PathClassLoader` (zero `InMemoryDexClassLoader`), and keeping full `engine:binder` rewrite logic and Xposed `XposedInternalBypass` recursion safety.
+- **Genuine Kernel `android:isolatedProcess="true"` Stub Service Slots (`StubIsolatedService$I0..I3`)**: Auto-generates 4 real isolated service processes (`:iso0`..`:iso3`) running under authentic kernel `isolated_app` SELinux domain and `99000+` UID with minimal Hidden API exemption and transparent fallback to `isolated_deny_policy` for SAF-imported packages without world-readable host APK paths.
+- **Unified Visible Code Paths & Non-Owned `SIGSYS` Handoff**: Added `StealthVirtualCodePath.resolveVisiblePaths` so `PackageManager`, `LoadedApk`, `/proc/self/maps`, `readlink`, and Native IO share a single canonical path view across real-install and synthetic layouts (preserving `realNativeLibDirSafe` guards); added `IsOwnedTrapSyscall` handoff in `seccomp_syscall_hook.cpp` so non-ModLab syscalls forward cleanly to guest `SIGSYS` handlers.
+- **Per-Module Same-UID Sandbox Hosting, `PROP_CAP_SYSTEM` Compat & Static Local Routing**:
+  - Added Room `MIGRATION_5_6` persisting per-module `hostingMode` (`HOST_DIRECT` default / `SANDBOX_SAME_UID` opt-in), `advertiseSystemCapCompat` (default `false`), and static Manifest `hasCustomContentProvider` detection.
+  - Decoupled host-installed Xposed module managers from ordinary sandbox guests (default zero sandbox clone, transparent host `ContentProvider`/Broadcast/Activity pass-through, excluded from homepage/import picker/scope editor) while allowing opt-in single-module same-UID hosting with automatic sandbox copy cleanup upon reverting to `HOST_DIRECT` and zero impact on target guest `StealthPolicy`.
+  - Added `ModuleCompatBottomSheet` M3 Expressive UI, Manifest-based static routing for `LOCAL_IMPORTED` modules, and stale uninstalled host-module pruning in `refreshHostModules()`.
+
+### Fixed
+- **Guest `ModLabXposedInterface.getFrameworkProperties()` Parity & Android 15–17 Freezer Keep-Alive**: Aligned guest-side `getFrameworkProperties()` with `ModLabXposedServiceHandler` (`PROP_CAP_REMOTE` default, per-module `PROP_CAP_SYSTEM` opt-in), filtered non-sandbox system packages (`android`/`system`) in `requestScope`, and retained an active `ContentProviderClient` to `SandboxIpcProvider` inside sandboxed module manager processes to prevent Android 15–17 Cached Apps Freezer `BR_FROZEN_REPLY` / `DeadObjectException` on `RemotePreferences` commits.
+- **In-Sandbox App Update Hardening**: Added version/size/split verification (`matchesRealInstall`) so upgraded in-sandbox APKs are never shadowed by older host APKs; propagated `resolvedType` and `content://` MIME inspection in `GuestPackageInstallInterceptor`; implemented local `IBinder` interface recovery for `PackageInstallerProxy` virtual sessions; invalidated launch snapshots after upgrades.
+- **Lock-Free `/proc` Virtualization & Stealth Hardening**: Extracted unified lock-free `proc_vfd_table` retaining `(fd, kind, tid)` across PLT and `seccomp`, normalized truncated anonymous ART reservation labels in `maps`/`smaps` without creating page holes, rewrote host `user_de` paths, masked `mounts` / `map_files/*`, preserved caller `errno`, aligned `stat`/`mountinfo` identities, hid host main process from guest `getRunningAppProcesses`, and replaced native Xposed unhook with crash-free logical detachment.
+- **Background Service & Native Library Safety**: Gracefully degraded `BackgroundServiceStartNotAllowedException` in `ActivityManagerProxy.startService`, enforced strict exclusion of conflicting guest `libshadowhook*.so` in `NativeLibExtractor`, and preserved zero-LSPlant lazy loading when no modules target a guest app.
+
+### Changed
+- Bumped `ModLabVersion` (`1.2.0` / `versionCode = 120`), `app` `versionName`, `sdk:hook-dsl` Maven publication (`com.modlab.sandbox:hook-dsl:1.2.0`), `samples/module-template`, `README.md`, and `docs/MODULE_DEV_GUIDE.md`.
+
+---
+
 ## [1.1.0] - 2026-12-13
 
 ### Added
