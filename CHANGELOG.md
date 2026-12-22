@@ -6,6 +6,37 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [1.3.0] - 2026-12-23
+
+### Added
+- **Pixel Android 17 Material 3 Expressive Four-Tab UI Overhaul & Unified Terminology**:
+  - Upgraded all four tabs (`Apps`, `Modules`, `Diagnostics`, `Settings`) to Material 3 Expressive (`surfaceContainer` canvas + `surfaceContainerLowest` grouped rounded cards, `MediumTopAppBar` collapsing headers, auto-shrinking `ExtendedFloatingActionButton`, `PullToRefreshBox`, `PrimaryTabRow` + `HorizontalPager`, `ModLabExpressiveSwitch`, `ModLabSingleChoiceSegmentedRow`, and `ModLabTonalIconBadge`).
+  - Standardized plain-language user copy across the entire app (沙盒应用 / 本机 / 隐身与防检测 / 沙盒角标 / 公共文件夹共享 / 运行进程) and added structured `?` explanation dialogs (`作用说明 / 使用建议 / 生效与影响 / 技术细节`) for advanced stealth, engine, and module compatibility options.
+  - Restructured Settings into 5 progressive-disclosure groups (Appearance + real-time icon badge preview, Storage & Public Folder Sharing sheet, Stealth & Anti-Detection sheet, Engine & collapsible Developer Debug options, Diagnostics & About).
+- **Global Unified Motion System (`ModLabMotion`) & Formal UI/Motion Specification**:
+  - Added `core/designsystem/motion/ModLabMotion.kt` built strictly on `MaterialTheme.motionScheme` Spatial/Effects specs (zero hardcoded millisecond `tween` curves), powering directional `NavHost` tab transitions, list/grid swaps, collapsible section animations, `animateItem` list choreography, and automatic `ANIMATOR_DURATION_SCALE == 0f` reduced-motion degradation.
+  - Documented the complete Pixel Android 17 M3 Expressive & `ModLabMotion` guidelines in `docs/UI_AND_MOTION_SPEC.md`, `AGENTS.md`, and `docs/CODING_STANDARDS.md`.
+- **Two-Step First-Run Onboarding & Recommended Defaults**:
+  - Added two-step M3 Expressive onboarding (`OnboardingScreen`): Step 1 Terms & Privacy Disclaimer (checkbox-gated, shared with Settings → `用户条款与隐私说明`) and Step 2 optional permission cards (`POST_NOTIFICATIONS` & `MANAGE_EXTERNAL_STORAGE`, skippable; granting storage auto-enables Download/DCIM/Pictures/Documents sharing). Preserved onboarding/terms flags across `resetToDefaults()`.
+  - Enabled recommended `StealthPolicy.enabled = true` by default (4 stable stealth mitigations + `lazyLoadXposedRuntime = true`; keeping `StealthPolicy.DISABLED` for hosted module managers and `interceptRawSyscall = false`).
+- **GitHub Releases Update Checker & Repository Link**:
+  - Added zero-dependency GitHub Releases updater (`SemVer` + `AppUpdateChecker` using `HttpURLConnection` & `kotlinx.serialization.json`) preferring `arm64-v8a` APK assets, integrated into Settings alongside clickable/copyable GitHub repository link (`https://github.com/laoxinH/modlab-sandbox`) and M3 update dialog.
+- **Multi-Instance Update Support (Manual Import & In-Sandbox Self-Update)**:
+  - Upgraded `listHostInstalledApps`, SAF APK import, and `ManualUpdateSheet` to inspect all `userId` clones (including `u1`-only), letting users selectively or collectively update clones while preserving each instance's isolated private data.
+  - Upgraded `SandboxPackageInstallActivity` to display target instance badges (`主应用 (u0)` / `分身 N (uN)`) and an opt-in checkbox to sync sibling clones atomically in the same update flow.
+- **On-Demand Host Runtime Permissions & Generic System Settings Intent Rewriting**:
+  - Declared 17 standard runtime permissions (`CAMERA`, `RECORD_AUDIO`, location, `READ_MEDIA_*`, contacts, calendar, Bluetooth, phone state, overlay) with `<uses-feature ... android:required="false" />` in host `AndroidManifest.xml` (requested only on-demand by guests, never during onboarding).
+  - Added `GuestSystemSettingsIntentRewriter` in `GuestSlotProcessRouter` to rewrite external system Settings Intents (`ACTION_APPLICATION_DETAILS_SETTINGS`, `ACTION_MANAGE_OVERLAY_PERMISSION`, `ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION`, `ACTION_MANAGE_WRITE_SETTINGS`, `ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`, `ACTION_APP_NOTIFICATION_SETTINGS`, `ACTION_CHANNEL_NOTIFICATION_SETTINGS`, `ACTION_APP_LOCALE_SETTINGS`) from `<guestPkg>` to `<hostPkg>` strictly when targeting the active guest itself, leaving third-party packages untouched.
+
+### Fixed
+- **AOSP `LoadedApk` `sharedLibraryInfos` Propagation (`org.apache.http.legacy`)**: Added `SharedLibraryInfoAccessor` in `GuestEnvironmentBuilder` to merge host `ApplicationInfo.sharedLibraryInfos` into guest `ApplicationInfo`, resolving `NoClassDefFoundError` (e.g., `org.apache.http.params.BasicHttpParams` in QQ `v9.3.25`) on Android 15–17 AOSP `LoadedApk` classloader creation.
+- **Guest `ActivityInfo` `StealthPolicy` Propagation**: Forwarded active `GuestBootstrapReport.stealthPolicy` into `GuestSlotRuntimeCoordinator.resolveTargetActivityInfo` so `SandboxVirtualPackageDelegate` consistently reflects each process's effective stealth configuration.
+
+### Changed
+- Bumped `ModLabVersion` (`1.3.0` / `versionCode = 130`), `app` `versionName`, `sdk:hook-dsl` Maven publication (`com.modlab.sandbox:hook-dsl:1.3.0`), `samples/module-template`, `README.md`, and `docs/MODULE_DEV_GUIDE.md`.
+
+---
+
 ## [1.2.1] - 2026-12-22
 
 ### Fixed

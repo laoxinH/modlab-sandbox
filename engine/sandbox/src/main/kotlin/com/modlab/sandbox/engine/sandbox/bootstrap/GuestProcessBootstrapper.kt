@@ -50,6 +50,7 @@ class GuestProcessBootstrapper(
         Thread.currentThread().contextClassLoader = loader
     },
     private val crashAndLaunchRecorder: GuestCrashAndLaunchLogRecorder? = null,
+    private val stateBinder: ActivityThreadStateBinder? = null,
     private val logger: ModLabLogger = NoOpModLabLogger,
 ) {
     fun bootstrap(
@@ -150,18 +151,27 @@ class GuestProcessBootstrapper(
         ioStatus: NativeIoStatus,
         binderReport: BinderInstallReport,
         onStageChanged: (LaunchStage) -> Unit,
-    ): AppResult<GuestBootstrapReport> = when (val envResult = environmentBuilder.buildEnvironment(request)) {
-        is AppResult.Failure -> {
-            logFailure(GuestBootstrapStep.GUEST_CLASSLOADER_AND_CONTEXT, request, envResult)
-            envResult
-        }
+    ): AppResult<GuestBootstrapReport> {
+        val savedInitialApp = stateBinder?.currentInitialApplication()
+        val result = when (val envResult = environmentBuilder.buildEnvironment(request)) {
+            is AppResult.Failure -> {
+                logFailure(GuestBootstrapStep.GUEST_CLASSLOADER_AND_CONTEXT, request, envResult)
+                envResult
+            }
 
-        is AppResult.Success -> {
-            contextClassLoaderSetter(envResult.data.classLoader)
-            binderStep.onGuestClassLoaderReady(envResult.data.classLoader)
-            completed.add(GuestBootstrapStep.GUEST_CLASSLOADER_AND_CONTEXT)
-            runFromStep5(request, completed, ioStatus, binderReport, envResult.data, onStageChanged)
+            is AppResult.Success -> {
+                contextClassLoaderSetter(envResult.data.classLoader)
+                binderStep.onGuestClassLoaderReady(envResult.data.classLoader)
+                completed.add(GuestBootstrapStep.GUEST_CLASSLOADER_AND_CONTEXT)
+                runFromStep5(request, completed, ioStatus, binderReport, envResult.data, onStageChanged)
+            }
         }
+        if (result is AppResult.Failure && savedInitialApp != null &&
+            stateBinder?.currentInitialApplication() == null
+        ) {
+            stateBinder.restoreInitialApplication(savedInitialApp)
+        }
+        return result
     }
 
     private fun runFromStep5(
@@ -274,6 +284,7 @@ class GuestProcessBootstrapper(
             xposedReport = xposedReport,
             environment = environment,
             applicationSession = applicationSession,
+            stealthPolicy = request.stealthPolicy,
         )
         StubRuntimeHooks.jobDispatcher = VirtualJobDispatcher(report = report, logger = logger)
         return report

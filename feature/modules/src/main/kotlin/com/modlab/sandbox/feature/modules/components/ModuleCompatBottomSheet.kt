@@ -18,21 +18,30 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
+import com.modlab.sandbox.core.designsystem.components.ModLabExpressiveSwitch
+import com.modlab.sandbox.core.designsystem.components.ModLabInfoIconButton
+import com.modlab.sandbox.core.designsystem.components.ModLabOptionInfoDialog
+import com.modlab.sandbox.core.designsystem.components.ModLabOptionInfoSpec
+import com.modlab.sandbox.core.designsystem.components.ModLabStealthOptionSpecs
 import com.modlab.sandbox.core.designsystem.icon.ModLabIcons
 import com.modlab.sandbox.core.designsystem.theme.ModLabSpacing
 import com.modlab.sandbox.core.model.ModuleSource
 import com.modlab.sandbox.core.model.XposedModule
 
 /**
- * Per-module compatibility options sheet keeping main module cards uncluttered on 360dp / 1.3x+ font.
+ * Per-module compatibility options sheet with plain-language guidance and structured `?` info dialogs.
  */
+@Suppress("LongParameterList")
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun ModuleCompatBottomSheet(
@@ -46,6 +55,8 @@ fun ModuleCompatBottomSheet(
     modifier: Modifier = Modifier,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var activeInfoSpec by remember { mutableStateOf<ModLabOptionInfoSpec?>(null) }
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -67,28 +78,30 @@ fun ModuleCompatBottomSheet(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = "以下开关仅对当前模块独立生效，不影响其他模块与目标应用的隐身策略。",
+                    text = "以下开关仅对当前模块独立生效，不影响其他模块与沙盒应用的隐身与防检测设置。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
 
             CompatToggleCard(
-                title = "沙盒同 UID 托管（兼容模式）",
-                description = "在沙盒内以与目标应用相同的 UID 运行模块管理页与 Provider，解决跨进程 UID 鉴权拒绝；关闭后自动清理沙盒副本并恢复宿主机直连。",
+                title = "沙盒同 UID 托管",
+                description = "将模块管理页放进沙盒内以相同身份运行，解决部分模块提示未授权或同步失败；关闭后自动清理沙盒副本并恢复本机直连。",
                 checked = module.isSandboxSameUidHosted,
                 enabled = !isBusy,
+                infoSpec = ModLabStealthOptionSpecs.moduleSameUidHosting,
+                onShowInfo = { activeInfoSpec = it },
                 onCheckedChange = onToggleSameUidHosting,
             )
 
             if (module.isSandboxSameUidHosted) {
                 CompatNoticeBanner(
-                    text = "此模式下配置与桌面原版相互独立，请直接从本模块卡片点击「管理页」进行配置。",
+                    text = "已开启托管：此模块在沙盒内的配置与本机桌面原版相互独立，请直接从模块卡片点击「管理页」修改设置。",
                     emphasized = true,
                 )
             } else if (module.source == ModuleSource.HOST_INSTALLED && module.hasCustomContentProvider) {
                 CompatNoticeBanner(
-                    text = "检测到该模块声明了自定义 ContentProvider，如目标应用内遇到跨进程鉴权异常，可按需开启上方「沙盒同 UID 托管」。",
+                    text = "该模块自带跨应用配置同步组件；如在沙盒应用内遇到未授权或配置不同步，可按需开启上方「沙盒同 UID 托管」。",
                     emphasized = false,
                 )
             }
@@ -96,10 +109,12 @@ fun ModuleCompatBottomSheet(
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
             CompatToggleCard(
-                title = "兼容完整框架能力（PROP_CAP_SYSTEM）",
-                description = "仅用于误将免 Root 远程配置识别为重打包模式而拒绝同步的 API 102 模块（默认关闭）。",
+                title = "完整框架能力兼容",
+                description = "仅用于误把无 Root 沙盒当成受限环境而拒绝同步设置的模块（默认关闭）。",
                 checked = module.advertiseSystemCapCompat,
                 enabled = !isBusy,
+                infoSpec = ModLabStealthOptionSpecs.moduleSystemCapCompat,
+                onShowInfo = { activeInfoSpec = it },
                 onCheckedChange = onToggleSystemCapCompat,
             )
 
@@ -123,8 +138,13 @@ fun ModuleCompatBottomSheet(
             }
         }
     }
+
+    activeInfoSpec?.let { spec ->
+        ModLabOptionInfoDialog(spec = spec, onDismiss = { activeInfoSpec = null })
+    }
 }
 
+@Suppress("LongParameterList")
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun CompatToggleCard(
@@ -132,6 +152,8 @@ private fun CompatToggleCard(
     description: String,
     checked: Boolean,
     enabled: Boolean,
+    infoSpec: ModLabOptionInfoSpec,
+    onShowInfo: (ModLabOptionInfoSpec) -> Unit,
     onCheckedChange: (Boolean) -> Unit,
 ) {
     Surface(
@@ -143,7 +165,7 @@ private fun CompatToggleCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(ModLabSpacing.Medium),
-            horizontalArrangement = Arrangement.spacedBy(ModLabSpacing.Medium),
+            horizontalArrangement = Arrangement.spacedBy(ModLabSpacing.Small),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(
@@ -160,7 +182,11 @@ private fun CompatToggleCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            Switch(
+            ModLabInfoIconButton(
+                onClick = { onShowInfo(infoSpec) },
+                contentDescription = "查看${title}说明",
+            )
+            ModLabExpressiveSwitch(
                 checked = checked,
                 onCheckedChange = onCheckedChange,
                 enabled = enabled,

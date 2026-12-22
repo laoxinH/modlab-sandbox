@@ -245,4 +245,68 @@ class GuestProcessBootstrapperTest {
             Thread.currentThread().contextClassLoader = previousLoader
         }
     }
+
+    @Test
+    fun `restores host mInitialApplication when Step 6 fails after Step 4 cleared it`() {
+        val hostApp = mockk<Application>(relaxed = true)
+        var currentInitialApp: Application? = hostApp
+        val adapter = object : ActivityThreadBindingAdapter {
+            override fun registerLoadedApkInPackages(packageName: String, loadedApk: Any) = AppResult.Success(Unit)
+
+            override fun updateLoadedApkFields(
+                loadedApk: Any,
+                applicationInfo: ApplicationInfo,
+                classLoader: ClassLoader,
+            ) = AppResult.Success(Unit)
+
+            override fun updateBoundApplication(
+                loadedApk: Any,
+                applicationInfo: ApplicationInfo,
+                processName: String,
+            ) = AppResult.Success(Unit)
+
+            override fun bindLoadedApkApplication(loadedApk: Any, application: Application) = AppResult.Success(Unit)
+
+            override fun bindActivityThreadApplication(application: Application): AppResult<Unit> {
+                currentInitialApp = application
+                return AppResult.Success(Unit)
+            }
+
+            override fun clearActivityThreadInitialApplication(): AppResult<Unit> {
+                currentInitialApp = null
+                return AppResult.Success(Unit)
+            }
+
+            override fun readActivityThreadInitialApplication(): Application? = currentInitialApp
+
+            override fun bindOuterContext(guestContext: Context, application: Application) = AppResult.Success(Unit)
+        }
+        val stateBinder = ActivityThreadStateBinder(adapter)
+
+        val bootstrapper = GuestProcessBootstrapper(
+            hiddenApiStep = { AppResult.Success(Unit) },
+            nativeIoStep = { AppResult.Success(okIoStatus) },
+            binderStep = { AppResult.Success(okBinderReport) },
+            environmentBuilder = {
+                stateBinder.clearHostApplicationState()
+                AppResult.Success(okEnvironment)
+            },
+            xposedStep = { _, _ -> AppResult.Success(okXposedReport) },
+            applicationLauncher = { _, _ ->
+                AppResult.Failure(
+                    EngineError.Process(
+                        slotIndex = 2,
+                        packageName = "com.example.target",
+                        code = DefaultGuestApplicationLauncher.CODE_APP_LAUNCH_FAILED,
+                        message = "Simulated ClassNotFoundException during Application startup",
+                    ),
+                )
+            },
+            stateBinder = stateBinder,
+        )
+
+        val result = bootstrapper.bootstrap(sampleRequest)
+        assertInstanceOf(AppResult.Failure::class.java, result)
+        assertEquals(hostApp, currentInitialApp)
+    }
 }

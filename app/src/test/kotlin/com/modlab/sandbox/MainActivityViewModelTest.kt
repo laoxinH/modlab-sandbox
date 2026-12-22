@@ -9,6 +9,8 @@ import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.core.testing.FakeModLabLogger
 import com.modlab.sandbox.core.testing.TestDispatcherProvider
 import com.modlab.sandbox.core.testing.TestFixtures
+import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
@@ -141,6 +143,35 @@ class MainActivityViewModelTest {
             viewModel.uiState.value,
         )
         assertEquals(1, logger.records.count { it.level == LogLevel.ERROR })
+    }
+
+    @Test
+    fun `completeOnboarding marks terms accepted and clears needsOnboarding flag`() = runTest(testDispatcher) {
+        val prefsFlow = MutableSharedFlow<AppResult<UserPreferences>>()
+        every { preferencesRepository.observePreferences() } returns prefsFlow
+        coEvery {
+            preferencesRepository.completeOnboarding(
+                termsVersion = UserPreferences.CURRENT_TERMS_VERSION,
+                enableDefaultPublicDirectories = true,
+            )
+        } returns AppResult.Success(Unit)
+
+        val viewModel = MainActivityViewModel(preferencesRepository, dispatchers, logger)
+        advanceUntilIdle()
+        prefsFlow.emit(AppResult.Success(UserPreferences()))
+        advanceUntilIdle()
+        assertTrue(viewModel.uiState.value.needsOnboarding)
+
+        viewModel.completeOnboarding(enableDefaultPublicDirectories = true)
+        advanceUntilIdle()
+
+        assertFalse(viewModel.uiState.value.needsOnboarding)
+        coVerify(exactly = 1) {
+            preferencesRepository.completeOnboarding(
+                termsVersion = UserPreferences.CURRENT_TERMS_VERSION,
+                enableDefaultPublicDirectories = true,
+            )
+        }
     }
 
     @Test

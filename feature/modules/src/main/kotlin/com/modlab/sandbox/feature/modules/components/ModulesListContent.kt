@@ -1,34 +1,42 @@
 package com.modlab.sandbox.feature.modules.components
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.FloatingToolbarDefaults
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.unit.dp
 import com.modlab.sandbox.core.designsystem.components.ModLabErrorBanner
 import com.modlab.sandbox.core.designsystem.components.ModLabSearchBar
+import com.modlab.sandbox.core.designsystem.motion.LocalModLabReducedMotion
+import com.modlab.sandbox.core.designsystem.motion.ModLabMotion
 import com.modlab.sandbox.core.designsystem.theme.ModLabSpacing
 import com.modlab.sandbox.core.model.XposedModule
 import com.modlab.sandbox.feature.modules.ModuleSourceFilter
 import com.modlab.sandbox.feature.modules.ModulesUiEvent
 import com.modlab.sandbox.feature.modules.ModulesUiState
 
+@Suppress("LongParameterList")
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun ModulesListContent(
@@ -37,20 +45,18 @@ fun ModulesListContent(
     onRequestImportLocalApk: () -> Unit,
     onNavigateToDiagnostics: () -> Unit,
     modifier: Modifier = Modifier,
+    listState: LazyListState = rememberLazyListState(),
     onOpenModuleLogs: (String) -> Unit = {},
     onOpenModuleSettings: (XposedModule) -> Unit = {},
 ) {
-    val bottomClearance = FloatingToolbarDefaults.ContainerSize +
-        FloatingToolbarDefaults.ScreenOffset +
-        ModLabSpacing.Large
-
     LazyColumn(
+        state = listState,
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(
             start = ModLabSpacing.Medium,
-            top = ModLabSpacing.Medium,
+            top = ModLabSpacing.Small,
             end = ModLabSpacing.Medium,
-            bottom = bottomClearance,
+            bottom = MODULES_FAB_CLEARANCE,
         ),
         verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
     ) {
@@ -95,7 +101,7 @@ fun ModulesListContent(
                 )
             }
         } else {
-            renderDualSourceSections(
+            renderStatusGroupedSections(
                 uiState = uiState,
                 onEvent = onEvent,
                 onOpenModuleLogs = onOpenModuleLogs,
@@ -112,12 +118,12 @@ private fun ModulesErrorBannerSlot(
     onNavigateToDiagnostics: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val motionScheme = MaterialTheme.motionScheme
+    val reducedMotion = LocalModLabReducedMotion.current
     AnimatedVisibility(
         visible = uiState.bannerError != null,
-        enter = fadeIn(MaterialTheme.motionScheme.defaultEffectsSpec()) +
-            expandVertically(MaterialTheme.motionScheme.defaultSpatialSpec()),
-        exit = fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()) +
-            shrinkVertically(MaterialTheme.motionScheme.fastSpatialSpec()),
+        enter = ModLabMotion.expandSection(motionScheme, reducedMotion),
+        exit = ModLabMotion.collapseSection(motionScheme, reducedMotion),
     ) {
         uiState.bannerError?.let { error ->
             ModLabErrorBanner(
@@ -130,33 +136,39 @@ private fun ModulesErrorBannerSlot(
     }
 }
 
-private fun LazyListScope.renderDualSourceSections(
+private fun LazyListScope.renderStatusGroupedSections(
     uiState: ModulesUiState,
     onEvent: (ModulesUiEvent) -> Unit,
     onOpenModuleLogs: (String) -> Unit,
     onOpenModuleSettings: (XposedModule) -> Unit,
 ) {
-    if (uiState.visibleHostModules.isNotEmpty()) {
+    val visibleModules = uiState.visibleHostModules + uiState.visibleLocalModules
+    val enabledModules = visibleModules.filter { it.isEnabled }
+    val disabledModules = visibleModules.filterNot { it.isEnabled }
+
+    if (enabledModules.isNotEmpty()) {
         moduleSection(
-            sectionKey = "section_host_modules",
-            title = "宿主机已装 (${uiState.visibleHostModules.size})",
-            modules = uiState.visibleHostModules,
+            sectionKey = "section_enabled_modules",
+            title = "已启用 (${enabledModules.size})",
+            isEnabledGroup = true,
+            modules = enabledModules,
             uiState = uiState,
             onEvent = onEvent,
             onOpenModuleLogs = onOpenModuleLogs,
             onOpenModuleSettings = onOpenModuleSettings,
         )
     }
-    if (uiState.visibleHostModules.isNotEmpty() && uiState.visibleLocalModules.isNotEmpty()) {
-        item(key = "section_source_spacer") {
+    if (enabledModules.isNotEmpty() && disabledModules.isNotEmpty()) {
+        item(key = "section_status_spacer") {
             Spacer(modifier = Modifier.height(ModLabSpacing.Small))
         }
     }
-    if (uiState.visibleLocalModules.isNotEmpty()) {
+    if (disabledModules.isNotEmpty()) {
         moduleSection(
-            sectionKey = "section_local_modules",
-            title = "本地导入 (${uiState.visibleLocalModules.size})",
-            modules = uiState.visibleLocalModules,
+            sectionKey = "section_disabled_modules",
+            title = "未启用 (${disabledModules.size})",
+            isEnabledGroup = false,
+            modules = disabledModules,
             uiState = uiState,
             onEvent = onEvent,
             onOpenModuleLogs = onOpenModuleLogs,
@@ -165,10 +177,11 @@ private fun LazyListScope.renderDualSourceSections(
     }
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Suppress("LongParameterList")
 private fun LazyListScope.moduleSection(
     sectionKey: String,
     title: String,
+    isEnabledGroup: Boolean,
     modules: List<XposedModule>,
     uiState: ModulesUiState,
     onEvent: (ModulesUiEvent) -> Unit,
@@ -176,12 +189,7 @@ private fun LazyListScope.moduleSection(
     onOpenModuleSettings: (XposedModule) -> Unit,
 ) {
     item(key = sectionKey) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleMediumEmphasized,
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.padding(vertical = ModLabSpacing.ExtraSmall),
-        )
+        ModuleSectionHeader(title = title, isEnabledGroup = isEnabledGroup)
     }
     itemsIndexed(
         items = modules,
@@ -194,6 +202,11 @@ private fun LazyListScope.moduleSection(
             isBusy = module.packageName in uiState.busyModules,
             isInstalledInSandbox = module.packageName in uiState.sandboxInstalledPackages,
             scopeCount = uiState.scopeCounts[module.packageName],
+            modifier = Modifier.animateItem(
+                fadeInSpec = ModLabMotion.listItemFadeSpec(),
+                placementSpec = ModLabMotion.listItemPlacementSpec(),
+                fadeOutSpec = ModLabMotion.listItemFadeSpec(),
+            ),
             onToggleEnabled = { enabled ->
                 onEvent(ModulesUiEvent.ToggleModuleEnabled(module.packageName, enabled))
             },
@@ -204,3 +217,33 @@ private fun LazyListScope.moduleSection(
         )
     }
 }
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun ModuleSectionHeader(title: String, isEnabledGroup: Boolean) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(ModLabSpacing.Small),
+        modifier = Modifier.padding(vertical = ModLabSpacing.ExtraSmall),
+    ) {
+        if (isEnabledGroup) {
+            Box(
+                modifier = Modifier
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primary),
+            )
+        }
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleMediumEmphasized,
+            color = if (isEnabledGroup) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            },
+        )
+    }
+}
+
+private val MODULES_FAB_CLEARANCE = 96.dp

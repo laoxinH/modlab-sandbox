@@ -322,14 +322,14 @@ class DiagnosticsViewModelTest {
         advanceUntilIdle()
 
         val lspltMetric = viewModel.uiState.value.metric(DiagnosticMetricId.NATIVE_IO)
-        assertEquals("Native IO (LSPLT)", lspltMetric.title)
+        assertEquals("文件隔离引擎 (LSPLT)", lspltMetric.title)
         assertTrue(lspltMetric.supportingText.contains("LSPLT"))
 
         provider.updateHealth { it.copy(nativeIoBackend = "BYTEHOOK") }
         advanceUntilIdle()
 
         val byteHookMetric = viewModel.uiState.value.metric(DiagnosticMetricId.NATIVE_IO)
-        assertEquals("Native IO (BYTEHOOK)", byteHookMetric.title)
+        assertEquals("文件隔离引擎 (BYTEHOOK)", byteHookMetric.title)
         assertTrue(byteHookMetric.supportingText.contains("BYTEHOOK"))
     }
 

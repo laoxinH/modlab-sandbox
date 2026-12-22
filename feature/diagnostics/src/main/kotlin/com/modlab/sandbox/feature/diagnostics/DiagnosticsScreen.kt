@@ -17,30 +17,35 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FloatingToolbarDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import com.modlab.sandbox.core.designsystem.components.ModLabCollapsingTopAppBar
 import com.modlab.sandbox.core.designsystem.components.ModLabErrorBanner
-import com.modlab.sandbox.core.designsystem.components.ModLabTopAppBar
+import com.modlab.sandbox.core.designsystem.components.ModLabSectionHeader
 import com.modlab.sandbox.core.designsystem.icon.ModLabIcons
 import com.modlab.sandbox.core.designsystem.theme.ModLabSpacing
 import com.modlab.sandbox.core.designsystem.theme.ModLabTheme
@@ -51,6 +56,7 @@ import com.modlab.sandbox.feature.diagnostics.components.DiagnosticsFloatingActi
 import com.modlab.sandbox.feature.diagnostics.components.HealthOverviewCard
 import com.modlab.sandbox.feature.diagnostics.components.ProcessSlotsTabContent
 import com.modlab.sandbox.feature.diagnostics.components.XposedLogTabContent
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -61,16 +67,36 @@ fun DiagnosticsScreen(
     modifier: Modifier = Modifier,
     onViewCrashLog: () -> Unit = {},
 ) {
-    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
+    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    val tabs = DiagnosticsTab.entries
+    val pagerState = rememberPagerState(
+        initialPage = uiState.selectedTab.ordinal,
+        pageCount = { tabs.size },
+    )
+    val coroutineScope = rememberCoroutineScope()
+
+    LaunchedEffect(uiState.selectedTab) {
+        val target = uiState.selectedTab.ordinal
+        if (pagerState.currentPage != target && !pagerState.isScrollInProgress) {
+            pagerState.animateScrollToPage(target)
+        }
+    }
+    LaunchedEffect(pagerState.settledPage) {
+        val settledTab = tabs[pagerState.settledPage]
+        if (settledTab != uiState.selectedTab) {
+            onEvent(DiagnosticsUiEvent.SelectTab(settledTab))
+        }
+    }
 
     Scaffold(
         modifier = modifier
             .fillMaxSize()
             .nestedScroll(scrollBehavior.nestedScrollConnection),
+        containerColor = MaterialTheme.colorScheme.surfaceContainer,
         topBar = {
-            ModLabTopAppBar(
+            ModLabCollapsingTopAppBar(
                 title = "诊断中心",
-                subtitle = "引擎健康、进程槽与模块日志",
+                subtitle = "引擎健康、运行进程与模块日志",
                 actions = { DiagnosticsCrashLogAction(onClick = onViewCrashLog) },
                 scrollBehavior = scrollBehavior,
             )
@@ -82,31 +108,38 @@ fun DiagnosticsScreen(
                 .fillMaxSize()
                 .padding(innerPadding),
         ) {
-            DiagnosticsTabSwitcher(
-                selectedTab = uiState.selectedTab,
+            DiagnosticsPrimaryTabs(
+                selectedIndex = pagerState.currentPage,
                 activeSlotCount = uiState.activeManagedSlots.size,
                 logCount = uiState.xposedLogs.size,
-                onSelectTab = { onEvent(DiagnosticsUiEvent.SelectTab(it)) },
+                onSelectIndex = { index ->
+                    onEvent(DiagnosticsUiEvent.SelectTab(tabs[index]))
+                    coroutineScope.launch { pagerState.animateScrollToPage(index) }
+                },
             )
-            when (uiState.selectedTab) {
-                DiagnosticsTab.HEALTH -> DiagnosticsHealthTab(
-                    uiState = uiState,
-                    onEvent = onEvent,
-                    onViewCrashLog = onViewCrashLog,
-                    modifier = Modifier.weight(1f),
-                )
+            HorizontalPager(
+                state = pagerState,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+            ) { page ->
+                when (tabs[page]) {
+                    DiagnosticsTab.HEALTH -> DiagnosticsHealthTab(
+                        uiState = uiState,
+                        onEvent = onEvent,
+                        onViewCrashLog = onViewCrashLog,
+                    )
 
-                DiagnosticsTab.PROCESS_SLOTS -> ProcessSlotsTabContent(
-                    uiState = uiState,
-                    onEvent = onEvent,
-                    modifier = Modifier.weight(1f),
-                )
+                    DiagnosticsTab.PROCESS_SLOTS -> ProcessSlotsTabContent(
+                        uiState = uiState,
+                        onEvent = onEvent,
+                    )
 
-                DiagnosticsTab.XPOSED_LOGS -> XposedLogTabContent(
-                    uiState = uiState,
-                    onEvent = onEvent,
-                    modifier = Modifier.weight(1f),
-                )
+                    DiagnosticsTab.XPOSED_LOGS -> XposedLogTabContent(
+                        uiState = uiState,
+                        onEvent = onEvent,
+                    )
+                }
             }
         }
     }
@@ -114,10 +147,10 @@ fun DiagnosticsScreen(
 
 @Composable
 private fun DiagnosticsCrashLogAction(onClick: () -> Unit) {
-    FilledTonalButton(
+    TextButton(
         onClick = onClick,
-        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-        modifier = Modifier.padding(end = ModLabSpacing.Small),
+        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+        modifier = Modifier.padding(end = ModLabSpacing.ExtraSmall),
     ) {
         Icon(
             imageVector = ModLabIcons.BugReport,
@@ -131,45 +164,35 @@ private fun DiagnosticsCrashLogAction(onClick: () -> Unit) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun DiagnosticsTabSwitcher(
-    selectedTab: DiagnosticsTab,
+private fun DiagnosticsPrimaryTabs(
+    selectedIndex: Int,
     activeSlotCount: Int,
     logCount: Int,
-    onSelectTab: (DiagnosticsTab) -> Unit,
+    onSelectIndex: (Int) -> Unit,
 ) {
     val tabs = DiagnosticsTab.entries
-    SingleChoiceSegmentedButtonRow(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(
-                horizontal = ModLabSpacing.Medium,
-                vertical = ModLabSpacing.Small,
-            ),
+    PrimaryTabRow(
+        selectedTabIndex = selectedIndex,
+        containerColor = MaterialTheme.colorScheme.surfaceContainer,
     ) {
         tabs.forEachIndexed { index, tab ->
-            val selected = selectedTab == tab
-            val icon = when (tab) {
-                DiagnosticsTab.HEALTH -> ModLabIcons.HealthAndSafety
-                DiagnosticsTab.PROCESS_SLOTS -> ModLabIcons.Memory
-                DiagnosticsTab.XPOSED_LOGS -> ModLabIcons.Terminal
-            }
             val label = when (tab) {
-                DiagnosticsTab.HEALTH -> "健康"
-                DiagnosticsTab.PROCESS_SLOTS -> "进程槽 ($activeSlotCount)"
-                DiagnosticsTab.XPOSED_LOGS -> "日志 ($logCount)"
+                DiagnosticsTab.HEALTH -> "健康概览"
+                DiagnosticsTab.PROCESS_SLOTS -> if (activeSlotCount > 0) "运行进程 ($activeSlotCount)" else "运行进程"
+                DiagnosticsTab.XPOSED_LOGS -> if (logCount > 0) "模块日志 ($logCount)" else "模块日志"
             }
-            SegmentedButton(
-                selected = selected,
-                onClick = { onSelectTab(tab) },
-                shape = SegmentedButtonDefaults.itemShape(index = index, count = tabs.size),
-                icon = {
-                    SegmentedButtonDefaults.Icon(active = selected) {
-                        Icon(imageVector = icon, contentDescription = null)
-                    }
+            Tab(
+                selected = selectedIndex == index,
+                onClick = { onSelectIndex(index) },
+                text = {
+                    Text(
+                        text = label,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 },
-            ) {
-                Text(text = label, maxLines = 1)
-            }
+            )
         }
     }
 }
@@ -202,7 +225,7 @@ private fun DiagnosticsContentList(uiState: DiagnosticsUiState, onEvent: (Diagno
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(
             start = ModLabSpacing.Medium,
-            top = ModLabSpacing.Small,
+            top = ModLabSpacing.Medium,
             end = ModLabSpacing.Medium,
             bottom = FloatingToolbarDefaults.ContainerSize +
                 FloatingToolbarDefaults.ScreenOffset +
@@ -261,12 +284,7 @@ private fun DiagnosticsMetricsGroup(
     onMetricClick: (DiagnosticMetricItem) -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(ModLabSpacing.Small)) {
-        Text(
-            text = "核心健康指标 (${metrics.size})",
-            style = MaterialTheme.typography.titleMediumEmphasized,
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.padding(horizontal = ModLabSpacing.ExtraSmall),
-        )
+        ModLabSectionHeader(title = "核心运行指标 (${metrics.size})")
         Column(verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
             metrics.forEachIndexed { index, metric ->
                 DiagnosticMetricRow(

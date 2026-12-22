@@ -3,36 +3,44 @@ package com.modlab.sandbox.feature.modules
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.FloatingToolbarDefaults
+import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.dp
+import com.modlab.sandbox.core.designsystem.components.ModLabCollapsingTopAppBar
 import com.modlab.sandbox.core.designsystem.components.ModLabErrorFormatter
-import com.modlab.sandbox.core.designsystem.components.ModLabTopAppBar
 import com.modlab.sandbox.core.designsystem.icon.ModLabIcons
 import com.modlab.sandbox.core.designsystem.theme.ModLabTheme
 import com.modlab.sandbox.core.model.ModuleSource
 import com.modlab.sandbox.core.model.XposedModule
 import com.modlab.sandbox.feature.modules.components.ModuleCompatBottomSheet
 import com.modlab.sandbox.feature.modules.components.ModuleScopeBottomSheet
-import com.modlab.sandbox.feature.modules.components.ModulesFloatingToolbar
 import com.modlab.sandbox.feature.modules.components.ModulesListContent
 import com.modlab.sandbox.feature.modules.components.ModulesLoadingState
 
+@Suppress("LongParameterList")
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun ModulesScreen(
@@ -45,7 +53,13 @@ fun ModulesScreen(
     onOpenModuleSettings: (XposedModule) -> Unit = {},
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
-    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
+    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    val listState = rememberLazyListState()
+    val fabExpanded by remember {
+        derivedStateOf {
+            listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset < FAB_COLLAPSE_THRESHOLD
+        }
+    }
 
     ModulesSnackbarEffect(
         snackbar = uiState.snackbar,
@@ -58,8 +72,9 @@ fun ModulesScreen(
         modifier = modifier
             .fillMaxSize()
             .nestedScroll(scrollBehavior.nestedScrollConnection),
+        containerColor = MaterialTheme.colorScheme.surfaceContainer,
         topBar = {
-            ModLabTopAppBar(
+            ModLabCollapsingTopAppBar(
                 title = "Xposed 模块",
                 subtitle = "已发现 ${uiState.modules.size} · 已启用 ${uiState.enabledCount}",
                 actions = {
@@ -69,11 +84,30 @@ fun ModulesScreen(
                     ) {
                         Icon(
                             imageVector = ModLabIcons.Refresh,
-                            contentDescription = "刷新宿主机模块",
+                            contentDescription = "刷新本机模块",
                         )
                     }
                 },
                 scrollBehavior = scrollBehavior,
+            )
+        },
+        floatingActionButton = {
+            ExtendedFloatingActionButton(
+                expanded = fabExpanded,
+                onClick = {
+                    if (!uiState.isImporting) onRequestImportLocalApk()
+                },
+                icon = {
+                    if (uiState.isImporting) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(20.dp),
+                            strokeWidth = 2.dp,
+                        )
+                    } else {
+                        Icon(imageVector = ModLabIcons.Add, contentDescription = null)
+                    }
+                },
+                text = { Text(text = if (uiState.isImporting) "导入中…" else "导入本地模块") },
             )
         },
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
@@ -86,28 +120,30 @@ fun ModulesScreen(
             if (uiState.isLoading) {
                 ModulesLoadingState()
             } else {
-                ModulesListContent(
-                    uiState = uiState,
-                    onEvent = onEvent,
-                    onRequestImportLocalApk = onRequestImportLocalApk,
-                    onNavigateToDiagnostics = onNavigateToDiagnostics,
-                    onOpenModuleLogs = onOpenModuleLogs,
-                    onOpenModuleSettings = onOpenModuleSettings,
-                )
+                PullToRefreshBox(
+                    isRefreshing = uiState.isRefreshingHost,
+                    onRefresh = { onEvent(ModulesUiEvent.RefreshHostModules) },
+                    modifier = Modifier.fillMaxSize(),
+                ) {
+                    ModulesListContent(
+                        uiState = uiState,
+                        listState = listState,
+                        onEvent = onEvent,
+                        onRequestImportLocalApk = onRequestImportLocalApk,
+                        onNavigateToDiagnostics = onNavigateToDiagnostics,
+                        onOpenModuleLogs = onOpenModuleLogs,
+                        onOpenModuleSettings = onOpenModuleSettings,
+                    )
+                }
             }
-            ModulesFloatingToolbar(
-                isImporting = uiState.isImporting,
-                isRefreshingHost = uiState.isRefreshingHost,
-                onImportLocalApk = onRequestImportLocalApk,
-                onRefreshHostModules = { onEvent(ModulesUiEvent.RefreshHostModules) },
-                onNavigateToDiagnostics = onNavigateToDiagnostics,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = FloatingToolbarDefaults.ScreenOffset),
-            )
         }
     }
 
+    ModulesModalOverlays(uiState = uiState, onEvent = onEvent)
+}
+
+@Composable
+private fun ModulesModalOverlays(uiState: ModulesUiState, onEvent: (ModulesUiEvent) -> Unit) {
     uiState.scopeEditor?.let { editor ->
         ModuleScopeBottomSheet(
             editorState = editor,
@@ -213,15 +249,4 @@ private fun ModulesScreenPopulatedPreview() {
     }
 }
 
-@Preview(showBackground = true)
-@Composable
-private fun ModulesScreenEmptyPreview() {
-    ModLabTheme(dynamicColor = false) {
-        ModulesScreen(
-            uiState = ModulesUiState(isLoading = false, modules = emptyList()),
-            onEvent = {},
-            onRequestImportLocalApk = {},
-            onNavigateToDiagnostics = {},
-        )
-    }
-}
+private const val FAB_COLLAPSE_THRESHOLD = 48

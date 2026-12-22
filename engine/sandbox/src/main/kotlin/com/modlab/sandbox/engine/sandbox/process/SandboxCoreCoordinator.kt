@@ -86,7 +86,14 @@ class SandboxCoreCoordinator(
         packageName: String,
         processName: String,
         userId: Int = VirtualApp.DEFAULT_USER_ID,
-    ): AppResult<SlotAllocation> = slotPool.acquireSlot(packageName, userId, processName)
+    ): AppResult<SlotAllocation> = when (val result = slotPool.acquireSlot(packageName, userId, processName)) {
+        is AppResult.Failure -> result
+
+        is AppResult.Success -> {
+            launchOrchestrator.terminateStaleCachedSlotIfNeeded(packageName, result.data)
+            result
+        }
+    }
 
     fun acquireIsolatedComponentSlot(
         packageName: String,

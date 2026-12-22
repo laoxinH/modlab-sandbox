@@ -115,6 +115,7 @@ data class GuestBootstrapReport(
     val xposedReport: ModuleLoadReport,
     val environment: GuestEnvironment,
     val applicationSession: GuestApplicationSession,
+    val stealthPolicy: StealthPolicy = StealthPolicy(),
 )
 
 /** Step 1: Exempt Android 15+ hidden API restrictions. */

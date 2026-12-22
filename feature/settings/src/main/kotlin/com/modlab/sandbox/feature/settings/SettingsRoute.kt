@@ -1,5 +1,8 @@
 package com.modlab.sandbox.feature.settings
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Environment
@@ -55,17 +58,40 @@ fun SettingsRoute(
         snackbarHostState = snackbarHostState,
         onEvent = viewModel::onEvent,
         onNavigateToDiagnostics = onNavigateToDiagnostics,
-        onRequestStoragePermission = {
-            val packageIntent = Intent(
-                Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
-                Uri.parse("package:${context.packageName}"),
-            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            runCatching { context.startActivity(packageIntent) }.onFailure {
-                val fallback = Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                runCatching { context.startActivity(fallback) }
+        onRequestStoragePermission = { openAllFilesAccessSettings(context) },
+        onOpenUrl = { url ->
+            openExternalUrl(context, url) {
+                viewModel.onEvent(SettingsUiEvent.ShowInfoMessage("未找到可打开链接的浏览器"))
             }
+        },
+        onCopyUrl = { label, url ->
+            val copied = copyUrlToClipboard(context, label, url)
+            val msg = if (copied) "已复制链接：$url" else "无法访问剪贴板"
+            viewModel.onEvent(SettingsUiEvent.ShowInfoMessage(msg))
         },
         modifier = modifier,
     )
 }
+
+private fun openAllFilesAccessSettings(context: Context) {
+    val packageIntent = Intent(
+        Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+        Uri.parse("package:${context.packageName}"),
+    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    runCatching { context.startActivity(packageIntent) }.onFailure {
+        val fallback = Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        runCatching { context.startActivity(fallback) }
+    }
+}
+
+private fun openExternalUrl(context: Context, url: String, onFailed: () -> Unit) {
+    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    runCatching { context.startActivity(intent) }.onFailure { onFailed() }
+}
+
+private fun copyUrlToClipboard(context: Context, label: String, url: String): Boolean = runCatching {
+    val clipboard = context.getSystemService(ClipboardManager::class.java) ?: return false
+    clipboard.setPrimaryClip(ClipData.newPlainText(label, url))
+    true
+}.getOrDefault(false)

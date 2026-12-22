@@ -1,93 +1,102 @@
 package com.modlab.sandbox.feature.settings.components
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.FilledTonalToggleButton
-import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.modlab.sandbox.core.data.preferences.ThemeMode
 import com.modlab.sandbox.core.data.preferences.UserPreferences
-import com.modlab.sandbox.core.designsystem.components.ModLabSegmentedListItem
+import com.modlab.sandbox.core.designsystem.components.ModLabIconTone
+import com.modlab.sandbox.core.designsystem.components.ModLabOptionInfoSpec
+import com.modlab.sandbox.core.designsystem.components.ModLabSingleChoiceSegmentedRow
+import com.modlab.sandbox.core.designsystem.components.ModLabTonalIconBadge
 import com.modlab.sandbox.core.designsystem.icon.ModLabIcons
+import com.modlab.sandbox.core.designsystem.motion.LocalModLabReducedMotion
+import com.modlab.sandbox.core.designsystem.motion.ModLabMotion
 import com.modlab.sandbox.core.designsystem.theme.ModLabSpacing
+import com.modlab.sandbox.core.model.IconBadgePolicy
 import com.modlab.sandbox.feature.settings.SettingsUiEvent
 
+/**
+ * Group 1: Appearance & Display (theme mode, dynamic color, and sandbox icon badge + live preview).
+ */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun AppearanceSettingsSection(
     preferences: UserPreferences,
+    iconBadgePolicy: IconBadgePolicy,
     isUpdating: Boolean,
     onEvent: (SettingsUiEvent) -> Unit,
+    onShowInfo: (ModLabOptionInfoSpec) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val itemCount = if (iconBadgePolicy.enabled) EXPANDED_APPEARANCE_COUNT else COLLAPSED_APPEARANCE_COUNT
+
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(ModLabSpacing.Small),
     ) {
-        SettingsSectionHeader(title = "外观")
+        SettingsSectionHeader(title = "外观与显示")
         Column(verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
-            ModLabSegmentedListItem(
+            ThemeModeCard(
+                selectedMode = preferences.themeMode,
+                enabled = !isUpdating,
                 index = 0,
-                count = APPEARANCE_ITEM_COUNT,
-                onClick = {},
-                enabled = !isUpdating,
-                supportingContent = {
-                    ThemeModeSelectorRow(
-                        selectedMode = preferences.themeMode,
-                        enabled = !isUpdating,
-                        onSelectMode = { onEvent(SettingsUiEvent.SelectThemeMode(it)) },
-                    )
-                },
-            ) {
-                Text(
-                    text = "深浅色主题",
-                    style = MaterialTheme.typography.titleMedium,
-                )
-            }
-            ModLabSegmentedListItem(
+                count = itemCount,
+                onSelectMode = { onEvent(SettingsUiEvent.SelectThemeMode(it)) },
+            )
+            SettingsSwitchRow(
+                model = SettingsSwitchRowModel(
+                    title = "壁纸动态取色",
+                    supportingText = "自动提取系统壁纸色调，关闭后使用 ModLab 默认配色",
+                    icon = ModLabIcons.Palette,
+                    iconTone = ModLabIconTone.PRIMARY,
+                    checked = preferences.dynamicColorEnabled,
+                    enabled = !isUpdating,
+                    onToggle = { onEvent(SettingsUiEvent.SetDynamicColorEnabled(it)) },
+                ),
                 index = 1,
-                count = APPEARANCE_ITEM_COUNT,
-                onClick = { onEvent(SettingsUiEvent.SetDynamicColorEnabled(!preferences.dynamicColorEnabled)) },
-                enabled = !isUpdating,
-                leadingContent = {
-                    Icon(
-                        imageVector = ModLabIcons.Palette,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                    )
-                },
-                supportingContent = {
-                    Text(
-                        text = "启用 Material You 壁纸动态取色（关闭时回退 ModLab 品牌配色）",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                },
-                trailingContent = {
-                    ExpressiveToggleControl(
-                        checked = preferences.dynamicColorEnabled,
-                        onCheckedChange = { onEvent(SettingsUiEvent.SetDynamicColorEnabled(it)) },
-                        enabled = !isUpdating,
-                    )
-                },
+                count = itemCount,
+                onShowInfo = onShowInfo,
+            )
+            SettingsSwitchRow(
+                model = SettingsSwitchRowModel(
+                    title = "沙盒角标",
+                    supportingText = "在应用图标、最近任务和桌面快捷方式上显示沙盒标识",
+                    icon = ModLabIcons.VerifiedUser,
+                    iconTone = ModLabIconTone.PRIMARY,
+                    checked = iconBadgePolicy.enabled,
+                    enabled = !isUpdating,
+                    onToggle = { onEvent(SettingsUiEvent.SetShowSandboxIconBadge(it)) },
+                ),
+                index = 2,
+                count = itemCount,
+                onShowInfo = onShowInfo,
+            )
+            val motionScheme = MaterialTheme.motionScheme
+            val reducedMotion = LocalModLabReducedMotion.current
+            AnimatedVisibility(
+                visible = iconBadgePolicy.enabled,
+                enter = ModLabMotion.expandSection(motionScheme, reducedMotion),
+                exit = ModLabMotion.collapseSection(motionScheme, reducedMotion),
             ) {
-                Text(
-                    text = "Dynamic Color 动态取色",
-                    style = MaterialTheme.typography.titleMedium,
+                SandboxIconBadgePreviewCard(
+                    selectedPosition = iconBadgePolicy.position,
+                    enabled = !isUpdating,
+                    index = 3,
+                    count = EXPANDED_APPEARANCE_COUNT,
+                    onSelectPosition = { onEvent(SettingsUiEvent.SetSandboxIconBadgePosition(it)) },
                 )
             }
         }
@@ -96,39 +105,54 @@ internal fun AppearanceSettingsSection(
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun ThemeModeSelectorRow(selectedMode: ThemeMode, enabled: Boolean, onSelectMode: (ThemeMode) -> Unit) {
-    val modes = ThemeMode.entries
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = ModLabSpacing.Small),
-        horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
+private fun ThemeModeCard(
+    selectedMode: ThemeMode,
+    enabled: Boolean,
+    index: Int,
+    count: Int,
+    onSelectMode: (ThemeMode) -> Unit,
+) {
+    val shapes = ListItemDefaults.segmentedShapes(index = index, count = count)
+    Surface(
+        shape = shapes.shape,
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        modifier = Modifier.fillMaxWidth(),
     ) {
-        modes.forEachIndexed { index, mode ->
-            val shapes = when (index) {
-                0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
-                modes.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
-                else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
-            }
-            FilledTonalToggleButton(
-                checked = selectedMode == mode,
-                onCheckedChange = { if (it) onSelectMode(mode) },
-                enabled = enabled,
-                shapes = shapes,
-                modifier = Modifier.weight(1f),
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(ModLabSpacing.Medium),
+            verticalArrangement = Arrangement.spacedBy(ModLabSpacing.Small),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(ModLabSpacing.Medium),
             ) {
-                Icon(
-                    imageVector = mode.toIcon(),
-                    contentDescription = null,
-                    modifier = Modifier.size(ToggleButtonDefaults.IconSize),
+                ModLabTonalIconBadge(
+                    icon = selectedMode.toIcon(),
+                    tone = ModLabIconTone.PRIMARY,
                 )
-                Spacer(modifier = Modifier.width(ToggleButtonDefaults.IconSpacing))
-                Text(
-                    text = mode.toLabel(),
-                    style = MaterialTheme.typography.labelLargeEmphasized,
-                    maxLines = 1,
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(ModLabSpacing.ExtraSmall)) {
+                    Text(
+                        text = "深浅色主题",
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    Text(
+                        text = "当前：${selectedMode.toLabel()}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
+            ModLabSingleChoiceSegmentedRow(
+                items = ThemeMode.entries,
+                selectedItem = selectedMode,
+                labelProvider = { it.toLabel() },
+                iconProvider = { it.toIcon() },
+                enabled = enabled,
+                onSelect = onSelectMode,
+            )
         }
     }
 }
@@ -146,4 +170,5 @@ private fun ThemeMode.toIcon(): ImageVector = when (this) {
     ThemeMode.DARK -> ModLabIcons.DarkMode
 }
 
-private const val APPEARANCE_ITEM_COUNT = 2
+private const val COLLAPSED_APPEARANCE_COUNT = 3
+private const val EXPANDED_APPEARANCE_COUNT = 4

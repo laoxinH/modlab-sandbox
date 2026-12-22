@@ -52,8 +52,8 @@ internal fun EngineHealthSnapshot.toDiagnosticMetrics(guestIdle: Boolean = isGue
     return listOf(
         guestBooleanMetric(
             id = DiagnosticMetricId.HIDDEN_API,
-            title = "HiddenApi 豁免",
-            supportingText = "AndroidHiddenApiBypass 6.2 隐藏接口访问权限",
+            title = "系统接口兼容性",
+            supportingText = "允许沙盒应用调用受限系统接口（HiddenApiBypass）",
             isReady = isHiddenApiExempted,
             readyLabel = "已豁免",
             failedLabel = "未豁免",
@@ -62,15 +62,15 @@ internal fun EngineHealthSnapshot.toDiagnosticMetrics(guestIdle: Boolean = isGue
         guestBooleanMetric(
             id = DiagnosticMetricId.NATIVE_IO,
             title = if (seccompRawSyscallActive) {
-                "Native IO ($backendLabel + Seccomp)"
+                "文件隔离引擎 ($backendLabel + Seccomp)"
             } else {
-                "Native IO ($backendLabel)"
+                "文件隔离引擎 ($backendLabel)"
             },
             supportingText = if (seccompRawSyscallActive) {
-                "PltHookBackend ($backendLabel) + 裸 svc #0 拦截（捕获 $seccompTrapCount · " +
+                "路径重定向 + 底层系统调用拦截（$backendLabel · 捕获 $seccompTrapCount · " +
                     "重定向 $seccompRedirectCount · /proc 虚拟化 $seccompProcVirtualizedCount）"
             } else {
-                "PltHookBackend ($backendLabel) 路径重定向与文件隔离引擎"
+                "负责沙盒应用数据目录隔离与路径重定向（$backendLabel）"
             },
             isReady = isNativeIoReady,
             readyLabel = "已就绪",
@@ -80,9 +80,9 @@ internal fun EngineHealthSnapshot.toDiagnosticMetrics(guestIdle: Boolean = isGue
         xposedMetric(guestIdle),
         DiagnosticMetricItem(
             id = DiagnosticMetricId.PAGE_SIZE_16KB,
-            title = "APK 16KB 对齐状态",
+            title = "16KB 内存页兼容",
             valueLabel = if (isPageSize16KbAligned) "已对齐" else "未对齐",
-            supportingText = "校验 APK 内 arm64-v8a ELF LOAD 段对齐（设备当前系统页大小 4KB / 16KB 见诊断 JSON）",
+            supportingText = "已校验 APK 内 64 位原生库 16KB 页对齐（详见诊断 JSON）",
             status = if (isPageSize16KbAligned) DiagnosticStatus.HEALTHY else DiagnosticStatus.DEGRADED,
         ),
         binderProxyMetric(guestIdle),
@@ -93,24 +93,24 @@ internal fun EngineHealthSnapshot.toDiagnosticMetrics(guestIdle: Boolean = isGue
 private fun EngineHealthSnapshot.xposedMetric(guestIdle: Boolean): DiagnosticMetricItem = when {
     guestIdle -> DiagnosticMetricItem(
         id = DiagnosticMetricId.XPOSED,
-        title = "LSPlant / Xposed 运行时",
+        title = "Xposed 模块引擎",
         valueLabel = LABEL_STANDBY,
-        supportingText = "LSPlant + libxposed API 102 拦截器链框架",
+        supportingText = "支持标准 Xposed API 102 模块运行（LSPlant）",
         status = DiagnosticStatus.STANDBY,
     )
 
     xposedLazySkipped -> DiagnosticMetricItem(
         id = DiagnosticMetricId.XPOSED,
-        title = "LSPlant / Xposed 运行时",
+        title = "Xposed 模块引擎",
         valueLabel = LABEL_XPOSED_LAZY_SKIPPED,
-        supportingText = "未命中目标模块，已按需跳过加载 LSPlant / ShadowHook 原生库",
+        supportingText = "当前应用未启用模块，已按需跳过以保持零痕迹与更快启动",
         status = DiagnosticStatus.HEALTHY,
     )
 
     else -> guestBooleanMetric(
         id = DiagnosticMetricId.XPOSED,
-        title = "LSPlant / Xposed 运行时",
-        supportingText = "LSPlant + libxposed API 102 拦截器链框架",
+        title = "Xposed 模块引擎",
+        supportingText = "支持标准 Xposed API 102 模块运行（LSPlant）",
         isReady = isXposedReady,
         readyLabel = "已就绪",
         failedLabel = "未就绪",
@@ -152,9 +152,9 @@ private fun guestBooleanMetric(
 
 private fun EngineHealthSnapshot.binderProxyMetric(guestIdle: Boolean): DiagnosticMetricItem = DiagnosticMetricItem(
     id = DiagnosticMetricId.BINDER_PROXIES,
-    title = "活跃 Binder Proxy 数量",
+    title = "系统服务桥接",
     valueLabel = if (guestIdle) LABEL_BINDER_STANDBY else "$activeBinderProxyCount 个",
-    supportingText = "已挂载的系统服务透明代理实例计数",
+    supportingText = "沙盒应用与系统服务之间的通信代理计数（Binder）",
     status = when {
         guestIdle -> DiagnosticStatus.STANDBY
         activeBinderProxyCount > 0 -> DiagnosticStatus.HEALTHY
@@ -164,9 +164,9 @@ private fun EngineHealthSnapshot.binderProxyMetric(guestIdle: Boolean): Diagnost
 
 private fun EngineHealthSnapshot.processSlotsMetric(): DiagnosticMetricItem = DiagnosticMetricItem(
     id = DiagnosticMetricId.PROCESS_SLOTS,
-    title = "活跃进程槽数",
+    title = "运行进程",
     valueLabel = "$activeSlotCount / ${DiagnosticsUiState.MAX_PROCESS_SLOTS}",
-    supportingText = "P0–P15 沙盒客体进程槽位实时占用状态",
+    supportingText = "当前正在运行的沙盒应用进程数量（槽位 P0–P15）",
     status = when {
         activeSlotCount <= 0 -> DiagnosticStatus.STANDBY
         activeSlotCount < DiagnosticsUiState.MAX_PROCESS_SLOTS -> DiagnosticStatus.HEALTHY

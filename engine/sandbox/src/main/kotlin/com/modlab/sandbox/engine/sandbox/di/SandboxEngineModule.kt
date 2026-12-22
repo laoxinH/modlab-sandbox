@@ -276,6 +276,7 @@ object SandboxEngineModule {
             ),
             telemetrySink = diagnosticsProvider,
             crashAndLaunchRecorder = crashAndLaunchRecorder,
+            stateBinder = stateBinder,
             logger = logger,
         )
     }

@@ -37,7 +37,7 @@ internal fun XposedLogTabContent(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .padding(horizontal = ModLabSpacing.Medium),
+            .padding(horizontal = ModLabSpacing.Medium, vertical = ModLabSpacing.Small),
         verticalArrangement = Arrangement.spacedBy(ModLabSpacing.Small),
     ) {
         XposedLogFilterBar(
@@ -122,7 +122,7 @@ private fun XposedLogEmptyCard(hasAnyLogs: Boolean, selectedModuleFilter: String
             .padding(vertical = ModLabSpacing.Medium),
         shape = MaterialTheme.shapes.large,
         colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
         ),
     ) {
         Column(
@@ -169,5 +169,5 @@ private fun buildEmptyDescription(hasAnyLogs: Boolean, selectedModuleFilter: Str
     selectedModuleFilter != null ->
         "尚未收到模块 $selectedModuleFilter 的运行时日志，启动命中该模块的沙盒应用后将实时回流。"
 
-    else -> "启动命中已启用 Xposed 模块的沙盒应用后，libxposed API 102 日志与 Hooker 异常将实时回流到此面板。"
+    else -> "启动命中已启用模块的沙盒应用后，模块运行日志与异常堆栈将实时显示在这里。"
 }

@@ -87,9 +87,9 @@ fun AppsEmptyState(
             )
             Text(
                 text = if (isFiltered) {
-                    "切换筛选条件以查看所有已安装在虚拟沙盒中的客体应用。"
+                    "切换筛选条件以查看所有已安装的沙盒应用。"
                 } else {
-                    "支持从本机已安装应用克隆（含 Split APK）或通过文件选择器导入 arm64-v8a APK，在独立沙盒中运行并挂载 Xposed 模块。"
+                    "支持从本机已安装应用导入或通过文件选择器导入 64 位 APK，在独立沙盒中运行并按需挂载 Xposed 模块。"
                 },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -184,7 +184,7 @@ fun UninstallAppDialog(app: VirtualApp, onConfirm: () -> Unit, onDismiss: () -> 
         title = { Text(text = "卸载沙盒应用") },
         text = {
             Text(
-                text = "确定要从沙盒中移除「${app.label}」(${app.packageName}) 吗？该客体应用的沙盒隔离数据将被一并清理。",
+                text = "确定要从沙盒中移除「${app.label}」(${app.packageName}) 吗？该沙盒应用的独立隔离数据将被一并清理。",
             )
         },
         confirmButton = {

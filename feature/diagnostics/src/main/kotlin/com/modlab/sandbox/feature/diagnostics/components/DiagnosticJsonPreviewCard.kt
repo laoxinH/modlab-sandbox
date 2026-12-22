@@ -17,7 +17,6 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.FilledTonalToggleButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
@@ -46,7 +45,7 @@ internal fun DiagnosticJsonPreviewCard(
             .animateContentSize(animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec()),
         shape = MaterialTheme.shapes.large,
         colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
             contentColor = MaterialTheme.colorScheme.onSurface,
         ),
     ) {
@@ -87,10 +86,7 @@ private fun JsonPreviewHeader(hasJson: Boolean, isExpanded: Boolean, onToggleExp
             )
         }
         if (hasJson) {
-            FilledTonalToggleButton(
-                checked = isExpanded,
-                onCheckedChange = { onToggleExpanded() },
-            ) {
+            TextButton(onClick = onToggleExpanded) {
                 Icon(
                     imageVector = if (isExpanded) ModLabIcons.ExpandLess else ModLabIcons.ExpandMore,
                     contentDescription = if (isExpanded) "收起预览" else "展开预览",

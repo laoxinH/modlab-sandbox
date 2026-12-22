@@ -57,8 +57,24 @@ class DefaultGuestApplicationLauncher(
         // 2) Instantiate guest Application via AppComponentFactory & run Application.attach(guestContext);
         // 3) Bind LoadedApk.mApplication & ActivityThread.mInitialApplication (preserving swaps);
         // 4) Install remaining mBoundApplication.providers and dispatch callApplicationOnCreate.
+        val previousInitialApp = stateBinder.currentInitialApplication()
         stateBinder.updateBoundApplicationProviders(guestProviders)
         stateBinder.clearHostApplicationState()
+        var succeeded = false
+        return try {
+            runApplicationStartupSequence(request, environment, guestProviders).also { succeeded = true }
+        } finally {
+            if (!succeeded && previousInitialApp != null && stateBinder.currentInitialApplication() == null) {
+                stateBinder.restoreInitialApplication(previousInitialApp)
+            }
+        }
+    }
+
+    private fun runApplicationStartupSequence(
+        request: GuestBootstrapRequest,
+        environment: GuestEnvironment,
+        guestProviders: List<ProviderInfo>,
+    ): GuestApplicationSession {
         val instrumentation = resolveInstrumentation()
         val (application, alreadyAttached) = instantiateGuestApplication(environment, instrumentation)
         if (!alreadyAttached) {

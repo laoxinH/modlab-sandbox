@@ -5,23 +5,33 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.FloatingToolbarDefaults
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.unit.dp
 import com.modlab.sandbox.core.designsystem.components.ModLabErrorBanner
+import com.modlab.sandbox.core.designsystem.motion.ModLabMotion
 import com.modlab.sandbox.core.designsystem.theme.ModLabSpacing
 import com.modlab.sandbox.core.model.IconBadgePolicy
 import com.modlab.sandbox.core.model.VirtualApp
@@ -37,6 +47,7 @@ private data class AppListCallbacks(
     val onRequestPinShortcut: (VirtualApp, IconBadgePolicy) -> Unit,
 )
 
+@Suppress("LongParameterList")
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun AppsListContent(
@@ -46,13 +57,11 @@ fun AppsListContent(
     onRequestExportBackup: (VirtualApp) -> Unit,
     onNavigateToDiagnostics: () -> Unit,
     modifier: Modifier = Modifier,
+    listState: LazyListState = rememberLazyListState(),
     onRequestExportLaunchLog: (VirtualApp) -> Unit = {},
     onRequestLaunchApp: ((VirtualApp) -> Unit)? = null,
     onRequestPinShortcut: (VirtualApp, IconBadgePolicy) -> Unit = { _, _ -> },
 ) {
-    val bottomClearance = FloatingToolbarDefaults.ContainerSize +
-        FloatingToolbarDefaults.ScreenOffset +
-        ModLabSpacing.Large
     val callbacks = AppListCallbacks(
         onEvent = onEvent,
         onRequestExportBackup = onRequestExportBackup,
@@ -62,12 +71,13 @@ fun AppsListContent(
     )
 
     LazyColumn(
+        state = listState,
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(
             start = ModLabSpacing.Medium,
-            top = ModLabSpacing.Medium,
+            top = ModLabSpacing.Small,
             end = ModLabSpacing.Medium,
-            bottom = bottomClearance,
+            bottom = LIST_FAB_CLEARANCE,
         ),
         verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
     ) {
@@ -151,6 +161,7 @@ private fun LazyListScope.renderGroupedApps(uiState: AppsUiState, callbacks: App
         appSection(
             sectionKey = "section_running",
             title = "正在运行 (${runningApps.size})",
+            showRunningDot = true,
             apps = runningApps,
             uiState = uiState,
             callbacks = callbacks,
@@ -161,6 +172,7 @@ private fun LazyListScope.renderGroupedApps(uiState: AppsUiState, callbacks: App
         appSection(
             sectionKey = "section_stopped",
             title = "未运行 (${stoppedApps.size})",
+            showRunningDot = false,
             apps = stoppedApps,
             uiState = uiState,
             callbacks = callbacks,
@@ -180,6 +192,7 @@ private fun LazyListScope.renderGroupedApps(uiState: AppsUiState, callbacks: App
         appSection(
             sectionKey = "section_${uiState.filter.name}",
             title = header,
+            showRunningDot = uiState.filter == AppFilter.RUNNING,
             apps = uiState.filteredApps,
             uiState = uiState,
             callbacks = callbacks,
@@ -187,21 +200,17 @@ private fun LazyListScope.renderGroupedApps(uiState: AppsUiState, callbacks: App
     }
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Suppress("LongParameterList")
 private fun LazyListScope.appSection(
     sectionKey: String,
     title: String,
+    showRunningDot: Boolean,
     apps: List<VirtualApp>,
     uiState: AppsUiState,
     callbacks: AppListCallbacks,
 ) {
     item(key = sectionKey) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleMediumEmphasized,
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.padding(vertical = ModLabSpacing.ExtraSmall),
-        )
+        AppSectionHeader(title = title, showRunningDot = showRunningDot)
     }
     itemsIndexed(
         items = apps,
@@ -217,6 +226,11 @@ private fun LazyListScope.appSection(
             isBusy = app.instanceKey in uiState.busyInstances,
             isXposedModule = app.packageName in uiState.xposedModulePackages,
             hasCustomStealth = hasCustomStealth,
+            modifier = Modifier.animateItem(
+                fadeInSpec = ModLabMotion.listItemFadeSpec(),
+                placementSpec = ModLabMotion.listItemPlacementSpec(),
+                fadeOutSpec = ModLabMotion.listItemFadeSpec(),
+            ),
             onLaunch = {
                 val customLauncher = callbacks.onRequestLaunchApp
                 if (customLauncher != null) {
@@ -238,3 +252,29 @@ private fun LazyListScope.appSection(
         )
     }
 }
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun AppSectionHeader(title: String, showRunningDot: Boolean) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(ModLabSpacing.Small),
+        modifier = Modifier.padding(vertical = ModLabSpacing.ExtraSmall),
+    ) {
+        if (showRunningDot) {
+            Box(
+                modifier = Modifier
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primary),
+            )
+        }
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleMediumEmphasized,
+            color = MaterialTheme.colorScheme.primary,
+        )
+    }
+}
+
+private val LIST_FAB_CLEARANCE = 96.dp

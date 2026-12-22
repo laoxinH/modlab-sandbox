@@ -2,9 +2,6 @@ package com.modlab.sandbox.installer
 
 import android.graphics.Bitmap
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,6 +15,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ContainedLoadingIndicator
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
@@ -38,7 +36,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import com.modlab.sandbox.core.common.icon.SandboxIconBadgeRenderer
 import com.modlab.sandbox.core.common.icon.SandboxIconMemoryCache
 import com.modlab.sandbox.core.designsystem.components.ModLabErrorBanner
+import com.modlab.sandbox.core.designsystem.components.ModLabIconTone
+import com.modlab.sandbox.core.designsystem.components.ModLabTonePill
 import com.modlab.sandbox.core.designsystem.icon.ModLabIcons
+import com.modlab.sandbox.core.designsystem.motion.LocalModLabReducedMotion
+import com.modlab.sandbox.core.designsystem.motion.ModLabMotion
 import com.modlab.sandbox.core.designsystem.theme.ModLabSpacing
 import com.modlab.sandbox.core.model.ApkSignatureStatus
 import com.modlab.sandbox.core.model.IconBadgePolicy
@@ -52,42 +54,46 @@ import kotlinx.coroutines.withContext
 fun SandboxPackageInstallScreen(
     uiState: SandboxInstallUiState,
     badgePolicy: IconBadgePolicy,
+    onToggleSyncSiblings: (Boolean) -> Unit = {},
     onConfirmInstall: () -> Unit,
     onCancel: () -> Unit,
     onOpenInstalledApp: (VirtualApp) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val effectsSpec = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
-    Surface(modifier = modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
+    val motionScheme = MaterialTheme.motionScheme
+    val reducedMotion = LocalModLabReducedMotion.current
+    Surface(modifier = modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surfaceContainer) {
         Box(modifier = Modifier.fillMaxSize().safeDrawingPadding().padding(ModLabSpacing.Large)) {
             Card(
                 modifier = Modifier.align(Alignment.Center).fillMaxWidth(),
                 shape = MaterialTheme.shapes.extraLarge,
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
             ) {
                 AnimatedContent(
                     targetState = uiState,
-                    transitionSpec = { fadeIn(effectsSpec) togetherWith fadeOut(effectsSpec) },
+                    transitionSpec = { ModLabMotion.contentSwapTransform(motionScheme, reducedMotion) },
                     label = "sandbox_install_state",
                 ) { state ->
                     when (state) {
                         is SandboxInstallUiState.Loading -> LoadingCardBody()
 
                         is SandboxInstallUiState.ReadyToConfirm -> ConfirmCardBody(
-                            preview = state.preview,
+                            state = state,
                             badgePolicy = badgePolicy,
+                            onToggleSyncSiblings = onToggleSyncSiblings,
                             onConfirmInstall = onConfirmInstall,
                             onCancel = onCancel,
                         )
 
                         is SandboxInstallUiState.Installing -> InstallingCardBody(
-                            preview = state.preview,
+                            state = state,
                             badgePolicy = badgePolicy,
                         )
 
                         is SandboxInstallUiState.Completed -> CompletedCardBody(
                             app = state.app,
                             wasUpdate = state.wasUpdate,
+                            updatedSiblingCount = state.updatedSiblingCount,
                             badgePolicy = badgePolicy,
                             onOpenApp = { onOpenInstalledApp(state.app) },
                             onDone = onCancel,
@@ -127,11 +133,13 @@ private fun LoadingCardBody() {
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun ConfirmCardBody(
-    preview: SandboxApkPreview,
+    state: SandboxInstallUiState.ReadyToConfirm,
     badgePolicy: IconBadgePolicy,
+    onToggleSyncSiblings: (Boolean) -> Unit,
     onConfirmInstall: () -> Unit,
     onCancel: () -> Unit,
 ) {
+    val preview = state.preview
     Column(
         modifier = Modifier.fillMaxWidth().padding(ModLabSpacing.Large),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -139,7 +147,7 @@ private fun ConfirmCardBody(
     ) {
         InstallerAppIcon(iconPath = preview.effectiveIconPath, badgePolicy = badgePolicy)
         Text(
-            text = if (preview.isUpdate) "更新沙盒内应用" else "安装应用到沙盒",
+            text = if (preview.isUpdate) "更新沙盒应用" else "安装应用到沙盒",
             style = MaterialTheme.typography.labelLargeEmphasized,
             color = MaterialTheme.colorScheme.primary,
         )
@@ -150,6 +158,10 @@ private fun ConfirmCardBody(
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
+        ModLabTonePill(
+            text = "目标实例：${state.targetInstanceLabel}",
+            tone = ModLabIconTone.PRIMARY,
+        )
         Text(
             text = buildVersionSummary(preview),
             style = MaterialTheme.typography.bodyMedium,
@@ -158,6 +170,13 @@ private fun ConfirmCardBody(
         )
         if (preview.isUpdate) {
             InfoPill(text = "更新将完整保留现有应用数据与账号登录状态")
+        }
+        if (state.siblingInstances.isNotEmpty()) {
+            SiblingSyncCheckboxRow(
+                siblingCount = state.siblingInstances.size,
+                checked = state.syncSiblingInstances,
+                onCheckedChange = onToggleSyncSiblings,
+            )
         }
         ConfirmWarnings(preview = preview)
         Row(
@@ -175,6 +194,30 @@ private fun ConfirmCardBody(
 }
 
 @Composable
+private fun SiblingSyncCheckboxRow(siblingCount: Int, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    Surface(
+        onClick = { onCheckedChange(!checked) },
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = ModLabSpacing.Small, vertical = ModLabSpacing.ExtraSmall),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(ModLabSpacing.ExtraSmall),
+        ) {
+            Checkbox(checked = checked, onCheckedChange = onCheckedChange)
+            Text(
+                text = "同时更新该应用的其余 $siblingCount 个分身（保留各自独立数据）",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f),
+            )
+        }
+    }
+}
+
+@Composable
 private fun ConfirmWarnings(preview: SandboxApkPreview) {
     if (preview.isDowngrade) {
         WarningPill(text = "安装包版本低于当前版本，降级可能导致数据不兼容")
@@ -186,7 +229,15 @@ private fun ConfirmWarnings(preview: SandboxApkPreview) {
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun InstallingCardBody(preview: SandboxApkPreview, badgePolicy: IconBadgePolicy) {
+private fun InstallingCardBody(state: SandboxInstallUiState.Installing, badgePolicy: IconBadgePolicy) {
+    val preview = state.preview
+    val targetNote = if (state.totalTargetCount > 1) {
+        "正在同步更新共 ${state.totalTargetCount} 个分身实例，各自数据保持独立完整"
+    } else if (preview.isUpdate) {
+        "正在替换安装包与原生库，现有数据保持完整"
+    } else {
+        "正在写入沙盒隔离目录并校验原生库"
+    }
     Column(
         modifier = Modifier.fillMaxWidth().padding(ModLabSpacing.Large),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -200,7 +251,7 @@ private fun InstallingCardBody(preview: SandboxApkPreview, badgePolicy: IconBadg
             textAlign = TextAlign.Center,
         )
         Text(
-            text = if (preview.isUpdate) "正在替换安装包与原生库，现有数据保持完整" else "正在写入沙盒隔离目录并校验原生库",
+            text = targetNote,
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
@@ -213,10 +264,16 @@ private fun InstallingCardBody(preview: SandboxApkPreview, badgePolicy: IconBadg
 private fun CompletedCardBody(
     app: VirtualApp,
     wasUpdate: Boolean,
+    updatedSiblingCount: Int,
     badgePolicy: IconBadgePolicy,
     onOpenApp: () -> Unit,
     onDone: () -> Unit,
 ) {
+    val summaryLine = if (updatedSiblingCount > 0) {
+        "${app.displayTitle} · v${app.versionName}\n已同步更新其余 $updatedSiblingCount 个分身（各自数据已完整保留）"
+    } else {
+        "${app.displayTitle} · v${app.versionName}"
+    }
     Column(
         modifier = Modifier.fillMaxWidth().padding(ModLabSpacing.Large),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -229,7 +286,7 @@ private fun CompletedCardBody(
             textAlign = TextAlign.Center,
         )
         Text(
-            text = "${app.displayTitle} · v${app.versionName}",
+            text = summaryLine,
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,

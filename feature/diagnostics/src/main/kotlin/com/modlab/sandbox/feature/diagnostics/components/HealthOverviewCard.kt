@@ -47,7 +47,7 @@ internal fun HealthOverviewCard(uiState: DiagnosticsUiState, modifier: Modifier 
 
     Card(
         modifier = modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.large,
+        shape = MaterialTheme.shapes.extraLarge,
         colors = CardDefaults.cardColors(
             containerColor = containerColor,
             contentColor = contentColor,
@@ -68,7 +68,7 @@ internal fun HealthOverviewCard(uiState: DiagnosticsUiState, modifier: Modifier 
 private fun OverviewHeaderRow(uiState: DiagnosticsUiState) {
     Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
+        horizontalArrangement = Arrangement.spacedBy(ModLabSpacing.Small),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(
@@ -98,11 +98,7 @@ private fun OverviewHeaderRow(uiState: DiagnosticsUiState) {
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun OverviewStatusBadge(status: DiagnosticStatus) {
-    val badgeShape = when (status) {
-        DiagnosticStatus.HEALTHY -> MaterialTheme.shapes.extraLarge
-        DiagnosticStatus.STANDBY -> MaterialTheme.shapes.medium
-        DiagnosticStatus.DEGRADED -> MaterialTheme.shapes.small
-    }
+    val badgeShape = MaterialTheme.shapes.extraLarge
     val badgeColor = when (status) {
         DiagnosticStatus.HEALTHY -> MaterialTheme.colorScheme.primary
         DiagnosticStatus.STANDBY -> MaterialTheme.colorScheme.secondary
@@ -119,8 +115,9 @@ private fun OverviewStatusBadge(status: DiagnosticStatus) {
         contentColor = badgeContentColor,
     ) {
         Text(
-            text = status.name,
-            style = MaterialTheme.typography.labelLargeEmphasized,
+            text = status.toBadgeLabel(),
+            style = MaterialTheme.typography.labelMedium,
+            maxLines = 1,
             modifier = Modifier.padding(
                 horizontal = ModLabSpacing.Medium,
                 vertical = ModLabSpacing.ExtraSmall,
@@ -136,13 +133,13 @@ private fun OverviewSummaryCounters(uiState: DiagnosticsUiState) {
         horizontalArrangement = Arrangement.spacedBy(ModLabSpacing.Small),
     ) {
         SummaryChip(
-            label = "Binder 代理",
-            value = "${uiState.health.activeBinderProxyCount}",
+            label = "运行进程",
+            value = "${uiState.health.activeSlotCount} / ${DiagnosticsUiState.MAX_PROCESS_SLOTS}",
             modifier = Modifier.weight(1f),
         )
         SummaryChip(
-            label = "活跃进程槽",
-            value = "${uiState.health.activeSlotCount} / ${DiagnosticsUiState.MAX_PROCESS_SLOTS}",
+            label = "系统服务桥接",
+            value = "${uiState.health.activeBinderProxyCount}",
             modifier = Modifier.weight(1f),
         )
     }
@@ -154,7 +151,7 @@ private fun SummaryChip(label: String, value: String, modifier: Modifier = Modif
     Surface(
         modifier = modifier,
         shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surface.copy(alpha = SURFACE_CHIP_ALPHA),
+        color = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = SURFACE_CHIP_ALPHA),
         contentColor = MaterialTheme.colorScheme.onSurface,
     ) {
         Column(
@@ -182,16 +179,22 @@ private fun DiagnosticStatus.toHeaderIcon(): ImageVector = when (this) {
 }
 
 private fun DiagnosticStatus.toHeaderTitle(): String = when (this) {
-    DiagnosticStatus.HEALTHY -> "引擎运行健康"
+    DiagnosticStatus.HEALTHY -> "沙盒引擎运行正常"
     DiagnosticStatus.STANDBY -> "引擎待命中"
-    DiagnosticStatus.DEGRADED -> "引擎处于降级状态"
+    DiagnosticStatus.DEGRADED -> "引擎状态需要关注"
+}
+
+private fun DiagnosticStatus.toBadgeLabel(): String = when (this) {
+    DiagnosticStatus.HEALTHY -> "运行正常"
+    DiagnosticStatus.STANDBY -> "待命中"
+    DiagnosticStatus.DEGRADED -> "需关注"
 }
 
 private fun DiagnosticsUiState.toHeaderSubtitle(): String = when (overallStatus) {
-    DiagnosticStatus.STANDBY -> "引擎待命中 · 启动任意沙盒应用后上报客体运行时状态"
+    DiagnosticStatus.STANDBY -> "启动任意沙盒应用后，将实时显示运行状态与隔离指标"
 
     DiagnosticStatus.HEALTHY, DiagnosticStatus.DEGRADED ->
-        "核心子系统就绪 $readySubsystemCount / $totalSubsystemCount"
+        "核心能力已就绪 $readySubsystemCount / $totalSubsystemCount"
 }
 
-private const val SURFACE_CHIP_ALPHA = 0.72f
+private const val SURFACE_CHIP_ALPHA = 0.84f

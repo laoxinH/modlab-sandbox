@@ -30,6 +30,8 @@ interface GuestFrameworkBridge {
 
     fun readLoadedApkAppComponentFactory(loadedApk: Any): AppComponentFactory? = null
 
+    fun hasLoadedDexCode(classLoader: ClassLoader): Boolean = true
+
     fun createIsolatedContext(loadedApk: Any?, hostContext: Context): AppResult<Context>
 }
 
@@ -44,6 +46,7 @@ class DefaultGuestEnvironmentBuilder(
     private val frameworkBridge: GuestFrameworkBridge = AndroidGuestFrameworkBridge(),
     private val stateBinder: ActivityThreadStateBinder = ActivityThreadStateBinder(),
     private val sharedLibraryJarProvider: () -> List<String> = ::defaultFrameworkSharedLibraryJars,
+    private val sharedLibraryInfoAccessor: SharedLibraryInfoAccessor = ReflectiveSharedLibraryInfoAccessor,
     private val logger: ModLabLogger = NoOpModLabLogger,
 ) : GuestEnvironmentBuilder {
     override fun buildEnvironment(request: GuestBootstrapRequest): AppResult<GuestEnvironment> {
@@ -60,8 +63,21 @@ class DefaultGuestEnvironmentBuilder(
         appInfo.dataDir?.takeIf { it.isNotBlank() }?.let { dir ->
             runCatching { android.system.Os.setenv("TMPDIR", "$dir/cache", true) }
         }
+        val previousInitialApp = stateBinder.currentInitialApplication()
         stateBinder.clearHostApplicationState()
 
+        val envResult = buildLoadedApkEnvironment(request, appInfo, sharedLibraryJars)
+        if (envResult is AppResult.Failure && stateBinder.currentInitialApplication() == null) {
+            stateBinder.restoreInitialApplication(previousInitialApp)
+        }
+        return envResult
+    }
+
+    private fun buildLoadedApkEnvironment(
+        request: GuestBootstrapRequest,
+        appInfo: ApplicationInfo,
+        sharedLibraryJars: List<String>,
+    ): AppResult<GuestEnvironment> {
         val rawLoadedApk = when (val rawResult = frameworkBridge.createRawLoadedApk(appInfo)) {
             is AppResult.Success -> rawResult.data
             is AppResult.Failure -> null
@@ -102,6 +118,15 @@ class DefaultGuestEnvironmentBuilder(
             if (sharedLibraryJars.isNotEmpty()) {
                 val merged = (sharedLibraryFiles?.toList().orEmpty() + sharedLibraryJars).distinct()
                 sharedLibraryFiles = merged.toTypedArray()
+            }
+            val hostSharedInfos = sharedLibraryInfoAccessor.readSharedLibraryInfos(hostContext.applicationInfo)
+            val existingSharedInfos = sharedLibraryInfoAccessor.readSharedLibraryInfos(this)
+            val mergedSharedInfos = ReflectiveSharedLibraryInfoAccessor.mergeSharedLibraryInfos(
+                existing = existingSharedInfos,
+                hostInfos = hostSharedInfos,
+            )
+            if (mergedSharedInfos.isNotEmpty()) {
+                sharedLibraryInfoAccessor.writeSharedLibraryInfos(this, mergedSharedInfos)
             }
         }.also { appInfo -> applyRealInstallPaths(request, appInfo) }
     }
@@ -157,7 +182,7 @@ class DefaultGuestEnvironmentBuilder(
         // native directory is empty (`extractNativeLibs=false`).
         val effectiveNativeLibDir = resolveRuntimeNativeLibDir(request, appInfo)
         val clResult = frameworkBridge.resolveLoadedApkClassLoader(loadedApk, effectiveNativeLibDir)
-        val classLoader = (clResult as? AppResult.Success)?.data ?: return null
+        val classLoader = resolveValidAospClassLoader(record.packageName, appInfo.flags, clResult) ?: return null
         Thread.currentThread().contextClassLoader = classLoader
 
         val factory = frameworkBridge.readLoadedApkAppComponentFactory(loadedApk)
@@ -174,6 +199,28 @@ class DefaultGuestEnvironmentBuilder(
             ),
         )
         return buildContextAndEnvironment(record, appInfo, classLoader, loadedApk, factory)
+    }
+
+    private fun resolveValidAospClassLoader(
+        packageName: String,
+        appFlags: Int,
+        clResult: AppResult<ClassLoader?>,
+    ): ClassLoader? {
+        val candidate = (clResult as? AppResult.Success)?.data ?: return null
+        return if (frameworkBridge.hasLoadedDexCode(candidate)) {
+            candidate
+        } else {
+            logger.w(
+                TAG,
+                "AOSP LoadedApk ClassLoader has empty dexElements; falling back to PathClassLoader",
+                mapOf(
+                    "packageName" to packageName,
+                    "classLoader" to candidate.javaClass.name,
+                    "appFlags" to appFlags.toString(),
+                ),
+            )
+            null
+        }
     }
 
     private fun buildWithFallbackPathClassLoader(

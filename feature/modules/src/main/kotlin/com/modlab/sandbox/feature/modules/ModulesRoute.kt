@@ -97,7 +97,7 @@ private fun openModuleSettingsEntry(context: Context, module: XposedModule, onEv
     if (module.source == ModuleSource.LOCAL_IMPORTED) {
         onEvent(
             ModulesUiEvent.ShowInfoMessage(
-                "本地模块「${module.name}」未安装在宿主机，请先在「兼容」中开启「沙盒同 UID 托管」后再打开管理页",
+                "本地模块「${module.name}」未安装在本机，请先在「兼容」中开启「沙盒同 UID 托管」后再打开管理页",
             ),
         )
         return

@@ -94,8 +94,8 @@ fun ModulesEmptyState(
             Text(
                 text = when {
                     isSearchActive -> "请尝试更换关键词，或清除搜索条件查看全部模块。"
-                    isFiltered -> "切换到「全部」以查看宿主机已装与本地导入的所有 libxposed API 102 模块。"
-                    else -> "支持扫描宿主机已安装的 libxposed API 102 模块，或通过文件选择器直接导入本地模块 APK。"
+                    isFiltered -> "切换到「全部」以查看本机已装与本地导入的所有 Xposed 模块。"
+                    else -> "支持下拉刷新扫描本机已安装的 Xposed 模块，或点击右下角导入本地模块 APK。"
                 },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -117,7 +117,7 @@ fun ModulesEmptyState(
                             modifier = Modifier.size(ButtonDefaults.IconSize),
                         )
                         Spacer(modifier = Modifier.width(ButtonDefaults.IconSpacing))
-                        Text(text = if (isRefreshingHost) "扫描中..." else "扫描宿主")
+                        Text(text = if (isRefreshingHost) "扫描中..." else "扫描本机")
                     }
                     Button(
                         onClick = onImportLocalApk,

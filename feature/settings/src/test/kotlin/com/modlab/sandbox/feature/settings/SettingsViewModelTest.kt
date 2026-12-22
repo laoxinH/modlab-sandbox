@@ -15,6 +15,9 @@ import com.modlab.sandbox.core.model.StealthPolicy
 import com.modlab.sandbox.core.testing.FakeEngineDiagnosticsProvider
 import com.modlab.sandbox.core.testing.TestDispatcherProvider
 import com.modlab.sandbox.engine.api.EngineHealthSnapshot
+import com.modlab.sandbox.feature.settings.update.AppUpdateChecker
+import com.modlab.sandbox.feature.settings.update.GitHubReleaseInfo
+import com.modlab.sandbox.feature.settings.update.UpdateCheckOutcome
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -239,22 +242,22 @@ class SettingsViewModelTest {
 
         viewModel.uiState.test {
             val initial = awaitItem()
-            assertFalse(initial.preferences.stealthPolicy.enabled)
+            assertTrue(initial.preferences.stealthPolicy.enabled)
             assertTrue(initial.preferences.stealthPolicy.lazyLoadXposedRuntime)
 
-            val enabledPolicy = initial.preferences.stealthPolicy.copy(
-                enabled = true,
+            val updatedPolicy = initial.preferences.stealthPolicy.copy(
+                enabled = false,
                 spoofProcessAndCodePath = false,
                 lazyLoadXposedRuntime = false,
             )
-            viewModel.onEvent(SettingsUiEvent.UpdateStealthPolicy(enabledPolicy))
+            viewModel.onEvent(SettingsUiEvent.UpdateStealthPolicy(updatedPolicy))
             advanceUntilIdle()
 
             var latest = initial
-            while (latest.preferences.stealthPolicy != enabledPolicy) {
+            while (latest.preferences.stealthPolicy != updatedPolicy) {
                 latest = awaitItem()
             }
-            assertTrue(latest.preferences.stealthPolicy.enabled)
+            assertFalse(latest.preferences.stealthPolicy.enabled)
             assertTrue(latest.preferences.stealthPolicy.hideProcMapsAndMountInfo)
             assertTrue(latest.preferences.stealthPolicy.spoofOriginalSignature)
             assertTrue(latest.preferences.stealthPolicy.hideHostAndXposedPackages)
@@ -281,6 +284,44 @@ class SettingsViewModelTest {
             it.id == RuntimeSpecId.NATIVE_IO_BACKEND
         }
         assertTrue(updatedBackendSpec.value.contains("BYTEHOOK"))
+    }
+
+    @Test
+    fun `check for updates exposes available release dialog and up-to-date snackbar`() = runTest(testDispatcher) {
+        val release = GitHubReleaseInfo(
+            tagName = "v1.4.0",
+            versionName = "1.4.0",
+            title = "ModLab 1.4.0",
+            releaseNotes = "Changelog",
+            htmlUrl = "https://github.com/laoxinH/modlab-sandbox/releases/tag/v1.4.0",
+            apkDownloadUrl = "https://github.com/laoxinH/modlab-sandbox/releases/download/v1.4.0/app.apk",
+            publishedAt = "2026-12-23T00:00:00Z",
+        )
+        var outcome: AppResult<UpdateCheckOutcome> = AppResult.Success(
+            UpdateCheckOutcome.UpdateAvailable(currentVersion = "1.3.0", release = release),
+        )
+        val viewModel = SettingsViewModel(
+            preferencesRepository = fakePreferencesRepository,
+            diagnosticsProvider = fakeDiagnosticsProvider,
+            dispatchers = dispatchers,
+            updateChecker = AppUpdateChecker { outcome },
+            currentVersionProvider = { "1.3.0" },
+        )
+        advanceUntilIdle()
+
+        viewModel.onEvent(SettingsUiEvent.CheckForUpdates)
+        advanceUntilIdle()
+        assertFalse(viewModel.uiState.value.isCheckingUpdate)
+        assertEquals(release, viewModel.uiState.value.availableUpdate)
+
+        viewModel.onEvent(SettingsUiEvent.DismissUpdateDialog)
+        assertNull(viewModel.uiState.value.availableUpdate)
+
+        outcome = AppResult.Success(UpdateCheckOutcome.UpToDate(currentVersion = "1.3.0", latestTag = "v1.3.0"))
+        viewModel.onEvent(SettingsUiEvent.CheckForUpdates)
+        advanceUntilIdle()
+        assertNull(viewModel.uiState.value.availableUpdate)
+        assertTrue(viewModel.uiState.value.snackbarMessage?.contains("1.3.0") == true)
     }
 
     @Test

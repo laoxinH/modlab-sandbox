@@ -6,7 +6,7 @@ package com.modlab.sandbox.core.model
  */
 object ModLabVersion {
     const val FRAMEWORK_NAME: String = "ModLab Sandbox"
-    const val VERSION_NAME: String = "1.2.1"
-    const val VERSION_CODE: Long = 121L
+    const val VERSION_NAME: String = "1.3.0"
+    const val VERSION_CODE: Long = 130L
     const val XPOSED_API_VERSION: Int = 102
 }

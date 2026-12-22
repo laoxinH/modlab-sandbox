@@ -59,7 +59,7 @@ internal class ModulesCompatCoordinator(
             moduleController.isHostPackageInstalled(module.packageName)
         }
         if (installedOnHost) {
-            return "已导入模块 ${module.name}（宿主机已安装，建议优先使用宿主机直连）"
+            return "已导入模块 ${module.name}（本机已安装，建议优先使用本机直连）"
         }
         val deployed = withContext(dispatchers.io) {
             val installed = appController.installFromApkPath(module.apkPath, VirtualApp.DEFAULT_USER_ID)
@@ -132,9 +132,9 @@ internal class ModulesCompatCoordinator(
         }
         AppResult.Success(
             if (hadSandboxCopy) {
-                "已切回宿主机直连并清理「${module.name}」的沙盒副本"
+                "已切回本机直连并清理「${module.name}」的沙盒副本"
             } else {
-                "已为「${module.name}」切回宿主机直连"
+                "已为「${module.name}」切回本机直连"
             },
         )
     }

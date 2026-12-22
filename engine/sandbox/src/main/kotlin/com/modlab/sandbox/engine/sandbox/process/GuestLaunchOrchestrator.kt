@@ -298,7 +298,7 @@ internal class GuestLaunchOrchestrator(
         )
     }
 
-    private suspend fun terminateStaleCachedSlotIfNeeded(packageName: String, allocation: SlotAllocation) {
+    internal suspend fun terminateStaleCachedSlotIfNeeded(packageName: String, allocation: SlotAllocation) {
         if (!allocation.reused && processLauncher.isSlotProcessAlive(allocation.slotIndex, pid = null)) {
             logger.w(
                 TAG,

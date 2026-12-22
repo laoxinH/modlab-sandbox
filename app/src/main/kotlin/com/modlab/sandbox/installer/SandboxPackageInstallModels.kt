@@ -52,11 +52,31 @@ data class SandboxInstallRequest(
 sealed interface SandboxInstallUiState {
     data object Loading : SandboxInstallUiState
 
-    data class ReadyToConfirm(val preview: SandboxApkPreview) : SandboxInstallUiState
+    data class ReadyToConfirm(
+        val preview: SandboxApkPreview,
+        val targetInstanceLabel: String = formatInstallTargetLabel(preview.userId, preview.installedDisplayAlias),
+        val siblingInstances: List<VirtualApp> = emptyList(),
+        val syncSiblingInstances: Boolean = false,
+    ) : SandboxInstallUiState
 
-    data class Installing(val preview: SandboxApkPreview) : SandboxInstallUiState
+    data class Installing(
+        val preview: SandboxApkPreview,
+        val targetInstanceLabel: String = formatInstallTargetLabel(preview.userId, preview.installedDisplayAlias),
+        val totalTargetCount: Int = 1,
+    ) : SandboxInstallUiState
 
-    data class Completed(val app: VirtualApp, val wasUpdate: Boolean) : SandboxInstallUiState
+    data class Completed(val app: VirtualApp, val wasUpdate: Boolean, val updatedSiblingCount: Int = 0) :
+        SandboxInstallUiState
 
     data class Failed(val error: ModLabError) : SandboxInstallUiState
+}
+
+internal fun formatInstallTargetLabel(userId: Int, displayAlias: String?): String {
+    val alias = displayAlias?.trim()?.takeIf { it.isNotEmpty() }
+    return when {
+        userId <= VirtualApp.DEFAULT_USER_ID && alias != null -> "$alias（主应用 · u0）"
+        userId <= VirtualApp.DEFAULT_USER_ID -> "主应用 (u0)"
+        alias != null -> "$alias（分身 $userId · u$userId）"
+        else -> "分身 $userId (u$userId)"
+    }
 }

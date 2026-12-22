@@ -7,6 +7,7 @@ import com.modlab.sandbox.core.common.reflection.HiddenApiReflector
 import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.core.error.EngineError
 import com.modlab.sandbox.core.error.runCatchingResult
+import dalvik.system.BaseDexClassLoader
 import dalvik.system.PathClassLoader
 import java.io.File
 
@@ -31,6 +32,7 @@ class AndroidGuestFrameworkBridge(private val reflector: HiddenApiReflector = Hi
         },
     ) {
         val activityThread = resolveCurrentActivityThread()
+        ensureHasCodeFlag(applicationInfo)
         val compatInfoClass = loadClassOrThrow(COMPAT_INFO_CLASS)
         val defaultCompat = readFieldOrThrow(compatInfoClass, "DEFAULT_COMPATIBILITY_INFO", null)
         val method = resolveMethodOrThrow(
@@ -39,7 +41,7 @@ class AndroidGuestFrameworkBridge(private val reflector: HiddenApiReflector = Hi
             ApplicationInfo::class.java,
             compatInfoClass,
         )
-        invokeOrThrow(method, activityThread, applicationInfo, defaultCompat)
+        invokeOrThrow(method, activityThread, applicationInfo, defaultCompat)?.also(::ensureIncludeCodeEnabled)
     }
 
     override fun resolveLoadedApkClassLoader(loadedApk: Any, nativeLibDir: String): AppResult<ClassLoader?> =
@@ -63,6 +65,10 @@ class AndroidGuestFrameworkBridge(private val reflector: HiddenApiReflector = Hi
             val appInfo = appInfoField?.let {
                 (reflector.getFieldValue(it, loadedApk) as? AppResult.Success)?.data as? ApplicationInfo
             }
+            if (appInfo != null) {
+                ensureHasCodeFlag(appInfo)
+            }
+            ensureIncludeCodeEnabled(loadedApk)
             val originalNativeLibDir = appInfo?.nativeLibraryDir
             if (nativeLibDir.isNotBlank()) {
                 val libDirField = reflector.findField(loadedApk.javaClass, "mLibDir")
@@ -84,6 +90,51 @@ class AndroidGuestFrameworkBridge(private val reflector: HiddenApiReflector = Hi
                 }
             }
         }
+
+    override fun hasLoadedDexCode(classLoader: ClassLoader): Boolean =
+        hasLoadedDexCodeInChain(classLoader) { loader -> loader is BaseDexClassLoader }
+
+    internal fun hasLoadedDexCodeInChain(classLoader: ClassLoader, isDexLoader: (ClassLoader) -> Boolean): Boolean {
+        var current: ClassLoader? = classLoader
+        var foundDexLoader = false
+        var hasCode = false
+        while (current != null && isDexLoader(current)) {
+            foundDexLoader = true
+            if (hasNonEmptyDexElements(current)) {
+                hasCode = true
+                break
+            }
+            current = current.parent
+        }
+        return !foundDexLoader || hasCode
+    }
+
+    internal fun hasNonEmptyDexElements(classLoader: Any): Boolean {
+        val pathListField = (reflector.findField(classLoader.javaClass, "pathList") as? AppResult.Success)?.data
+        val dexElements = pathListField?.let { field ->
+            val pathList = (reflector.getFieldValue(field, classLoader) as? AppResult.Success)?.data
+                ?: return false
+            val elementsField = (reflector.findField(pathList.javaClass, "dexElements") as? AppResult.Success)?.data
+            elementsField?.let {
+                (reflector.getFieldValue(it, pathList) as? AppResult.Success)?.data as? Array<*>
+            }
+        }
+        return dexElements?.isNotEmpty() ?: true
+    }
+
+    private fun ensureHasCodeFlag(applicationInfo: ApplicationInfo) {
+        if (!applicationInfo.sourceDir.isNullOrBlank() || !applicationInfo.className.isNullOrBlank()) {
+            applicationInfo.flags = applicationInfo.flags or ApplicationInfo.FLAG_HAS_CODE
+        }
+    }
+
+    internal fun ensureIncludeCodeEnabled(loadedApk: Any) {
+        val field = (reflector.findField(loadedApk.javaClass, "mIncludeCode") as? AppResult.Success)?.data ?: return
+        val current = (reflector.getFieldValue(field, loadedApk) as? AppResult.Success)?.data as? Boolean
+        if (current == false) {
+            reflector.setFieldValue(field, loadedApk, true)
+        }
+    }
 
     override fun readLoadedApkAppComponentFactory(loadedApk: Any): AppComponentFactory? {
         val methodRes = reflector.findMethod(loadedApk.javaClass, "getAppFactory")
