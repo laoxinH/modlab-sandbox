@@ -308,6 +308,9 @@ class ActivityThreadStateBinder(
 
     fun currentInitialApplication(): Application? = adapter.readActivityThreadInitialApplication()
 
+    fun restoreInitialApplication(application: Application?): AppResult<Unit> =
+        if (application == null) AppResult.Success(Unit) else adapter.bindActivityThreadApplication(application)
+
     fun bindApplicationState(loadedApk: Any?, application: Application, guestContext: Context): AppResult<Unit> {
         if (loadedApk != null) {
             val loadedAppResult = adapter.bindLoadedApkApplication(loadedApk, application)

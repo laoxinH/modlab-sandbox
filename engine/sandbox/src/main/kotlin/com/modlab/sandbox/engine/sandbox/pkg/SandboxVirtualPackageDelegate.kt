@@ -217,7 +217,10 @@ class SandboxVirtualPackageDelegate(
             targetSdkVersion = record.targetSdkVersion
             minSdkVersion = record.minSdkVersion
             theme = record.theme
-            flags = record.flags
+            val hasCode = !record.applicationClassName.isNullOrBlank() ||
+                record.components.isNotEmpty() ||
+                record.baseApkPath.isNotBlank()
+            flags = if (hasCode) record.flags or ApplicationInfo.FLAG_HAS_CODE else record.flags
             icon = record.icon
             labelRes = record.labelRes
             metaData = if (includeMetaData) record.metaData.toAndroidBundle() else null

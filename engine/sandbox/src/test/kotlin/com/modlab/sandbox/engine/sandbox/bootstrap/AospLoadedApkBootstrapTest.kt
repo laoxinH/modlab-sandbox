@@ -149,6 +149,105 @@ class AospLoadedApkBootstrapTest {
         assertEquals("com.example.aosp", env.packageRecord.packageName)
     }
 
+    @Test
+    fun `DefaultGuestEnvironmentBuilder sets FLAG_HAS_CODE and falls back on empty dexElements`() {
+        val store = VirtualPackageStore()
+        val resolver = VirtualComponentResolver(store)
+        val hostContext = mockk<Context>(relaxed = true) {
+            every { packageName } returns "com.modlab.sandbox"
+            every { classLoader } returns javaClass.classLoader
+        }
+        val fakeLoadedApk = Any()
+        val emptyAospLoader = object : ClassLoader(javaClass.classLoader) {}
+        val fallbackLoader = object : ClassLoader(javaClass.classLoader) {}
+        var capturedAppFlags = 0
+        var capturedFallbackDexPath = ""
+
+        val bridge = object : GuestFrameworkBridge {
+            override fun createClassLoader(dexPath: String, nativeLibDir: String, parent: ClassLoader): ClassLoader {
+                capturedFallbackDexPath = dexPath
+                return fallbackLoader
+            }
+
+            override fun createLoadedApk(applicationInfo: ApplicationInfo, classLoader: ClassLoader): AppResult<Any?> =
+                AppResult.Success(fakeLoadedApk)
+
+            override fun createRawLoadedApk(applicationInfo: ApplicationInfo): AppResult<Any?> {
+                capturedAppFlags = applicationInfo.flags
+                return AppResult.Success(fakeLoadedApk)
+            }
+
+            override fun resolveLoadedApkClassLoader(loadedApk: Any, nativeLibDir: String): AppResult<ClassLoader?> =
+                AppResult.Success(emptyAospLoader)
+
+            override fun hasLoadedDexCode(classLoader: ClassLoader): Boolean = classLoader !== emptyAospLoader
+
+            override fun createIsolatedContext(loadedApk: Any?, hostContext: Context): AppResult<Context> =
+                AppResult.Success(hostContext)
+        }
+        val adapter = mockk<ActivityThreadBindingAdapter>(relaxed = true) {
+            every { clearActivityThreadInitialApplication() } returns AppResult.Success(Unit)
+            every { clearActivityThreadAllApplications() } returns AppResult.Success(Unit)
+            every { registerLoadedApkInPackages(any(), any()) } returns AppResult.Success(Unit)
+            every { updateBoundApplication(any(), any(), any()) } returns AppResult.Success(Unit)
+            every { updateLoadedApkFields(any(), any(), any()) } returns AppResult.Success(Unit)
+        }
+        val builder = DefaultGuestEnvironmentBuilder(
+            hostContext = hostContext,
+            packageStore = store,
+            componentResolver = resolver,
+            frameworkBridge = bridge,
+            stateBinder = ActivityThreadStateBinder(adapter),
+            sharedLibraryJarProvider = { listOf("/system/framework/org.apache.http.legacy.jar") },
+        )
+
+        val result = builder.buildEnvironment(sampleRequest())
+
+        assertTrue(result is AppResult.Success)
+        val env = (result as AppResult.Success).data
+        assertTrue((capturedAppFlags and ApplicationInfo.FLAG_HAS_CODE) != 0)
+        assertSame(fallbackLoader, env.classLoader)
+        assertTrue(capturedFallbackDexPath.contains("base.apk"))
+    }
+
+    @Test
+    fun `AndroidGuestFrameworkBridge repairs mIncludeCode false and detects empty dexElements`() {
+        val bridge = AndroidGuestFrameworkBridge()
+
+        class FakeLoadedApk {
+            @JvmField
+            var mIncludeCode: Boolean = false
+        }
+
+        class FakeDexPathList(@JvmField val dexElements: Array<Any>)
+
+        class FakeDexClassLoader(@JvmField val pathList: FakeDexPathList)
+
+        val loadedApk = FakeLoadedApk()
+        bridge.ensureIncludeCodeEnabled(loadedApk)
+        assertTrue(loadedApk.mIncludeCode)
+
+        val emptyLoader = FakeDexClassLoader(FakeDexPathList(emptyArray()))
+        val populatedLoader = FakeDexClassLoader(FakeDexPathList(arrayOf(Any())))
+        assertFalse(bridge.hasNonEmptyDexElements(emptyLoader))
+        assertTrue(bridge.hasNonEmptyDexElements(populatedLoader))
+
+        val parentWithDex = object : ClassLoader(null) {
+            @JvmField
+            val pathList = FakeDexPathList(arrayOf(Any()))
+        }
+        val delegatingChild = object : ClassLoader(parentWithDex) {
+            @JvmField
+            val pathList = FakeDexPathList(emptyArray())
+        }
+        val emptyChainChild = object : ClassLoader(null) {
+            @JvmField
+            val pathList = FakeDexPathList(emptyArray())
+        }
+        assertTrue(bridge.hasLoadedDexCodeInChain(delegatingChild) { it === delegatingChild || it === parentWithDex })
+        assertFalse(bridge.hasLoadedDexCodeInChain(emptyChainChild) { it === emptyChainChild })
+    }
+
     private fun sampleRequest(): GuestBootstrapRequest = GuestBootstrapRequest(
         slotIndex = 0,
         sandboxRoot = tempDir.absolutePath,
