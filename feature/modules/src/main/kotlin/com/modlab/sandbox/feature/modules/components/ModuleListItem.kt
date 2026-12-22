@@ -51,6 +51,7 @@ fun ModuleListItem(
     onOpenLogs: () -> Unit = {},
     onOpenSettings: () -> Unit = {},
     onImportToSandbox: () -> Unit = {},
+    onRemoveFromSandbox: () -> Unit = {},
 ) {
     val shapes = ListItemDefaults.segmentedShapes(index = index, count = count)
     Surface(
@@ -79,16 +80,18 @@ fun ModuleListItem(
             )
             ModuleActionBar(
                 hasSettingsEntry = !module.settingsActivityClassName.isNullOrBlank(),
-                canImportToSandbox = !isInstalledInSandbox && (
-                    module.source == ModuleSource.HOST_INSTALLED ||
+                canImportToSandbox = !isInstalledInSandbox &&
+                    module.source == ModuleSource.LOCAL_IMPORTED && (
                         !module.settingsActivityClassName.isNullOrBlank() ||
-                        module.hasXposedServiceProvider
-                    ),
+                            module.hasXposedServiceProvider
+                        ),
+                canRemoveFromSandbox = isInstalledInSandbox,
                 isBusy = isBusy,
                 onOpenScopes = onOpenScopes,
                 onOpenSettings = onOpenSettings,
                 onOpenLogs = onOpenLogs,
                 onImportToSandbox = onImportToSandbox,
+                onRemoveFromSandbox = onRemoveFromSandbox,
             )
         }
     }
@@ -164,7 +167,10 @@ private fun ModuleMetadataRow(module: XposedModule, isInstalledInSandbox: Boolea
                 MaterialTheme.colorScheme.onSurfaceVariant
             },
         )
-        if (module.hasXposedServiceProvider && !isInstalledInSandbox) {
+        if (module.source == ModuleSource.LOCAL_IMPORTED &&
+            module.hasXposedServiceProvider &&
+            !isInstalledInSandbox
+        ) {
             MetadataPill(
                 text = "需导入沙盒激活配置",
                 containerColor = MaterialTheme.colorScheme.tertiaryContainer,
@@ -177,6 +183,12 @@ private fun ModuleMetadataRow(module: XposedModule, isInstalledInSandbox: Boolea
 @Composable
 private fun resolveSourceBadgeStyle(source: ModuleSource, isInstalledInSandbox: Boolean): Triple<String, Color, Color> =
     when {
+        source == ModuleSource.HOST_INSTALLED && isInstalledInSandbox -> Triple(
+            "宿主机 · 含沙盒副本",
+            MaterialTheme.colorScheme.tertiaryContainer,
+            MaterialTheme.colorScheme.onTertiaryContainer,
+        )
+
         isInstalledInSandbox -> Triple(
             "沙盒内",
             MaterialTheme.colorScheme.primaryContainer,
@@ -217,16 +229,19 @@ private fun MetadataPill(text: String, containerColor: Color, contentColor: Colo
     }
 }
 
+@Suppress("LongParameterList")
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ModuleActionBar(
     hasSettingsEntry: Boolean,
     canImportToSandbox: Boolean,
+    canRemoveFromSandbox: Boolean,
     isBusy: Boolean,
     onOpenScopes: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenLogs: () -> Unit,
     onImportToSandbox: () -> Unit,
+    onRemoveFromSandbox: () -> Unit,
 ) {
     FlowRow(
         modifier = Modifier.fillMaxWidth(),
@@ -260,6 +275,14 @@ private fun ModuleActionBar(
                 enabled = !isBusy,
                 emphasized = true,
                 onClick = onImportToSandbox,
+            )
+        }
+        if (canRemoveFromSandbox) {
+            ModuleActionChip(
+                label = "移除沙盒副本",
+                icon = ModLabIcons.Delete,
+                enabled = !isBusy,
+                onClick = onRemoveFromSandbox,
             )
         }
     }

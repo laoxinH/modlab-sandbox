@@ -413,6 +413,64 @@ class ModulesViewModelTest {
             assertTrue("com.modlab.sample.xposedmodule" in viewModel.uiState.value.sandboxInstalledPackages)
             assertNotNull(viewModel.uiState.value.findSandboxApp("com.modlab.sample.xposedmodule"))
         }
+
+    @Test
+    fun `skips auto sandbox install when imported module is already installed on host`() = runTest(testDispatcher) {
+        val moduleController = FakeXposedModuleController(
+            installedHostPackages = setOf("com.example.host.module"),
+            moduleImporter = { path ->
+                TestFixtures.xposedModule(
+                    packageName = "com.example.host.module",
+                    name = "Host Module",
+                    source = ModuleSource.LOCAL_IMPORTED,
+                ).copy(
+                    apkPath = path,
+                    settingsActivityClassName = "com.example.host.module.SettingsActivity",
+                    hasXposedServiceProvider = true,
+                )
+            },
+        )
+        val appController = FakeSandboxAppController()
+        val viewModel =
+            ModulesViewModel(moduleController, appController, FakeScopeRepository(moduleController), dispatchers)
+        advanceUntilIdle()
+
+        viewModel.onEvent(ModulesUiEvent.ImportLocalModulePath("/sandbox/modules/hostmod/base.apk"))
+        advanceUntilIdle()
+
+        assertFalse("com.example.host.module" in viewModel.uiState.value.sandboxInstalledPackages)
+    }
+
+    @Test
+    fun `scope editor target list excludes known Xposed module packages and removeFromSandbox uninstalls copy`() =
+        runTest(testDispatcher) {
+            val hostMod = TestFixtures.xposedModule(
+                "com.example.mod.manager",
+                "Module Manager",
+                source = ModuleSource.HOST_INSTALLED,
+            )
+            val guestApp = TestFixtures.virtualApp("com.example.guest", "Guest App", userId = 0)
+            val staleModuleClone = TestFixtures.virtualApp("com.example.mod.manager", "Module Manager", userId = 0)
+            val moduleController = FakeXposedModuleController(initialModules = listOf(hostMod))
+            val appController = FakeSandboxAppController(initialApps = listOf(guestApp, staleModuleClone))
+            val viewModel =
+                ModulesViewModel(moduleController, appController, FakeScopeRepository(moduleController), dispatchers)
+            advanceUntilIdle()
+
+            assertEquals(listOf("com.example.guest"), viewModel.uiState.value.scopeTargetApps.map { it.packageName })
+
+            viewModel.onEvent(ModulesUiEvent.OpenScopeEditor(hostMod))
+            advanceUntilIdle()
+            viewModel.onEvent(ModulesUiEvent.SelectAllScopeTargets)
+            assertEquals(
+                setOf(ScopeTargetKey("com.example.guest", 0)),
+                viewModel.uiState.value.scopeEditor!!.selectedTargets,
+            )
+
+            viewModel.onEvent(ModulesUiEvent.RemoveModuleFromSandbox(hostMod))
+            advanceUntilIdle()
+            assertFalse("com.example.mod.manager" in viewModel.uiState.value.sandboxInstalledPackages)
+        }
 }
 
 private class FakeScopeRepository(private val controller: FakeXposedModuleController) : XposedModuleRepository {

@@ -104,6 +104,12 @@ data class ModulesUiState(
     val sandboxInstalledPackages: Set<String>
         get() = installedApps.mapTo(linkedSetOf()) { it.packageName }
 
+    val knownModulePackages: Set<String>
+        get() = modules.mapTo(linkedSetOf()) { it.packageName }
+
+    val scopeTargetApps: List<VirtualApp>
+        get() = installedApps.filterNot { it.packageName in knownModulePackages }
+
     fun findSandboxApp(packageName: String): VirtualApp? =
         installedApps.firstOrNull { it.packageName == packageName && it.userId == VirtualApp.DEFAULT_USER_ID }
             ?: installedApps.firstOrNull { it.packageName == packageName }
@@ -130,6 +136,8 @@ sealed interface ModulesUiEvent {
     data class ToggleModuleEnabled(val packageName: String, val enabled: Boolean) : ModulesUiEvent
 
     data class ImportModuleToSandbox(val module: XposedModule) : ModulesUiEvent
+
+    data class RemoveModuleFromSandbox(val module: XposedModule) : ModulesUiEvent
 
     data class SelectSourceFilter(val filter: ModuleSourceFilter) : ModulesUiEvent
 

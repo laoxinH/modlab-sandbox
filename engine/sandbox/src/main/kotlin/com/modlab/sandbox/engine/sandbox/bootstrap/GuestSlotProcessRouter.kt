@@ -165,15 +165,19 @@ internal class GuestSlotProcessRouter(
             authority = normalizedAuthority,
             userId = request.packageRecord.userId,
         )
-        return if (localComponent != null) {
-            val targetSlot = resolveTargetSlot(
-                targetPackageName = localComponent.packageName,
-                targetProcessName = localComponent.processName,
-                userId = request.packageRecord.userId,
-            )
-            registerResolvedStub(normalizedAuthority, targetSlot)
-        } else {
-            resolveCrossAppVirtualProvider(normalizedAuthority)
+        return when {
+            localComponent == null -> resolveCrossAppVirtualProvider(normalizedAuthority)
+
+            isPassThroughHostModule(localComponent.packageName) -> null
+
+            else -> {
+                val targetSlot = resolveTargetSlot(
+                    targetPackageName = localComponent.packageName,
+                    targetProcessName = localComponent.processName,
+                    userId = request.packageRecord.userId,
+                )
+                registerResolvedStub(normalizedAuthority, targetSlot)
+            }
         }
     }
 
@@ -211,7 +215,7 @@ internal class GuestSlotProcessRouter(
     }
 
     private fun isKnownSystemAuthority(authority: String): Boolean =
-        authority in SYSTEM_AUTHORITIES || SYSTEM_AUTHORITY_PREFIXES.any { authority.startsWith(it) }
+        GuestSlotRoutingRules.isKnownSystemAuthority(authority)
 
     internal fun rewriteProviderCallArgs(
         methodName: String,
@@ -316,8 +320,14 @@ internal class GuestSlotProcessRouter(
         return null
     }
 
+    internal fun isPassThroughHostModule(targetPackageName: String?): Boolean {
+        val pkg = targetPackageName?.takeIf { it.isNotBlank() } ?: return false
+        return pkg != request.packageRecord.packageName && pkg in request.hostInstalledModulePackages
+    }
+
     internal fun isSiblingVirtualBroadcastTarget(targetPackageName: String?): Boolean {
         val targetPkg = targetPackageName?.takeIf { it.isNotBlank() } ?: return false
+        if (isPassThroughHostModule(targetPkg)) return false
         return targetPkg == request.packageRecord.packageName ||
             targetPkg in request.sandboxPackageNames ||
             packageStore.contains(targetPkg, request.packageRecord.userId)
@@ -340,43 +350,48 @@ internal class GuestSlotProcessRouter(
         val userId = request.packageRecord.userId
         val component = intent.component
         return if (component != null) {
-            val guestPkg = request.packageRecord.packageName
-            val resolvedPkg = when {
-                packageStore.contains(component.packageName, userId) -> component.packageName
-
-                component.packageName == request.hostPackageName &&
-                    (
-                        !component.className.startsWith("${request.hostPackageName}.") ||
-                            componentResolver.resolveComponent(guestPkg, component.className, kind, userId) != null
-                        ) -> guestPkg
-
-                else -> null
-            }
-            resolvedPkg?.let { pkg ->
-                val record = componentResolver.resolveComponent(pkg, component.className, kind, userId)
-                ResolvedVirtualTarget(
-                    packageName = pkg,
-                    className = component.className,
-                    processName = record?.processName ?: pkg,
-                    isTranslucent = record?.isTranslucent == true,
-                    screenOrientation = record?.screenOrientation
-                        ?: VirtualComponentRecord.SCREEN_ORIENTATION_UNSPECIFIED,
-                    flags = record?.flags ?: 0,
-                )
-            }
+            resolveExplicitVirtualTarget(component, kind, userId)
         } else {
-            resolveImplicitComponent(intent, kind, userId)?.let { matched ->
-                ResolvedVirtualTarget(
-                    packageName = matched.packageName,
-                    className = matched.className,
-                    processName = matched.processName,
-                    isTranslucent = matched.isTranslucent,
-                    screenOrientation = matched.screenOrientation,
-                    flags = matched.flags,
-                )
-            }
+            resolveImplicitComponent(intent, kind, userId)?.let(::toResolvedTarget)
         }
     }
+
+    private fun resolveExplicitVirtualTarget(
+        component: android.content.ComponentName,
+        kind: VirtualComponentKind,
+        userId: Int,
+    ): ResolvedVirtualTarget? {
+        val guestPkg = request.packageRecord.packageName
+        val isHostAlias = component.packageName == request.hostPackageName &&
+            (
+                !component.className.startsWith("${request.hostPackageName}.") ||
+                    componentResolver.resolveComponent(guestPkg, component.className, kind, userId) != null
+                )
+        val resolvedPkg = when {
+            isPassThroughHostModule(component.packageName) -> null
+            packageStore.contains(component.packageName, userId) -> component.packageName
+            isHostAlias -> guestPkg
+            else -> null
+        } ?: return null
+        val record = componentResolver.resolveComponent(resolvedPkg, component.className, kind, userId)
+        return ResolvedVirtualTarget(
+            packageName = resolvedPkg,
+            className = component.className,
+            processName = record?.processName ?: resolvedPkg,
+            isTranslucent = record?.isTranslucent == true,
+            screenOrientation = record?.screenOrientation ?: VirtualComponentRecord.SCREEN_ORIENTATION_UNSPECIFIED,
+            flags = record?.flags ?: 0,
+        )
+    }
+
+    private fun toResolvedTarget(matched: VirtualComponentRecord): ResolvedVirtualTarget = ResolvedVirtualTarget(
+        packageName = matched.packageName,
+        className = matched.className,
+        processName = matched.processName,
+        isTranslucent = matched.isTranslucent,
+        screenOrientation = matched.screenOrientation,
+        flags = matched.flags,
+    )
 
     private fun resolveImplicitComponent(
         intent: Intent,
@@ -393,18 +408,11 @@ internal class GuestSlotProcessRouter(
             mimeType = intent.type,
             authority = intent.data?.host,
         )
-        return componentResolver.resolveByQuery(query, kind, userId).firstOrNull()
+        return componentResolver.resolveByQuery(query, kind, userId)
+            .firstOrNull { !isPassThroughHostModule(it.packageName) }
     }
 
-    internal fun isExternalSystemIntent(intent: Intent): Boolean {
-        val action = intent.action
-        return when {
-            intent.component != null || !intent.`package`.isNullOrBlank() -> false
-            action == null -> true
-            action in EXTERNAL_SYSTEM_ACTIONS -> true
-            else -> action == Intent.ACTION_VIEW && intent.scheme in WEB_SCHEMES
-        }
-    }
+    internal fun isExternalSystemIntent(intent: Intent): Boolean = GuestSlotRoutingRules.isExternalSystemIntent(intent)
 
     private data class SlotRouteKey(val packageName: String, val processName: String, val userId: Int)
 
@@ -419,26 +427,5 @@ internal class GuestSlotProcessRouter(
 
     companion object {
         private const val TAG = "GuestSlotRouter"
-        private val SYSTEM_AUTHORITIES = setOf(
-            "settings",
-            "media",
-            "downloads",
-            "contacts",
-            "call_log",
-            "user_dictionary",
-            "com.android.contacts",
-            "com.android.calendar",
-        )
-        private val SYSTEM_AUTHORITY_PREFIXES = listOf("android.", "com.android.", "com.google.android.")
-        private val EXTERNAL_SYSTEM_ACTIONS = setOf(
-            Intent.ACTION_GET_CONTENT,
-            Intent.ACTION_OPEN_DOCUMENT,
-            Intent.ACTION_CREATE_DOCUMENT,
-            Intent.ACTION_OPEN_DOCUMENT_TREE,
-            Intent.ACTION_PICK,
-            Intent.ACTION_CHOOSER,
-            "android.provider.action.PICK_IMAGES",
-        )
-        private val WEB_SCHEMES = setOf("http", "https")
     }
 }

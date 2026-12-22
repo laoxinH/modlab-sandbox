@@ -26,6 +26,7 @@ internal class SandboxVirtualProviderResolverHost(
         processName: String,
         userId: Int,
     ) -> AppResult<ComponentSlotResolutionPayload>,
+    private val isHostInstalledXposedModule: suspend (String) -> Boolean = { false },
     private val logger: ModLabLogger = NoOpModLabLogger,
     private val json: Json = Json { ignoreUnknownKeys = true },
 ) {
@@ -37,11 +38,16 @@ internal class SandboxVirtualProviderResolverHost(
 
     suspend fun resolveProviderAuthority(authority: String, userId: Int): AppResult<ComponentSlotResolutionPayload> {
         val cleanAuthority = authority.trim()
-        if (cleanAuthority.isBlank()) {
+        val provider = cleanAuthority.takeIf { it.isNotBlank() }?.let { findProviderComponent(it, userId) }
+            ?: return AppResult.Failure(notFoundError(cleanAuthority))
+        if (isHostInstalledXposedModule(provider.packageName)) {
+            logger.i(
+                TAG,
+                "Passing through ContentProvider authority owned by host-installed Xposed module",
+                mapOf("authority" to cleanAuthority, "ownerPackage" to provider.packageName),
+            )
             return AppResult.Failure(notFoundError(cleanAuthority))
         }
-        val provider = findProviderComponent(cleanAuthority, userId)
-            ?: return AppResult.Failure(notFoundError(cleanAuthority))
 
         val targetProcess = ProcessSlotPool.normalizeProcessName(provider.packageName, provider.processName)
         logger.i(
@@ -57,11 +63,15 @@ internal class SandboxVirtualProviderResolverHost(
         return resolveComponentSlot(provider.packageName, targetProcess, userId)
     }
 
-    suspend fun fetchVirtualPackageJson(packageName: String, userId: Int): AppResult<String> =
-        when (val resolved = resolveOrHydratePackage(packageName, userId)) {
+    suspend fun fetchVirtualPackageJson(packageName: String, userId: Int): AppResult<String> {
+        if (isHostInstalledXposedModule(packageName)) {
+            return AppResult.Failure(notFoundError(packageName))
+        }
+        return when (val resolved = resolveOrHydratePackage(packageName, userId)) {
             is AppResult.Failure -> resolved
             is AppResult.Success -> AppResult.Success(json.encodeToString(resolved.data.toDto()))
         }
+    }
 
     private suspend fun findProviderComponent(authority: String, userId: Int) =
         componentResolver.resolveProviderByAuthority(authority, userId) ?: run {
@@ -72,7 +82,7 @@ internal class SandboxVirtualProviderResolverHost(
     private suspend fun hydrateMissingPackages(userId: Int) {
         val persistedPackages = runCatching { listPersistedPackagesForUser(userId) }.getOrDefault(emptyList())
         for (pkg in persistedPackages) {
-            if (!packageStore.contains(pkg, userId)) {
+            if (!packageStore.contains(pkg, userId) && !isHostInstalledXposedModule(pkg)) {
                 resolveOrHydratePackage(pkg, userId)
             }
         }

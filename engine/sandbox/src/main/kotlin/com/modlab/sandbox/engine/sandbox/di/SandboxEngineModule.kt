@@ -24,6 +24,7 @@ import com.modlab.sandbox.engine.sandbox.diagnostics.ModLabEngineDiagnosticsProv
 import com.modlab.sandbox.engine.sandbox.diagnostics.PageAlignmentProbe
 import com.modlab.sandbox.engine.sandbox.ipc.GuestControlChannel
 import com.modlab.sandbox.engine.sandbox.ipc.GuestXposedLogForwarder
+import com.modlab.sandbox.engine.sandbox.ipc.HostXposedServiceHandshakeClient
 import com.modlab.sandbox.engine.sandbox.path.SandboxPathLayout
 import com.modlab.sandbox.engine.sandbox.pkg.AndroidApkPackageParser
 import com.modlab.sandbox.engine.sandbox.pkg.AndroidHostPackageSource
@@ -57,6 +58,7 @@ import javax.inject.Singleton
  */
 @Module
 @InstallIn(SingletonComponent::class)
+@Suppress("TooManyFunctions")
 object SandboxEngineModule {
     @Provides
     @Singleton
@@ -125,6 +127,13 @@ object SandboxEngineModule {
         logger = logger,
         onSlotManuallyStopped = crashLoopBreaker::reset,
     )
+
+    @Provides
+    @Singleton
+    fun provideHostXposedServiceHandshakeClient(
+        @ApplicationContext context: Context,
+        logger: ModLabLogger,
+    ): HostXposedServiceHandshakeClient = HostXposedServiceHandshakeClient(context = context, logger = logger)
 
     @Provides
     @Singleton

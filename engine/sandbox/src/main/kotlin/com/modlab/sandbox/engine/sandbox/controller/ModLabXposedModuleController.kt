@@ -10,6 +10,7 @@ import com.modlab.sandbox.core.error.runCatchingResult
 import com.modlab.sandbox.core.model.ModuleScope
 import com.modlab.sandbox.core.model.XposedModule
 import com.modlab.sandbox.engine.api.XposedModuleController
+import com.modlab.sandbox.engine.sandbox.ipc.HostXposedServiceHandshakeClient
 import com.modlab.sandbox.engine.sandbox.path.SandboxPathLayout
 import com.modlab.sandbox.engine.sandbox.persistence.SandboxPersistenceAdapter
 import com.modlab.sandbox.engine.sandbox.pkg.ApkPackageParser
@@ -36,6 +37,7 @@ class ModLabXposedModuleController @Inject constructor(
     private val apkPackageParser: ApkPackageParser,
     private val dispatchers: DispatcherProvider = DefaultDispatcherProvider,
     private val logger: ModLabLogger = NoOpModLabLogger,
+    private val hostHandshakeClient: HostXposedServiceHandshakeClient? = null,
 ) : XposedModuleController {
     override fun observeModules(): Flow<List<XposedModule>> = persistence.observeModules().map { result ->
         when (result) {
@@ -129,6 +131,15 @@ class ModLabXposedModuleController @Inject constructor(
             if (validationError != null) return@withContext AppResult.Failure(validationError)
             persistence.replaceAllScopesForModule(modulePackageName, scopes)
         }
+
+    override suspend fun deliverHostXposedServiceBinder(modulePackageName: String): AppResult<Boolean> =
+        withContext(dispatchers.io) {
+            hostHandshakeClient?.deliverBinderToHostModule(modulePackageName) ?: AppResult.Success(false)
+        }
+
+    override suspend fun isHostPackageInstalled(packageName: String): Boolean = withContext(dispatchers.io) {
+        hostHandshakeClient?.isHostPackageInstalled(packageName) == true
+    }
 
     private suspend fun stageAndPersistModule(
         sourceFile: File,

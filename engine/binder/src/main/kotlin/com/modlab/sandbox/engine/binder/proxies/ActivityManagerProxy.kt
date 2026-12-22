@@ -153,7 +153,24 @@ class ActivityManagerProxy(
             RewriteOptions.DEFAULT
         }
         invocation.rewriteArgs(options)
+        if (invocation.method.name == "startService") {
+            return proceedStartServiceSafely(invocation)
+        }
         return invocation.proceed()
+    }
+
+    @Suppress("TooGenericExceptionCaught")
+    private fun proceedStartServiceSafely(invocation: InvocationContext): Any? = try {
+        invocation.proceed()
+    } catch (ex: Throwable) {
+        val bgBlocked = IsolatedServiceBindingSanitizer.unwrapBackgroundStartException(ex) ?: throw ex
+        recordInvocationError(
+            methodName = invocation.method.name,
+            code = BinderErrorCodes.BACKGROUND_SERVICE_BLOCKED,
+            message = "Degraded background startService restriction: ${bgBlocked.message}",
+            cause = bgBlocked,
+        )
+        null
     }
 
     private fun applyIntentDelegate(
@@ -242,7 +259,7 @@ class ActivityManagerProxy(
     private fun findStartServiceRequireForegroundIndex(invocation: InvocationContext): Int {
         if (invocation.method.name != "startService") return -1
         return invocation.method.parameterTypes.indexOfFirst { type ->
-            type == Boolean::class.javaPrimitiveType || type == java.lang.Boolean::class.java
+            type == Boolean::class.javaPrimitiveType || type == Boolean::class.javaObjectType
         }
     }
 

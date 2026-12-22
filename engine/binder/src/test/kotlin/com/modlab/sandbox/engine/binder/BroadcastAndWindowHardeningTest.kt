@@ -1,6 +1,7 @@
 package com.modlab.sandbox.engine.binder
 
 import android.app.ActivityManager
+import android.app.BackgroundServiceStartNotAllowedException
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -246,6 +247,29 @@ class BroadcastAndWindowHardeningTest {
         assertEquals("com.modlab.sandbox:p1", siblingSlotProc.processName)
     }
 
+    @Test
+    fun `ActivityManagerProxy startService gracefully degrades BackgroundServiceStartNotAllowedException`() {
+        val diagnostics = mutableListOf<com.modlab.sandbox.core.error.EngineError.Binder>()
+        val proxy = ActivityManagerProxy(
+            binderContext = BinderContext(
+                hostPackageName = "com.modlab.sandbox",
+                guestPackageName = "com.guest.app",
+                onDiagnostic = { diagnostics.add(it) },
+            ),
+        )
+        val target = object : FakeIActivityManagerStartService {
+            override fun startService(service: Intent, callingPackage: String): Any? =
+                throw BackgroundServiceStartNotAllowedException("Not allowed to start service while in background")
+        }
+        val wrapped =
+            (proxy.createProxyForTarget(target) as AppResult.Success).data as FakeIActivityManagerStartService
+
+        val result = wrapped.startService(mockk<Intent>(relaxed = true), "com.guest.app")
+        assertNull(result)
+        assertEquals(1, diagnostics.size)
+        assertEquals(BinderErrorCodes.BACKGROUND_SERVICE_BLOCKED, diagnostics.single().code)
+    }
+
     private class FakeReceiverDispatcher(var mReceiver: BroadcastReceiver)
 
     private class FakeInnerReceiver(val mDispatcher: WeakReference<FakeReceiverDispatcher>)
@@ -258,5 +282,9 @@ class BroadcastAndWindowHardeningTest {
 
     private interface FakeIActivityManager {
         fun getRunningAppProcesses(): List<ActivityManager.RunningAppProcessInfo>
+    }
+
+    private interface FakeIActivityManagerStartService {
+        fun startService(service: Intent, callingPackage: String): Any?
     }
 }

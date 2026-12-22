@@ -203,6 +203,7 @@ data class GuestLaunchBundle(
     val packageSignature: PackageSignatureDto? = null,
     val hiddenPackageNames: List<String> = emptyList(),
     val activeModulePackages: List<String> = emptyList(),
+    val hostInstalledModulePackages: List<String> = emptyList(),
     val sandboxPackageNames: List<String> = emptyList(),
     val targetProcessName: String = "",
     val appLabel: String = "",

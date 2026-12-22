@@ -40,6 +40,16 @@ data class StealthPolicy(
 
     companion object {
         const val DEFAULT_INSTALLER_PACKAGE = "com.android.vending"
+
+        val DISABLED = StealthPolicy(
+            enabled = false,
+            hideProcMapsAndMountInfo = false,
+            spoofOriginalSignature = false,
+            hideHostAndXposedPackages = false,
+            spoofProcessAndCodePath = false,
+            lazyLoadXposedRuntime = true,
+            interceptRawSyscall = false,
+        )
     }
 }
 
