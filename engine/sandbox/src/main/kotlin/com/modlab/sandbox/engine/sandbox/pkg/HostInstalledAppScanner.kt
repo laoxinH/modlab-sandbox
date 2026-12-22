@@ -8,6 +8,8 @@ import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.core.error.EngineError
 import com.modlab.sandbox.core.error.runCatchingResult
 import com.modlab.sandbox.core.model.HostInstalledApp
+import java.io.File
+import java.util.zip.ZipFile
 
 /**
  * Raw host package descriptor decoupled from Android [PackageManager] for pure JVM unit testing.
@@ -21,6 +23,7 @@ data class RawHostPackage(
     val splitApkPaths: List<String> = emptyList(),
     val isSystemApp: Boolean = false,
     val hasLauncherActivity: Boolean = true,
+    val isXposedModule: Boolean = false,
 )
 
 interface HostPackageSource {
@@ -51,7 +54,9 @@ class AndroidHostPackageSource(private val context: Context) : HostPackageSource
         },
     ) {
         val pm = context.packageManager
-        val flags = PackageManager.PackageInfoFlags.of(0L)
+        val flags = PackageManager.PackageInfoFlags.of(
+            (PackageManager.GET_META_DATA or PackageManager.GET_PROVIDERS).toLong(),
+        )
         pm.getInstalledPackages(flags).mapNotNull { pkgInfo -> toRawHostPackage(pm, pkgInfo) }
     }
 
@@ -67,7 +72,12 @@ class AndroidHostPackageSource(private val context: Context) : HostPackageSource
     ) {
         val pm = context.packageManager
         try {
-            val pkgInfo = pm.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(0L))
+            val pkgInfo = pm.getPackageInfo(
+                packageName,
+                PackageManager.PackageInfoFlags.of(
+                    (PackageManager.GET_META_DATA or PackageManager.GET_PROVIDERS).toLong(),
+                ),
+            )
             toRawHostPackage(pm, pkgInfo)
         } catch (_: PackageManager.NameNotFoundException) {
             null
@@ -92,13 +102,43 @@ class AndroidHostPackageSource(private val context: Context) : HostPackageSource
             splitApkPaths = splitDirs,
             isSystemApp = isSystem,
             hasLauncherActivity = hasLauncher,
+            isXposedModule = detectXposedModule(pkgInfo, appInfo, sourceDir),
         )
     }
+
+    private fun detectXposedModule(pkgInfo: PackageInfo, appInfo: ApplicationInfo, sourceDir: String): Boolean {
+        val metaData = appInfo.metaData
+        if (metaData?.getBoolean(META_XPOSED_MODULE, false) == true ||
+            metaData?.containsKey(META_XPOSED_MIN_VERSION) == true
+        ) {
+            return true
+        }
+        val hasXposedProvider = pkgInfo.providers?.any { provider ->
+            provider.name == XPOSED_PROVIDER_CLASS ||
+                provider.authority?.split(';')?.any { it.endsWith(XPOSED_SERVICE_AUTHORITY_SUFFIX) } == true
+        } == true
+        if (hasXposedProvider) return true
+        return hasXposedArchiveMarker(sourceDir)
+    }
+
+    private fun hasXposedArchiveMarker(sourceDir: String): Boolean = runCatching {
+        val apk = File(sourceDir)
+        if (!apk.isFile || !apk.canRead()) return false
+        ZipFile(apk).use { zip ->
+            zip.getEntry(ENTRY_LIBXPOSED_PROP) != null || zip.getEntry(ENTRY_LEGACY_XPOSED_INIT) != null
+        }
+    }.getOrDefault(false)
 
     companion object {
         const val CODE_HOST_SCAN_FAILED = "ENG_PKG_HOST_SCAN"
         const val CODE_HOST_QUERY_FAILED = "ENG_PKG_HOST_QUERY"
         private const val DEFAULT_VERSION_NAME = "0.0.0"
+        private const val META_XPOSED_MODULE = "xposedmodule"
+        private const val META_XPOSED_MIN_VERSION = "xposedminversion"
+        private const val XPOSED_PROVIDER_CLASS = "io.github.libxposed.service.XposedProvider"
+        private const val XPOSED_SERVICE_AUTHORITY_SUFFIX = ".XposedService"
+        private const val ENTRY_LIBXPOSED_PROP = "META-INF/xposed/module.prop"
+        private const val ENTRY_LEGACY_XPOSED_INIT = "assets/xposed_init"
     }
 }
 
@@ -110,13 +150,15 @@ class HostInstalledAppScanner(private val hostPackageName: String, private val p
         includeSystemApps: Boolean,
         installedSandboxPackages: Set<String>,
         installedSandboxVersionCodes: Map<String, Long> = emptyMap(),
+        excludedPackages: Set<String> = emptySet(),
+        excludeXposedModules: Boolean = true,
     ): AppResult<List<HostInstalledApp>> = when (val result = packageSource.listInstalledPackages()) {
         is AppResult.Failure -> result
 
         is AppResult.Success -> {
             val filtered = result.data
                 .asSequence()
-                .filter { pkg -> isEligibleForPicker(pkg, includeSystemApps) }
+                .filter { pkg -> isEligibleForPicker(pkg, includeSystemApps, excludedPackages, excludeXposedModules) }
                 .map { pkg ->
                     pkg.toDomain(
                         isAlreadyInSandbox = pkg.packageName in installedSandboxPackages,
@@ -163,11 +205,17 @@ class HostInstalledAppScanner(private val hostPackageName: String, private val p
         }
     }
 
-    private fun isEligibleForPicker(pkg: RawHostPackage, includeSystemApps: Boolean): Boolean =
-        pkg.packageName != hostPackageName &&
-            pkg.sourceApkPath.isNotBlank() &&
-            pkg.hasLauncherActivity &&
-            (includeSystemApps || !pkg.isSystemApp)
+    private fun isEligibleForPicker(
+        pkg: RawHostPackage,
+        includeSystemApps: Boolean,
+        excludedPackages: Set<String>,
+        excludeXposedModules: Boolean,
+    ): Boolean = pkg.packageName != hostPackageName &&
+        pkg.packageName !in excludedPackages &&
+        (!excludeXposedModules || !pkg.isXposedModule) &&
+        pkg.sourceApkPath.isNotBlank() &&
+        pkg.hasLauncherActivity &&
+        (includeSystemApps || !pkg.isSystemApp)
 
     private fun RawHostPackage.toDomain(
         isAlreadyInSandbox: Boolean,

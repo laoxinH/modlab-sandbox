@@ -1,19 +1,17 @@
 package com.modlab.sandbox.engine.binder.proxies
 
+import android.app.BackgroundServiceStartNotAllowedException
 import android.content.Intent
 import java.lang.reflect.Method
 
 /**
- * Type-based sanitizer for `IActivityManager.bindServiceInstance` / `bindIsolatedService`.
- *
- * When a guest service declared with `android:isolatedProcess="true"` is routed to a
- * non-isolated virtual stub (`StubService$PN`), Android AMS rejects any non-null `instanceName`
- * with `IllegalArgumentException`. Clearing `instanceName` using parameter-type anchoring
- * keeps virtual service binding working across Android 15–17+ without hardcoding indices.
+ * Type-based sanitizer for `IActivityManager.bindServiceInstance` / `bindIsolatedService` and
+ * safe unwrapping of background `startService` restrictions.
  */
 internal object IsolatedServiceBindingSanitizer {
     private const val ISERVICE_CONNECTION_CLASS = "android.app.IServiceConnection"
     private const val INNER_CONNECTION_MARKER = "ServiceDispatcher\$InnerConnection"
+    private const val MAX_CAUSE_UNWRAP_DEPTH = 6
 
     fun clearInstanceNameForVirtualStub(method: Method, args: Array<Any?>): Boolean {
         val instanceNameIndex = findInstanceNameIndex(method, args)
@@ -24,6 +22,17 @@ internal object IsolatedServiceBindingSanitizer {
         } else {
             false
         }
+    }
+
+    fun unwrapBackgroundStartException(error: Throwable): BackgroundServiceStartNotAllowedException? {
+        var current: Throwable? = error
+        var depth = 0
+        while (current != null && depth < MAX_CAUSE_UNWRAP_DEPTH) {
+            if (current is BackgroundServiceStartNotAllowedException) return current
+            current = current.cause
+            depth++
+        }
+        return null
     }
 
     private fun findInstanceNameIndex(method: Method, args: Array<Any?>): Int {

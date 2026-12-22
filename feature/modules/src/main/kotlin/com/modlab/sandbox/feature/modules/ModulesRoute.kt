@@ -62,11 +62,20 @@ fun ModulesRoute(
         modifier = modifier,
         onOpenModuleLogs = onOpenModuleLogs,
         onOpenModuleSettings = { module ->
-            val sandboxApp = uiState.findSandboxApp(module.packageName)
-            if (sandboxApp != null) {
-                onRequestLaunchSandboxApp(sandboxApp)
+            if (module.source == ModuleSource.HOST_INSTALLED) {
+                coroutineScope.launch {
+                    if (module.hasXposedServiceProvider) {
+                        viewModel.deliverHostXposedServiceBinder(module.packageName)
+                    }
+                    openModuleSettingsEntry(context, module, viewModel::onEvent)
+                }
             } else {
-                openModuleSettingsEntry(context, module, viewModel::onEvent)
+                val sandboxApp = uiState.findSandboxApp(module.packageName)
+                if (sandboxApp != null) {
+                    onRequestLaunchSandboxApp(sandboxApp)
+                } else {
+                    openModuleSettingsEntry(context, module, viewModel::onEvent)
+                }
             }
         },
     )

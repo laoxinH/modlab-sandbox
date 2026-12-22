@@ -45,6 +45,7 @@ data class GuestBootstrapRequest(
     val packageSignature: PackageSignatureSnapshot? = null,
     val hiddenPackageNames: Set<String> = emptySet(),
     val activeModulePackages: Set<String> = emptySet(),
+    val hostInstalledModulePackages: Set<String> = emptySet(),
     val sandboxPackageNames: Set<String> = emptySet(),
     val targetProcessName: String = "",
     val appLabel: String = "",

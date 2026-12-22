@@ -53,6 +53,15 @@ class HostInstalledAppScannerTest {
             sourceApkPath = "/data/app/key/base.apk",
             isSystemApp = false,
         ),
+        RawHostPackage(
+            packageName = "com.example.xposed.plugin",
+            label = "Sample Xposed Plugin",
+            versionName = "2.0.0",
+            versionCode = 200L,
+            sourceApkPath = "/data/app/plugin/base.apk",
+            isSystemApp = false,
+            isXposedModule = true,
+        ),
     )
 
     private val scanner = HostInstalledAppScanner(
@@ -113,6 +122,27 @@ class HostInstalledAppScannerTest {
         assertEquals(900L, zarchiver.sandboxVersionCode)
         assertFalse(keyAttestation.hasUpdate)
         assertEquals(184L, keyAttestation.sandboxVersionCode)
+    }
+
+    @Test
+    fun `scan excludes Xposed modules and explicit excludedPackages by default`() {
+        val defaultScan = (
+            scanner.scan(
+                includeSystemApps = false,
+                installedSandboxPackages = emptySet(),
+                excludedPackages = setOf("io.github.vvb2060.keyattestation"),
+            ) as AppResult.Success
+            ).data
+        assertEquals(listOf("ru.zdevs.zarchiver.pro"), defaultScan.map { it.packageName })
+
+        val includeModules = (
+            scanner.scan(
+                includeSystemApps = false,
+                installedSandboxPackages = emptySet(),
+                excludeXposedModules = false,
+            ) as AppResult.Success
+            ).data
+        assertTrue(includeModules.any { it.packageName == "com.example.xposed.plugin" })
     }
 
     @Test

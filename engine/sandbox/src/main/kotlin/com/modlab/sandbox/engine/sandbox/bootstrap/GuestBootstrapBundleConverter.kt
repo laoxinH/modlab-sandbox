@@ -43,6 +43,7 @@ internal object GuestBootstrapBundleConverter {
             packageSignature = bundle.packageSignature?.toDomain(),
             hiddenPackageNames = bundle.hiddenPackageNames.toSet(),
             activeModulePackages = bundle.activeModulePackages.toSet(),
+            hostInstalledModulePackages = bundle.hostInstalledModulePackages.toSet(),
             sandboxPackageNames = bundle.sandboxPackageNames.toSet(),
             targetProcessName = bundle.resolvedProcessName(),
             appLabel = bundle.appLabel.ifBlank { packageRecord.label },

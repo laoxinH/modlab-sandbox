@@ -110,7 +110,7 @@ fun ModulesScreen(
     uiState.scopeEditor?.let { editor ->
         ModuleScopeBottomSheet(
             editorState = editor,
-            installedApps = uiState.installedApps,
+            installedApps = uiState.scopeTargetApps,
             iconBadgePolicy = uiState.iconBadgePolicy,
             onSearchQueryChange = { onEvent(ModulesUiEvent.UpdateScopeSearchQuery(it)) },
             onToggleTarget = { onEvent(ModulesUiEvent.ToggleScopeTarget(it)) },

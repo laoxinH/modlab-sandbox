@@ -156,10 +156,15 @@ class ModLabSandboxAppController @Inject constructor(
         val installedVersions = installedApps
             .groupBy { it.packageName }
             .mapValues { (_, apps) -> apps.maxOf { it.versionCode } }
+        val knownModulePackages = (persistence.observeModules().first() as? AppResult.Success)
+            ?.data
+            .orEmpty()
+            .mapTo(linkedSetOf()) { it.packageName }
         hostAppScanner.scan(
             includeSystemApps = includeSystemApps,
             installedSandboxPackages = installedPackages,
             installedSandboxVersionCodes = installedVersions,
+            excludedPackages = knownModulePackages,
         )
     }
 

@@ -21,12 +21,15 @@ enum class XposedModuleOperation {
     UPDATE_SCOPES,
 }
 
+@Suppress("TooManyFunctions")
 class FakeXposedModuleController(
     initialModules: List<XposedModule> = emptyList(),
     initialHostModules: List<XposedModule> = emptyList(),
     initialScopes: Map<String, List<ModuleScope>> = emptyMap(),
+    private val installedHostPackages: Set<String> = emptySet(),
     private val moduleImporter: (apkPath: String) -> XposedModule = ::defaultImportModule,
 ) : XposedModuleController {
+    val deliveredHostBinders: CopyOnWriteArrayList<String> = CopyOnWriteArrayList()
     private val modulesState = MutableStateFlow(initialModules)
     private val scopesState = MutableStateFlow(initialScopes)
     private val errorInjector = FakeErrorInjector<XposedModuleOperation>()
@@ -111,6 +114,13 @@ class FakeXposedModuleController(
             AppResult.Success(Unit)
         }
     }
+
+    override suspend fun deliverHostXposedServiceBinder(modulePackageName: String): AppResult<Boolean> {
+        deliveredHostBinders += modulePackageName
+        return AppResult.Success(true)
+    }
+
+    override suspend fun isHostPackageInstalled(packageName: String): Boolean = packageName in installedHostPackages
 
     fun observeScopes(modulePackageName: String): Flow<List<ModuleScope>> =
         scopesState.map { map -> map[modulePackageName].orEmpty() }

@@ -7,6 +7,7 @@ import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.core.error.EngineError
 import com.modlab.sandbox.core.model.IconBadgePolicy
 import com.modlab.sandbox.core.model.ModuleScope
+import com.modlab.sandbox.core.model.ModuleSource
 import com.modlab.sandbox.core.model.PackageSignatureSnapshot
 import com.modlab.sandbox.core.model.SharedPublicDirectory
 import com.modlab.sandbox.core.model.SharedPublicDirectory.Companion.toAllExemptPrefixes
@@ -115,6 +116,9 @@ class SandboxHostIpcBridge(
         },
         resolveOrHydratePackage = ::resolveOrHydratePackage,
         resolveComponentSlot = { pkg, proc, uid -> extension.handleResolveComponentSlot(pkg, proc, uid) },
+        isHostInstalledXposedModule = { pkg ->
+            loadAllKnownModules().any { it.packageName == pkg && it.source == ModuleSource.HOST_INSTALLED }
+        },
         logger = logger,
         json = json,
     )
@@ -166,52 +170,36 @@ class SandboxHostIpcBridge(
         resolvedProcess: String,
     ): GuestLaunchBundle {
         val allModules = loadAllKnownModules()
-        val modules = filterEnabledModulesForTarget(allModules, pkgRecord.packageName, userId)
-        val stealthPolicy = loadStealthPolicy(pkgRecord.packageName, userId)
-        val badgePolicy = loadIconBadgePolicy()
+        val launchCtx = SandboxHostIpcPayloadCodec.resolveLaunchModuleContext(
+            targetPackageName = pkgRecord.packageName,
+            allModules = allModules,
+            filterEnabledModules = { filterEnabledModulesForTarget(allModules, pkgRecord.packageName, userId) },
+            loadStealthPolicy = { loadStealthPolicy(pkgRecord.packageName, userId) },
+            loadExplicitScopes = { loadScopesForTarget(pkgRecord.packageName, userId) },
+        )
         val persistedApp = loadPersistedApp(pkgRecord.packageName, userId)
-        val hiddenPackages = if (stealthPolicy.isPackageHidingActive) {
-            allModules.map { it.packageName }.distinct().sorted()
-        } else {
-            emptyList()
-        }
-        val realPaths = resolveMatchingRealInstall(pkgRecord, userId)
-        val hostPaths = runCatching { hostInstallPathResolver() }.getOrNull()
+        val sandboxPackages = SandboxVirtualProviderResolverHost.loadPersistedPackageNames {
+            persistence.observeApps(userId)
+        }.filterNot { it in launchCtx.hostModulePackages }
         val effectiveDebug = debugLogging ||
             runCatching { stealthPolicyProvider.isNativeIoDebugLogEnabled() }.getOrDefault(false)
-        val safeRealLib = realPaths?.nativeLibraryDir?.let(
-            com.modlab.sandbox.engine.sandbox.pkg.NativeLibExtractor::isSafeRealNativeLibDir,
-        )
-        return GuestLaunchBundle(
+        return SandboxHostIpcPayloadCodec.assembleLaunchBundle(
             slotIndex = slotIndex,
             sandboxRoot = pathLayout.sandboxRoot,
             hostPackageName = hostPackageName,
             hostUid = hostUid,
-            packageRecord = pkgRecord.toDto(),
-            moduleCandidates = modules.map { it.toDto() },
-            explicitScopes = loadScopesForTarget(pkgRecord.packageName, userId).map { it.toDto() },
+            pkgRecord = pkgRecord,
+            launchCtx = launchCtx,
             exemptIoPrefixes = loadSharedPublicDirectories().toAllExemptPrefixes(userId).sorted(),
-            debugLogging = effectiveDebug,
-            stealthPolicy = stealthPolicy.toDto(),
-            packageSignature = resolveSignatureIfEnabled(stealthPolicy, pkgRecord, userId)?.toDto(),
-            hiddenPackageNames = hiddenPackages,
-            activeModulePackages = modules.map { it.packageName }.distinct().sorted(),
-            sandboxPackageNames = SandboxVirtualProviderResolverHost.loadPersistedPackageNames {
-                persistence.observeApps(userId)
-            },
-            targetProcessName = resolvedProcess,
-            appLabel = persistedApp?.label?.takeIf { it.isNotBlank() } ?: pkgRecord.label,
-            displayAlias = persistedApp?.displayAlias,
+            effectiveDebug = effectiveDebug,
+            packageSignature = resolveSignatureIfEnabled(launchCtx.stealthPolicy, pkgRecord, userId),
+            sandboxPackages = sandboxPackages,
+            resolvedProcess = resolvedProcess,
+            persistedApp = persistedApp,
             iconPath = resolveIconPath(persistedApp, pkgRecord, userId),
-            iconBadgeEnabled = badgePolicy.enabled,
-            iconBadgePosition = badgePolicy.position.name,
-            realInstallSourceDir = realPaths?.sourceDir.orEmpty(),
-            realInstallSplitDirs = realPaths?.splitSourceDirs.orEmpty(),
-            realInstallNativeLibDir = realPaths?.nativeLibraryDir.orEmpty(),
-            realInstallNativeLibDirSafe = safeRealLib,
-            hostInstallSourceDir = hostPaths?.sourceDir.orEmpty(),
-            hostInstallSplitDirs = hostPaths?.splitSourceDirs.orEmpty(),
-            hostInstallNativeLibDir = hostPaths?.nativeLibraryDir.orEmpty(),
+            badgePolicy = loadIconBadgePolicy(),
+            realPaths = resolveMatchingRealInstall(pkgRecord, userId),
+            hostPaths = runCatching { hostInstallPathResolver() }.getOrNull(),
         )
     }
 
@@ -406,28 +394,13 @@ class SandboxHostIpcBridge(
         extension.decodeXposedLogBatch(payloadJson)
 
     fun decodeHeartbeat(payloadJson: String): AppResult<SlotHeartbeatPayload> =
-        decodeJson(payloadJson, SandboxIpcContract.METHOD_REPORT_SLOT_HEARTBEAT)
+        SandboxHostIpcPayloadCodec.decode(json, payloadJson, SandboxIpcContract.METHOD_REPORT_SLOT_HEARTBEAT)
 
     fun decodeTelemetry(payloadJson: String): AppResult<GuestTelemetryPayload> =
-        decodeJson(payloadJson, SandboxIpcContract.METHOD_REPORT_TELEMETRY)
+        SandboxHostIpcPayloadCodec.decode(json, payloadJson, SandboxIpcContract.METHOD_REPORT_TELEMETRY)
 
     fun decodeCrashLoop(payloadJson: String): AppResult<CrashLoopPayload> =
-        decodeJson(payloadJson, SandboxIpcContract.METHOD_REPORT_CRASH_LOOP)
-
-    private inline fun <reified T> decodeJson(raw: String, methodName: String): AppResult<T> =
-        com.modlab.sandbox.core.error.runCatchingResult(
-            errorMapper = { cause ->
-                EngineError.Binder(
-                    serviceName = "SandboxIpcProvider",
-                    methodName = methodName,
-                    code = CODE_IPC_PAYLOAD_INVALID,
-                    message = "Invalid IPC JSON payload for $methodName: ${cause.message}",
-                    cause = cause,
-                )
-            },
-        ) {
-            json.decodeFromString<T>(raw)
-        }
+        SandboxHostIpcPayloadCodec.decode(json, payloadJson, SandboxIpcContract.METHOD_REPORT_CRASH_LOOP)
 
     companion object {
         const val CODE_IPC_PAYLOAD_INVALID = "ENG_BINDER_IPC_JSON"

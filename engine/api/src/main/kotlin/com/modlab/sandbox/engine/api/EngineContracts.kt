@@ -154,6 +154,16 @@ interface XposedModuleController {
     suspend fun setModuleEnabled(packageName: String, enabled: Boolean): AppResult<Unit>
 
     suspend fun updateScopes(modulePackageName: String, scopes: List<ModuleScope>): AppResult<Unit>
+
+    /**
+     * Attempts host-side `XposedProvider.SendBinder` handshake so a host-installed `libxposed`
+     * module manager receives ModLab's [io.github.libxposed.service.IXposedService] directly
+     * without being cloned into the sandbox. Returns `Success(true)` when delivered.
+     */
+    suspend fun deliverHostXposedServiceBinder(modulePackageName: String): AppResult<Boolean> = AppResult.Success(false)
+
+    /** Returns true when [packageName] is currently installed on the host device. */
+    suspend fun isHostPackageInstalled(packageName: String): Boolean = false
 }
 
 interface EngineDiagnosticsProvider {

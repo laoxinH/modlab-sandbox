@@ -78,12 +78,20 @@ class ModulesViewModel private constructor(
             is ModulesUiEvent.ImportFailed -> recordError(event.error)
             is ModulesUiEvent.ToggleModuleEnabled -> toggleModuleEnabled(event.packageName, event.enabled)
             is ModulesUiEvent.ImportModuleToSandbox -> importModuleToSandbox(event.module)
+            is ModulesUiEvent.RemoveModuleFromSandbox -> removeModuleFromSandbox(event.module)
+            is ModulesUiEvent.ScopeEvent -> handleScopeEvent(event)
+            else -> handleUiFeedbackEvent(event)
+        }
+    }
+
+    private fun handleUiFeedbackEvent(event: ModulesUiEvent) {
+        when (event) {
             is ModulesUiEvent.SelectSourceFilter -> mutableUiState.update { it.copy(sourceFilter = event.filter) }
             is ModulesUiEvent.UpdateSearchQuery -> mutableUiState.update { it.copy(searchQuery = event.query) }
-            is ModulesUiEvent.ScopeEvent -> handleScopeEvent(event)
             is ModulesUiEvent.ShowInfoMessage -> showInfo(event.message)
             ModulesUiEvent.DismissErrorBanner -> mutableUiState.update { it.copy(bannerError = null) }
             ModulesUiEvent.DismissSnackbar -> mutableUiState.update { it.copy(snackbar = null) }
+            else -> Unit
         }
     }
 
@@ -223,9 +231,22 @@ class ModulesViewModel private constructor(
         }
     }
 
+    suspend fun deliverHostXposedServiceBinder(modulePackageName: String): Boolean = when (
+        val result = withContext(dispatchers.io) {
+            moduleController.deliverHostXposedServiceBinder(modulePackageName)
+        }
+    ) {
+        is AppResult.Success -> result.data
+        is AppResult.Failure -> false
+    }
+
     private suspend fun autoInstallLocalModuleInSandbox(module: XposedModule): Boolean {
-        val needsSandboxApp = !module.settingsActivityClassName.isNullOrBlank() || module.hasXposedServiceProvider
+        val needsSandboxApp = module.source == ModuleSource.LOCAL_IMPORTED &&
+            (!module.settingsActivityClassName.isNullOrBlank() || module.hasXposedServiceProvider)
         if (!needsSandboxApp) return false
+        val installedOnHost = mutableUiState.value.hostModules.any { it.packageName == module.packageName } ||
+            withContext(dispatchers.io) { moduleController.isHostPackageInstalled(module.packageName) }
+        if (installedOnHost) return false
         val installResult = withContext(dispatchers.io) {
             appController.installFromApkPath(module.apkPath, VirtualApp.DEFAULT_USER_ID)
         }
@@ -261,6 +282,21 @@ class ModulesViewModel private constructor(
             mutableUiState.update { it.copy(busyModules = it.busyModules - module.packageName) }
             when (result) {
                 is AppResult.Success -> showInfo("已将「${module.name}」导入沙盒，点击「管理页」可在沙盒内激活配置")
+                is AppResult.Failure -> recordError(result.error)
+            }
+        }
+    }
+
+    private fun removeModuleFromSandbox(module: XposedModule) {
+        if (module.packageName in mutableUiState.value.busyModules) return
+        viewModelScope.launch(dispatchers.main) {
+            mutableUiState.update { it.copy(busyModules = it.busyModules + module.packageName) }
+            val result = withContext(dispatchers.io) {
+                appController.uninstallApp(module.packageName, VirtualApp.DEFAULT_USER_ID)
+            }
+            mutableUiState.update { it.copy(busyModules = it.busyModules - module.packageName) }
+            when (result) {
+                is AppResult.Success -> showInfo("已移除「${module.name}」的沙盒副本")
                 is AppResult.Failure -> recordError(result.error)
             }
         }
@@ -322,57 +358,26 @@ class ModulesViewModel private constructor(
     }
 
     private fun toggleScopeTarget(target: ScopeTargetKey) {
-        mutableUiState.update { state ->
-            val editor = state.scopeEditor ?: return@update state
-            val updated = if (target in editor.selectedTargets) {
-                editor.selectedTargets - target
-            } else {
-                editor.selectedTargets + target
-            }
-            state.copy(scopeEditor = editor.copy(selectedTargets = updated))
-        }
+        mutableUiState.update { ModulesScopeStateReducer.toggleTarget(it, target) }
     }
 
     private fun selectAllScopeTargets() {
-        mutableUiState.update { state ->
-            val editor = state.scopeEditor ?: return@update state
-            val allTargets = state.installedApps.map { ScopeTargetKey(it.packageName, it.userId) }.toSet()
-            state.copy(scopeEditor = editor.copy(selectedTargets = allTargets))
-        }
+        mutableUiState.update(ModulesScopeStateReducer::selectAll)
     }
 
     private fun clearAllScopeTargets() {
-        mutableUiState.update { state ->
-            val editor = state.scopeEditor ?: return@update state
-            state.copy(scopeEditor = editor.copy(selectedTargets = emptySet()))
-        }
+        mutableUiState.update(ModulesScopeStateReducer::clearAll)
     }
 
     private fun applyRecommendedScopes() {
-        mutableUiState.update { state ->
-            val editor = state.scopeEditor ?: return@update state
-            val recommendedPackages = editor.module.defaultScopes.toSet()
-            val matchedTargets = state.installedApps
-                .filter { it.packageName in recommendedPackages }
-                .map { ScopeTargetKey(it.packageName, it.userId) }
-                .toSet()
-            state.copy(scopeEditor = editor.copy(selectedTargets = matchedTargets))
-        }
+        mutableUiState.update(ModulesScopeStateReducer::applyRecommended)
     }
 
     private fun saveScopes() {
         val editor = mutableUiState.value.scopeEditor ?: return
         if (editor.isSaving) return
         val modulePkg = editor.module.packageName
-        val scopes = editor.selectedTargets
-            .sortedWith(compareBy<ScopeTargetKey> { it.targetPackageName }.thenBy { it.userId })
-            .map { target ->
-                ModuleScope(
-                    modulePackageName = modulePkg,
-                    targetPackageName = target.targetPackageName,
-                    userId = target.userId,
-                )
-            }
+        val scopes = ModulesScopeStateReducer.buildScopes(modulePkg, editor.selectedTargets)
         viewModelScope.launch(dispatchers.main) {
             mutableUiState.update { state ->
                 state.copy(scopeEditor = state.scopeEditor?.copy(isSaving = true))
