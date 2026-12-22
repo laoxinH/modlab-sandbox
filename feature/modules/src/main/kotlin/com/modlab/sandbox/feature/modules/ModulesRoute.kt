@@ -62,7 +62,18 @@ fun ModulesRoute(
         modifier = modifier,
         onOpenModuleLogs = onOpenModuleLogs,
         onOpenModuleSettings = { module ->
-            if (module.source == ModuleSource.HOST_INSTALLED) {
+            if (module.isSandboxSameUidHosted) {
+                val sandboxApp = uiState.findSandboxApp(module.packageName)
+                if (sandboxApp != null) {
+                    onRequestLaunchSandboxApp(sandboxApp)
+                } else {
+                    viewModel.onEvent(
+                        ModulesUiEvent.ShowInfoMessage(
+                            "模块「${module.name}」的沙盒托管副本尚未就绪，请在「兼容」中重新开启沙盒同 UID 托管",
+                        ),
+                    )
+                }
+            } else if (module.source == ModuleSource.HOST_INSTALLED) {
                 coroutineScope.launch {
                     if (module.hasXposedServiceProvider) {
                         viewModel.deliverHostXposedServiceBinder(module.packageName)
@@ -86,7 +97,7 @@ private fun openModuleSettingsEntry(context: Context, module: XposedModule, onEv
     if (module.source == ModuleSource.LOCAL_IMPORTED) {
         onEvent(
             ModulesUiEvent.ShowInfoMessage(
-                "本地模块「${module.name}」未安装在宿主机，请先点击「导入沙盒」后再打开管理页",
+                "本地模块「${module.name}」未安装在宿主机，请先在「兼容」中开启「沙盒同 UID 托管」后再打开管理页",
             ),
         )
         return

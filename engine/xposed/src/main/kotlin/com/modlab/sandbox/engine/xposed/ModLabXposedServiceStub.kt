@@ -22,6 +22,8 @@ interface XposedServiceBackend {
     fun removeScope(modulePackage: String, packages: List<String>): AppResult<Unit>
 
     fun getRunningTargets(modulePackage: String): List<HookedProcess> = emptyList()
+
+    fun getFrameworkProperties(modulePackage: String): Long = ModLabXposedInterface.DEFAULT_FRAMEWORK_PROPERTIES
 }
 
 /**
@@ -42,7 +44,7 @@ class ModLabXposedServiceHandler(
 
     fun getFrameworkVersionCode(): Long = backend.frameworkVersionCode
 
-    fun getFrameworkProperties(): Long = IXposedService.PROP_CAP_REMOTE
+    fun getFrameworkProperties(): Long = backend.getFrameworkProperties(modulePackage)
 
     fun getScope(): List<String> = backend.getScope(modulePackage)
 

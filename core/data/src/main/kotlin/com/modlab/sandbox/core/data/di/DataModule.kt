@@ -45,6 +45,7 @@ object DataStorageModule {
             ModLabDatabase.MIGRATION_2_3,
             ModLabDatabase.MIGRATION_3_4,
             ModLabDatabase.MIGRATION_4_5,
+            ModLabDatabase.MIGRATION_5_6,
         )
         .build()
 

@@ -147,6 +147,9 @@ fun XposedModule.toDto(): XposedModuleDto = XposedModuleDto(
     staticScope = staticScope,
     settingsActivityClassName = settingsActivityClassName,
     hasXposedServiceProvider = hasXposedServiceProvider,
+    hostingMode = hostingMode.name,
+    advertiseSystemCapCompat = advertiseSystemCapCompat,
+    hasCustomContentProvider = hasCustomContentProvider,
 )
 
 fun XposedModuleDto.toDomain(): XposedModule = XposedModule(
@@ -161,6 +164,10 @@ fun XposedModuleDto.toDomain(): XposedModule = XposedModule(
     staticScope = staticScope,
     settingsActivityClassName = settingsActivityClassName,
     hasXposedServiceProvider = hasXposedServiceProvider,
+    hostingMode = com.modlab.sandbox.core.model.ModuleHostingMode.entries.firstOrNull { it.name == hostingMode }
+        ?: com.modlab.sandbox.core.model.ModuleHostingMode.HOST_DIRECT,
+    advertiseSystemCapCompat = advertiseSystemCapCompat,
+    hasCustomContentProvider = hasCustomContentProvider,
 )
 
 fun ModuleScope.toDto(): ModuleScopeDto = ModuleScopeDto(

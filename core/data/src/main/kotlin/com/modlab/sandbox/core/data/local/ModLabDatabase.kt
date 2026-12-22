@@ -20,7 +20,7 @@ import com.modlab.sandbox.core.data.local.entity.XposedModuleEntity
         ModuleScopeEntity::class,
         AppStealthPolicyEntity::class,
     ],
-    version = 5,
+    version = 6,
     exportSchema = false,
 )
 abstract class ModLabDatabase : RoomDatabase() {
@@ -75,6 +75,20 @@ abstract class ModLabDatabase : RoomDatabase() {
                         PRIMARY KEY(`package_name`, `user_id`)
                     )
                     """.trimIndent(),
+                )
+            }
+        }
+
+        val MIGRATION_5_6: Migration = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE xposed_modules ADD COLUMN hosting_mode TEXT NOT NULL DEFAULT 'HOST_DIRECT'",
+                )
+                db.execSQL(
+                    "ALTER TABLE xposed_modules ADD COLUMN advertise_system_cap_compat INTEGER NOT NULL DEFAULT 0",
+                )
+                db.execSQL(
+                    "ALTER TABLE xposed_modules ADD COLUMN has_custom_content_provider INTEGER NOT NULL DEFAULT 0",
                 )
             }
         }

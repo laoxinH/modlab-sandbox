@@ -7,6 +7,7 @@ import com.modlab.sandbox.core.data.mapper.toDomain
 import com.modlab.sandbox.core.data.mapper.toEntity
 import com.modlab.sandbox.core.error.AppError
 import com.modlab.sandbox.core.error.AppResult
+import com.modlab.sandbox.core.model.ModuleHostingMode
 import com.modlab.sandbox.core.model.ModuleScope
 import com.modlab.sandbox.core.model.VirtualApp
 import com.modlab.sandbox.core.model.XposedModule
@@ -37,6 +38,12 @@ interface XposedModuleRepository {
     suspend fun upsertModules(modules: List<XposedModule>): AppResult<Unit>
 
     suspend fun setModuleEnabled(packageName: String, enabled: Boolean): AppResult<Boolean>
+
+    suspend fun updateModuleCompatOptions(
+        packageName: String,
+        hostingMode: ModuleHostingMode,
+        advertiseSystemCapCompat: Boolean,
+    ): AppResult<Boolean> = AppResult.Success(false)
 
     suspend fun deleteModule(packageName: String): AppResult<Boolean>
 
@@ -169,6 +176,31 @@ class DefaultXposedModuleRepository @Inject constructor(
             context = mapOf("packageName" to packageName, "enabled" to enabled.toString()),
         ) {
             xposedModuleDao.updateEnabled(packageName, enabled, System.currentTimeMillis()) > 0
+        }
+    }
+
+    override suspend fun updateModuleCompatOptions(
+        packageName: String,
+        hostingMode: ModuleHostingMode,
+        advertiseSystemCapCompat: Boolean,
+    ): AppResult<Boolean> {
+        validatePackageName(packageName)?.let { return AppResult.Failure(it) }
+        return safeStorageCall(
+            dispatcher = dispatchers.io,
+            location = MODULE_LOCATION,
+            code = CODE_MODULE_WRITE_FAILED,
+            context = mapOf(
+                "packageName" to packageName,
+                "hostingMode" to hostingMode.name,
+                "advertiseSystemCapCompat" to advertiseSystemCapCompat.toString(),
+            ),
+        ) {
+            xposedModuleDao.updateCompatOptions(
+                packageName = packageName,
+                hostingMode = hostingMode.name,
+                advertiseSystemCapCompat = advertiseSystemCapCompat,
+                updatedAtMs = System.currentTimeMillis(),
+            ) > 0
         }
     }
 

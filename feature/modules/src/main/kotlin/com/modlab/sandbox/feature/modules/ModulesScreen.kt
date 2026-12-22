@@ -27,6 +27,7 @@ import com.modlab.sandbox.core.designsystem.icon.ModLabIcons
 import com.modlab.sandbox.core.designsystem.theme.ModLabTheme
 import com.modlab.sandbox.core.model.ModuleSource
 import com.modlab.sandbox.core.model.XposedModule
+import com.modlab.sandbox.feature.modules.components.ModuleCompatBottomSheet
 import com.modlab.sandbox.feature.modules.components.ModuleScopeBottomSheet
 import com.modlab.sandbox.feature.modules.components.ModulesFloatingToolbar
 import com.modlab.sandbox.feature.modules.components.ModulesListContent
@@ -119,6 +120,24 @@ fun ModulesScreen(
             onApplyRecommended = { onEvent(ModulesUiEvent.ApplyRecommendedScopes) },
             onSave = { onEvent(ModulesUiEvent.SaveScopes) },
             onDismiss = { onEvent(ModulesUiEvent.DismissScopeEditor) },
+        )
+    }
+
+    uiState.compatSheetModule?.let { compatModule ->
+        ModuleCompatBottomSheet(
+            module = compatModule,
+            isInstalledInSandbox = compatModule.packageName in uiState.sandboxInstalledPackages,
+            isBusy = compatModule.packageName in uiState.busyModules,
+            onToggleSameUidHosting = { enabled ->
+                onEvent(ModulesUiEvent.SetSandboxSameUidHosting(compatModule, enabled))
+            },
+            onToggleSystemCapCompat = { enabled ->
+                onEvent(ModulesUiEvent.SetSystemCapCompat(compatModule, enabled))
+            },
+            onRemoveStaleSandboxCopy = {
+                onEvent(ModulesUiEvent.RemoveModuleFromSandbox(compatModule))
+            },
+            onDismiss = { onEvent(ModulesUiEvent.DismissCompatSheet) },
         )
     }
 }

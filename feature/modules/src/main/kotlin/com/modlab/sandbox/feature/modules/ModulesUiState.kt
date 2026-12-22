@@ -65,9 +65,12 @@ data class ModulesUiState(
     val busyModules: Set<String> = emptySet(),
     val scopeCounts: Map<String, Int> = emptyMap(),
     val scopeEditor: ScopeEditorState? = null,
+    val compatSheetModulePackage: String? = null,
     val bannerError: ModLabError? = null,
     val snackbar: ModulesSnackbar? = null,
 ) {
+    val compatSheetModule: XposedModule?
+        get() = compatSheetModulePackage?.let { pkg -> modules.firstOrNull { it.packageName == pkg } }
     val isSearchActive: Boolean
         get() = searchQuery.isNotBlank()
 
@@ -127,6 +130,8 @@ private fun List<XposedModule>.filterMatchesQuery(query: String): List<XposedMod
 sealed interface ModulesUiEvent {
     sealed interface ScopeEvent : ModulesUiEvent
 
+    sealed interface CompatEvent : ModulesUiEvent
+
     data object RefreshHostModules : ModulesUiEvent
 
     data class ImportLocalModulePath(val apkPath: String) : ModulesUiEvent
@@ -158,6 +163,14 @@ sealed interface ModulesUiEvent {
     data object SaveScopes : ScopeEvent
 
     data object DismissScopeEditor : ScopeEvent
+
+    data class OpenCompatSheet(val module: XposedModule) : CompatEvent
+
+    data object DismissCompatSheet : CompatEvent
+
+    data class SetSandboxSameUidHosting(val module: XposedModule, val enabled: Boolean) : CompatEvent
+
+    data class SetSystemCapCompat(val module: XposedModule, val enabled: Boolean) : CompatEvent
 
     data class ShowInfoMessage(val message: String) : ModulesUiEvent
 

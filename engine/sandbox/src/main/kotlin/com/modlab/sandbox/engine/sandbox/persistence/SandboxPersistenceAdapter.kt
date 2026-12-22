@@ -1,6 +1,7 @@
 package com.modlab.sandbox.engine.sandbox.persistence
 
 import com.modlab.sandbox.core.error.AppResult
+import com.modlab.sandbox.core.model.ModuleHostingMode
 import com.modlab.sandbox.core.model.ModuleScope
 import com.modlab.sandbox.core.model.VirtualApp
 import com.modlab.sandbox.core.model.XposedModule
@@ -52,6 +53,26 @@ interface SandboxPersistenceAdapter {
     suspend fun upsertModules(modules: List<XposedModule>): AppResult<Unit>
 
     suspend fun setModuleEnabled(packageName: String, enabled: Boolean): AppResult<Boolean>
+
+    suspend fun updateModuleCompatOptions(
+        packageName: String,
+        hostingMode: ModuleHostingMode,
+        advertiseSystemCapCompat: Boolean,
+    ): AppResult<Boolean> = when (val existing = getModule(packageName)) {
+        is AppResult.Failure -> existing
+
+        is AppResult.Success -> {
+            val current = existing.data ?: return AppResult.Success(false)
+            val updated = current.copy(
+                hostingMode = hostingMode,
+                advertiseSystemCapCompat = advertiseSystemCapCompat,
+            )
+            when (val saved = upsertModule(updated)) {
+                is AppResult.Failure -> saved
+                is AppResult.Success -> AppResult.Success(true)
+            }
+        }
+    }
 
     suspend fun deleteModule(packageName: String): AppResult<Boolean>
 

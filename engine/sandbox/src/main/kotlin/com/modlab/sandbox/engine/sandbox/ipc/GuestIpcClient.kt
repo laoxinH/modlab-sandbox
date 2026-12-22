@@ -1,5 +1,6 @@
 package com.modlab.sandbox.engine.sandbox.ipc
 
+import android.content.ContentProviderClient
 import android.content.Context
 import android.net.Uri
 import android.os.Binder
@@ -95,6 +96,9 @@ class AndroidGuestIpcClient(
     private val processLifeToken: Binder = Binder()
     private val virtualPackageCache = ConcurrentHashMap<String, CachedPackageEntry>()
 
+    @Volatile
+    private var xposedServiceHostKeepAlive: ContentProviderClient? = null
+
     override fun fetchLaunchBundle(
         targetPackageName: String,
         userId: Int,
@@ -180,12 +184,19 @@ class AndroidGuestIpcClient(
             putString(SandboxIpcContract.KEY_PACKAGE_NAME, packageName)
             putInt(SandboxIpcContract.KEY_USER_ID, userId)
         }
-        val reply = context.contentResolver.call(
-            authorityUri,
-            SandboxIpcContract.METHOD_GET_XPOSED_SERVICE_BINDER,
-            null,
-            extras,
-        ) ?: throw IllegalStateException("ContentResolver.call returned null reply")
+        // Keep an active ContentProviderClient to SandboxIpcProvider while a sandboxed module manager
+        // holds the host IXposedService binder so Android 15-17 Cached Apps Freezer cannot freeze
+        // the host process and trigger BR_FROZEN_REPLY / DeadObjectException on RemotePreferences commits.
+        val client = ensureXposedServiceHostKeepAlive()
+        val reply = (
+            client?.call(SandboxIpcContract.METHOD_GET_XPOSED_SERVICE_BINDER, null, extras)
+                ?: context.contentResolver.call(
+                    authorityUri,
+                    SandboxIpcContract.METHOD_GET_XPOSED_SERVICE_BINDER,
+                    null,
+                    extras,
+                )
+            ) ?: throw IllegalStateException("ContentResolver.call returned null reply")
         if (!reply.getBoolean(SandboxIpcContract.KEY_OK, false)) {
             val code = reply.getString(SandboxIpcContract.KEY_ERROR_CODE) ?: CODE_IPC_REMOTE_ERROR
             val msg = reply.getString(SandboxIpcContract.KEY_ERROR_MESSAGE) ?: "Failed to obtain IXposedService binder"
@@ -193,6 +204,15 @@ class AndroidGuestIpcClient(
         }
         reply.getBinder(SandboxIpcContract.KEY_SERVICE_BINDER)
             ?: throw IllegalStateException("Missing service_binder in get_xposed_service_binder reply")
+    }
+
+    private fun ensureXposedServiceHostKeepAlive(): ContentProviderClient? {
+        xposedServiceHostKeepAlive?.let { return it }
+        return synchronized(this) {
+            xposedServiceHostKeepAlive ?: runCatching {
+                context.contentResolver.acquireContentProviderClient(authorityUri)
+            }.getOrNull()?.also { xposedServiceHostKeepAlive = it }
+        }
     }
 
     override fun resolveProviderAuthority(authority: String, userId: Int): AppResult<ComponentSlotResolutionPayload> =

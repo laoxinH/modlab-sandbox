@@ -7,7 +7,9 @@ import com.modlab.sandbox.core.common.logging.NoOpModLabLogger
 import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.core.error.EngineError
 import com.modlab.sandbox.core.error.runCatchingResult
+import com.modlab.sandbox.core.model.ModuleHostingMode
 import com.modlab.sandbox.core.model.ModuleScope
+import com.modlab.sandbox.core.model.ModuleSource
 import com.modlab.sandbox.core.model.XposedModule
 import com.modlab.sandbox.engine.api.XposedModuleController
 import com.modlab.sandbox.engine.sandbox.ipc.HostXposedServiceHandshakeClient
@@ -19,6 +21,7 @@ import com.modlab.sandbox.engine.sandbox.pkg.VirtualPackageRecord
 import com.modlab.sandbox.engine.xposed.AndroidHostPackageProvider
 import com.modlab.sandbox.engine.xposed.DualSourceModuleLoader
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -60,9 +63,22 @@ class ModLabXposedModuleController @Inject constructor(
             is AppResult.Failure -> discoveredResult
 
             is AppResult.Success -> {
+                val existingList = (persistence.observeModules().first() as? AppResult.Success)?.data.orEmpty()
+                val existingByPkg = existingList.associateBy { it.packageName }
                 val merged = discoveredResult.data.map { discovered ->
-                    val existing = (persistence.getModule(discovered.module.packageName) as? AppResult.Success)?.data
-                    discovered.module.copy(isEnabled = existing?.isEnabled ?: false)
+                    val existing = existingByPkg[discovered.module.packageName]
+                    discovered.module.copy(
+                        isEnabled = existing?.isEnabled ?: false,
+                        hostingMode = existing?.hostingMode ?: ModuleHostingMode.HOST_DIRECT,
+                        advertiseSystemCapCompat = existing?.advertiseSystemCapCompat ?: false,
+                    )
+                }
+                val discoveredPkgs = merged.mapTo(hashSetOf()) { it.packageName }
+                val staleHostModules = existingList.filter { module ->
+                    module.source == ModuleSource.HOST_INSTALLED && module.packageName !in discoveredPkgs
+                }
+                staleHostModules.forEach { stale ->
+                    persistence.deleteModule(stale.packageName)
                 }
                 when (val saveResult = persistence.upsertModules(merged)) {
                     is AppResult.Failure -> saveResult
@@ -74,32 +90,43 @@ class ModLabXposedModuleController @Inject constructor(
 
     override suspend fun importLocalModule(apkPath: String): AppResult<XposedModule> = withContext(dispatchers.io) {
         val sourceFile = File(apkPath)
-        val parsedArchive = apkPackageParser.parseArchive(apkPath)
-        val resolvedPkg = when (parsedArchive) {
-            is AppResult.Success -> parsedArchive.data.packageName
-            is AppResult.Failure -> sourceFile.nameWithoutExtension
-        }
-        val displayName = (parsedArchive as? AppResult.Success)?.data?.label
-        val versionName = (parsedArchive as? AppResult.Success)?.data?.versionName
-        val settingsActivity = (parsedArchive as? AppResult.Success)?.data?.let(::resolveLocalSettingsActivity)
-        val hasServiceProvider = (parsedArchive as? AppResult.Success)?.data?.components?.let { components ->
+        val parsedRecord = (apkPackageParser.parseArchive(apkPath) as? AppResult.Success)?.data
+        val resolvedPkg = parsedRecord?.packageName ?: sourceFile.nameWithoutExtension
+        val settingsActivity = parsedRecord?.let(::resolveLocalSettingsActivity)
+        val hasServiceProvider = parsedRecord?.components?.let { components ->
             com.modlab.sandbox.engine.sandbox.bootstrap.XposedServiceHandshakeInjector.hasXposedServiceProvider(
                 components,
             )
+        } == true
+        val hasCustomProvider = parsedRecord?.components?.any { comp ->
+            comp.kind == VirtualComponentKind.PROVIDER &&
+                comp.authorities.any { auth ->
+                    AndroidHostPackageProvider.isCustomModuleProvider(comp.className, auth)
+                }
         } == true
 
         when (
             val inspected = moduleLoader.inspectLocalApk(
                 apkFile = sourceFile,
                 packageName = resolvedPkg,
-                displayName = displayName,
-                versionName = versionName,
+                displayName = parsedRecord?.label,
+                versionName = parsedRecord?.versionName,
                 settingsActivityClassName = settingsActivity,
                 hasXposedServiceProvider = hasServiceProvider,
+                hasCustomContentProvider = hasCustomProvider,
             )
         ) {
             is AppResult.Failure -> inspected
-            is AppResult.Success -> stageAndPersistModule(sourceFile, inspected.data.module)
+
+            is AppResult.Success -> {
+                val existing = (persistence.getModule(resolvedPkg) as? AppResult.Success)?.data
+                val moduleToPersist = inspected.data.module.copy(
+                    isEnabled = existing?.isEnabled ?: false,
+                    hostingMode = existing?.hostingMode ?: ModuleHostingMode.HOST_DIRECT,
+                    advertiseSystemCapCompat = existing?.advertiseSystemCapCompat ?: false,
+                )
+                stageAndPersistModule(sourceFile, moduleToPersist)
+            }
         }
     }
 
@@ -139,6 +166,30 @@ class ModLabXposedModuleController @Inject constructor(
 
     override suspend fun isHostPackageInstalled(packageName: String): Boolean = withContext(dispatchers.io) {
         hostHandshakeClient?.isHostPackageInstalled(packageName) == true
+    }
+
+    override suspend fun updateModuleCompatOptions(
+        packageName: String,
+        hostingMode: ModuleHostingMode,
+        advertiseSystemCapCompat: Boolean,
+    ): AppResult<Unit> = withContext(dispatchers.io) {
+        val validationError = SandboxPathLayout.validatePackageName(packageName)
+        if (validationError != null) return@withContext AppResult.Failure(validationError)
+        when (val updated = persistence.updateModuleCompatOptions(packageName, hostingMode, advertiseSystemCapCompat)) {
+            is AppResult.Failure -> updated
+
+            is AppResult.Success -> if (updated.data) {
+                AppResult.Success(Unit)
+            } else {
+                AppResult.Failure(
+                    EngineError.Xposed(
+                        modulePackage = packageName,
+                        code = CODE_MODULE_NOT_FOUND,
+                        message = "Xposed module '$packageName' not found",
+                    ),
+                )
+            }
+        }
     }
 
     private suspend fun stageAndPersistModule(

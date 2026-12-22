@@ -158,6 +158,9 @@ data class XposedModuleDto(
     val staticScope: Boolean = false,
     val settingsActivityClassName: String? = null,
     val hasXposedServiceProvider: Boolean = false,
+    val hostingMode: String = com.modlab.sandbox.core.model.ModuleHostingMode.HOST_DIRECT.name,
+    val advertiseSystemCapCompat: Boolean = false,
+    val hasCustomContentProvider: Boolean = false,
 )
 
 @Serializable

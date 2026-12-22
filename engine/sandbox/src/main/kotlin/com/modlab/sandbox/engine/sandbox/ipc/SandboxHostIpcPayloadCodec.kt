@@ -49,7 +49,7 @@ internal object SandboxHostIpcPayloadCodec {
     ): ResolvedLaunchModuleContext {
         val isKnownXposedModule = allModules.any { it.packageName == targetPackageName }
         val hostModulePackages = allModules
-            .filter { it.source == ModuleSource.HOST_INSTALLED }
+            .filter { it.source == ModuleSource.HOST_INSTALLED && !it.isSandboxSameUidHosted }
             .mapTo(linkedSetOf()) { it.packageName }
         val modules = if (isKnownXposedModule) emptyList() else filterEnabledModules()
         val stealthPolicy = if (isKnownXposedModule) StealthPolicy.DISABLED else loadStealthPolicy()

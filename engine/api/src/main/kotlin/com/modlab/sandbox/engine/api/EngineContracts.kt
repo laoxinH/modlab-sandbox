@@ -3,6 +3,7 @@ package com.modlab.sandbox.engine.api
 import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.core.model.HostInstalledApp
 import com.modlab.sandbox.core.model.ManagedProcessSlot
+import com.modlab.sandbox.core.model.ModuleHostingMode
 import com.modlab.sandbox.core.model.ModuleScope
 import com.modlab.sandbox.core.model.SandboxApkPreview
 import com.modlab.sandbox.core.model.SandboxAppStorageStats
@@ -164,6 +165,16 @@ interface XposedModuleController {
 
     /** Returns true when [packageName] is currently installed on the host device. */
     suspend fun isHostPackageInstalled(packageName: String): Boolean = false
+
+    /**
+     * Updates per-module compatibility options ([hostingMode] and [advertiseSystemCapCompat])
+     * persisted independently for [packageName] without affecting other modules.
+     */
+    suspend fun updateModuleCompatOptions(
+        packageName: String,
+        hostingMode: ModuleHostingMode,
+        advertiseSystemCapCompat: Boolean,
+    ): AppResult<Unit> = AppResult.Success(Unit)
 }
 
 interface EngineDiagnosticsProvider {

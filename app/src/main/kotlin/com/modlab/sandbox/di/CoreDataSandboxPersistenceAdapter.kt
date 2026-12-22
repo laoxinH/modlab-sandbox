@@ -8,6 +8,7 @@ import com.modlab.sandbox.core.error.AppError
 import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.core.error.runCatchingResult
 import com.modlab.sandbox.core.model.IconBadgePolicy
+import com.modlab.sandbox.core.model.ModuleHostingMode
 import com.modlab.sandbox.core.model.ModuleScope
 import com.modlab.sandbox.core.model.SharedPublicDirectory
 import com.modlab.sandbox.core.model.StealthPolicy
@@ -121,6 +122,21 @@ class CoreDataSandboxPersistenceAdapter @Inject constructor(
         context = mapOf("packageName" to packageName, "enabled" to enabled.toString()),
     ) {
         moduleRepository.setModuleEnabled(packageName, enabled)
+    }
+
+    override suspend fun updateModuleCompatOptions(
+        packageName: String,
+        hostingMode: ModuleHostingMode,
+        advertiseSystemCapCompat: Boolean,
+    ): AppResult<Boolean> = guardResult(
+        operation = "updateModuleCompatOptions",
+        context = mapOf(
+            "packageName" to packageName,
+            "hostingMode" to hostingMode.name,
+            "advertiseSystemCapCompat" to advertiseSystemCapCompat.toString(),
+        ),
+    ) {
+        moduleRepository.updateModuleCompatOptions(packageName, hostingMode, advertiseSystemCapCompat)
     }
 
     override suspend fun deleteModule(packageName: String): AppResult<Boolean> = guardResult(

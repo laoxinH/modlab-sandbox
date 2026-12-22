@@ -299,6 +299,9 @@ class XposedRuntimeEngine(
             remotePrefsProvider = request.remotePrefsFactory?.let { factory -> { group -> factory(candidate, group) } },
             remoteFilesLister = request.remoteFilesListerFactory?.invoke(candidate),
             remoteFileOpener = request.remoteFileOpenerFactory?.invoke(candidate),
+            frameworkProperties = ModLabXposedInterface.resolveFrameworkProperties(
+                advertiseSystemCapCompat = candidate.module.advertiseSystemCapCompat,
+            ),
         )
         return try {
             val parentLoader = XposedModuleInterface::class.java.classLoader ?: request.targetClassLoader

@@ -12,6 +12,7 @@ import com.modlab.sandbox.engine.sandbox.bootstrap.ModuleRuntimeAssetPreparer
 import com.modlab.sandbox.engine.sandbox.path.SandboxPathLayout
 import com.modlab.sandbox.engine.sandbox.persistence.SandboxPersistenceAdapter
 import com.modlab.sandbox.engine.sandbox.process.SandboxCoreCoordinator
+import com.modlab.sandbox.engine.xposed.ModLabXposedInterface
 import com.modlab.sandbox.engine.xposed.ModLabXposedServiceStub
 import com.modlab.sandbox.engine.xposed.ModuleRemoteStorage
 import com.modlab.sandbox.engine.xposed.XposedServiceBackend
@@ -36,7 +37,7 @@ class XposedServiceHostRegistry(
 ) {
     private val stubsByModule = ConcurrentHashMap<String, ModLabXposedServiceStub>()
 
-    private val backend = object : XposedServiceBackend {
+    internal val backend = object : XposedServiceBackend {
         override val frameworkVersion: String = this@XposedServiceHostRegistry.frameworkVersion
         override val frameworkVersionCode: Long = this@XposedServiceHostRegistry.frameworkVersionCode
 
@@ -50,6 +51,9 @@ class XposedServiceHostRegistry(
 
         override fun getRunningTargets(modulePackage: String): List<HookedProcess> =
             collectRunningTargets(modulePackage)
+
+        override fun getFrameworkProperties(modulePackage: String): Long =
+            resolveModuleFrameworkProperties(modulePackage)
     }
 
     fun getOrCreateServiceBinder(modulePackage: String): AppResult<IBinder> {
@@ -85,15 +89,31 @@ class XposedServiceHostRegistry(
         }
     }
 
+    private fun resolveModuleFrameworkProperties(modulePackage: String): Long = runBlocking {
+        val module = (persistence.getModule(modulePackage) as? AppResult.Success)?.data
+        ModLabXposedInterface.resolveFrameworkProperties(module?.advertiseSystemCapCompat == true)
+    }
+
     private fun approveScopePackages(modulePackage: String, requested: List<String>): AppResult<List<String>> =
         runBlocking {
+            val allowedRequested = requested.filterNot { it in SYSTEM_SCOPE_DENYLIST }
+            if (allowedRequested.size != requested.size) {
+                logger.i(
+                    TAG,
+                    "Ignored non-sandbox system packages in module requestScope",
+                    mapOf(
+                        "module" to modulePackage,
+                        "ignored" to requested.filter { it in SYSTEM_SCOPE_DENYLIST }.joinToString(","),
+                    ),
+                )
+            }
             val existing = (persistence.observeAllScopesForModule(modulePackage).first() as? AppResult.Success)
                 ?.data
                 .orEmpty()
             val merged = LinkedHashMap<Pair<String, Int>, ModuleScope>()
             existing.forEach { scope -> merged[scope.targetPackageName to scope.userId] = scope }
             val installedApps = (persistence.observeAllApps().first() as? AppResult.Success)?.data.orEmpty()
-            for (pkg in requested) {
+            for (pkg in allowedRequested) {
                 val matchingUsers = installedApps.filter { it.packageName == pkg }.map { it.userId }.distinct()
                 val targetUsers = matchingUsers.ifEmpty { listOf(VirtualApp.DEFAULT_USER_ID) }
                 targetUsers.forEach { userId ->
@@ -106,7 +126,7 @@ class XposedServiceHostRegistry(
             }
             when (val saved = persistence.replaceAllScopesForModule(modulePackage, merged.values.toList())) {
                 is AppResult.Failure -> saved
-                is AppResult.Success -> AppResult.Success(requested)
+                is AppResult.Success -> AppResult.Success(allowedRequested)
             }
         }
 
@@ -150,6 +170,7 @@ class XposedServiceHostRegistry(
         const val DEFAULT_FRAMEWORK_VERSION = ModLabVersion.VERSION_NAME
         const val DEFAULT_FRAMEWORK_VERSION_CODE = ModLabVersion.VERSION_CODE
         const val CODE_SERVICE_UNAVAILABLE = "ENG_XP_SERVICE_UNAVAILABLE"
+        private val SYSTEM_SCOPE_DENYLIST = setOf("android", "system")
 
         fun unavailableError(modulePackage: String): EngineError.Xposed = EngineError.Xposed(
             modulePackage = modulePackage,
