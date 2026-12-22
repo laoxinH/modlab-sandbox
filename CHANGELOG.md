@@ -6,6 +6,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [1.2.1] - 2026-12-22
+
+### Fixed
+- **Prevent `START_STICKY` Zombie `StubService` WebView Lock Crashes (`crbug.com/558377`)**:
+  - Clamped `VirtualActiveServices.onStartCommand` return value to `Service.START_NOT_STICKY` for pooled `StubService$PN` slots (after invoking guest `onStartCommand` normally) so Android `AMS` never silently auto-resurrects killed/stopped/reassigned slots as orphan processes holding WebView/SQLite locks (such as Coolapk `XGVipPushService` holding `webview_data.lock`).
+  - Explicitly called `context.stopService(StubService$PN)` before `Process.killProcess` in `AndroidGuestProcessLauncher.terminateSlotProcess` to clear active/pending `ServiceRecord` entries cleanly.
+  - Added short process-exit polling (≤ 300 ms) in `GuestLaunchOrchestrator.terminateStaleCachedSlotIfNeeded` before prewarming the same slot, eliminating false `DEAD_SLOT` retry races.
+  - Added `ProcessSlotPool.adoptOrMarkRunning` so heartbeats from surviving slots after a host restart are adopted into `RUNNING` state instead of allocating a conflicting duplicate slot.
+- **Reused-Slot Self-Healing Recovery & Splash Timeout (`ENG_PROC_TIMEOUT`)**:
+  - Added `FLAG_ACTIVITY_NEW_TASK | FLAG_ACTIVITY_CLEAR_TASK` (stripping `FLAG_ACTIVITY_SINGLE_TOP` / `FLAG_ACTIVITY_REORDER_TO_FRONT`) in `StubActivityRecoveryHelper` so re-seated `mH.mCallback` retries never collapse into a no-op `START_TASK_TO_FRONT` on OEM ROMs (e.g. HyperOS / Android 16).
+  - Reset `firstFrameNotified` in `GuestTaskDescriptionPatcher` when all guest activities destroy and re-seated `mH.mCallback` in `GuestSlotRuntimeCoordinator.onStubActivityFinished`.
+
+### Changed
+- Bumped `ModLabVersion` (`1.2.1` / `versionCode = 121`), `app` `versionName`, `sdk:hook-dsl` Maven publication (`com.modlab.sandbox:hook-dsl:1.2.1`), `samples/module-template`, `README.md`, and `docs/MODULE_DEV_GUIDE.md`.
+
+---
+
 ## [1.2.0] - 2026-12-22
 
 ### Added
