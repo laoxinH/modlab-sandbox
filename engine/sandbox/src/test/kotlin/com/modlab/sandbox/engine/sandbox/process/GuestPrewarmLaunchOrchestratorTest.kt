@@ -179,6 +179,25 @@ class GuestPrewarmLaunchOrchestratorTest {
         assertTrue(launcher.movedToFrontSlots.isEmpty())
     }
 
+    @Test
+    fun `acquireComponentSlot terminates stale cached slot process before allocating for sub-process`() = runTest {
+        val launcher = FakePrewarmLauncher(aliveSlots = mutableSetOf(0))
+        val slotPool = ProcessSlotPool()
+        val coordinator = createCoordinator(launcher, slotPool)
+
+        val first = coordinator.acquireComponentSlot(GUEST_PKG, "$GUEST_PKG:media", 0)
+        val allocation = assertInstanceOf(AppResult.Success::class.java, first).data as SlotAllocation
+        assertFalse(allocation.reused)
+        assertEquals(0, allocation.slotIndex)
+        assertEquals(listOf(0), launcher.terminatedSlots)
+
+        launcher.terminatedSlots.clear()
+        val second = coordinator.acquireComponentSlot(GUEST_PKG, "$GUEST_PKG:media", 0)
+        val reused = assertInstanceOf(AppResult.Success::class.java, second).data as SlotAllocation
+        assertTrue(reused.reused)
+        assertTrue(launcher.terminatedSlots.isEmpty())
+    }
+
     private suspend fun createCoordinator(
         launcher: FakePrewarmLauncher,
         slotPool: ProcessSlotPool = ProcessSlotPool(),
