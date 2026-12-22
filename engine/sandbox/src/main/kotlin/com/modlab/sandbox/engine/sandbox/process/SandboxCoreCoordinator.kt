@@ -209,6 +209,13 @@ class SandboxCoreCoordinator(
     suspend fun markSlotProcessRunning(slotIndex: Int, pid: Int): AppResult<ProcessSlotSnapshot> =
         slotPool.markRunning(slotIndex, pid)
 
+    suspend fun adoptOrMarkSlotRunning(
+        slotIndex: Int,
+        packageName: String,
+        userId: Int,
+        pid: Int,
+    ): AppResult<ProcessSlotSnapshot> = slotPool.adoptOrMarkRunning(slotIndex, packageName, userId, pid)
+
     suspend fun releaseSlot(slotIndex: Int): AppResult<Unit> {
         intentRewriter.clearAuthoritiesForSlot(slotIndex)
         return slotPool.releaseSlot(slotIndex)

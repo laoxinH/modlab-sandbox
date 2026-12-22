@@ -128,6 +128,11 @@ object GuestTaskDescriptionPatcher {
 
         override fun onActivityDestroyed(activity: Activity) {
             activeActivities.remove(System.identityHashCode(activity))
+            if (activeActivities.isEmpty()) {
+                // Allow a subsequent Activity relaunch in a reused slot process to report
+                // FIRST_FRAME_RENDERED again instead of stalling GuestLaunchSplashActivity.
+                firstFrameNotified.set(false)
+            }
             if (onLastActivityFinished != null && shouldNotifyLastActivityExit(activity, activeActivities)) {
                 val destroyedGen = activityGeneration.get()
                 delayedMainThreadPoster(

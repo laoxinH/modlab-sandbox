@@ -231,7 +231,14 @@ class SandboxHostIpcBridge(
                 "pid" to payload.pid.toString(),
             ),
         )
-        return when (val result = coreCoordinator.markSlotProcessRunning(payload.slotIndex, payload.pid)) {
+        return when (
+            val result = coreCoordinator.adoptOrMarkSlotRunning(
+                slotIndex = payload.slotIndex,
+                packageName = payload.packageName,
+                userId = payload.userId,
+                pid = payload.pid,
+            )
+        ) {
             is AppResult.Failure -> result
 
             is AppResult.Success -> {

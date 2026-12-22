@@ -138,4 +138,28 @@ class ProcessSlotPoolTest {
             assertTrue(pool.findSlotsByPackage(pkg, userId = 0).isEmpty())
             assertEquals(1, pool.findSlotsByPackage(pkg, userId = 1).size)
         }
+
+    @Test
+    fun `adoptOrMarkRunning adopts idle orphan slot heartbeat so next launch reuses it instead of duplicating`() =
+        runTest {
+            val pool = ProcessSlotPool(slotCount = 4)
+            val adopted = (
+                pool.adoptOrMarkRunning(
+                    slotIndex = 0,
+                    packageName = "com.example.webviewapp",
+                    userId = 0,
+                    pid = 11680,
+                ) as AppResult.Success
+                ).data
+            assertEquals(ProcessSlotState.RUNNING, adopted.state)
+            assertEquals(11680, adopted.pid)
+            assertEquals("com.example.webviewapp", adopted.packageName)
+
+            val reacquired = (
+                pool.acquireSlot("com.example.webviewapp", userId = 0, processName = "com.example.webviewapp")
+                    as AppResult.Success
+                ).data
+            assertEquals(0, reacquired.slotIndex)
+            assertTrue(reacquired.reused)
+        }
 }

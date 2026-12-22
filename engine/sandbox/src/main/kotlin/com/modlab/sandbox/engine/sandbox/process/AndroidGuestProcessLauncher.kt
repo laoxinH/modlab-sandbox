@@ -62,6 +62,14 @@ class AndroidGuestProcessLauncher(private val context: Context) : GuestProcessLa
             )
         },
     ) {
+        // Explicitly stop StubService$PN before killing the Linux process so AMS removes the
+        // ServiceRecord immediately and never schedules a sticky background restart.
+        runCatching {
+            val stopIntent = Intent().setComponent(
+                ComponentName(context.packageName, StubComponentNames.stubServiceClassName(slotIndex)),
+            )
+            context.stopService(stopIntent)
+        }
         val killedPids = mutableSetOf<Int>()
         if (pid != null && pid > 0) {
             android.os.Process.killProcess(pid)

@@ -39,7 +39,12 @@ internal object StubActivityRecoveryHelper {
         )
         val retryIntent = Intent(sourceIntent).apply {
             putExtra(EXTRA_RESEAT_RETRY, true)
-            addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION)
+            removeFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+            addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_CLEAR_TASK or
+                    Intent.FLAG_ACTIVITY_NO_ANIMATION,
+            )
         }
         return runCatching {
             activity.startActivity(retryIntent)

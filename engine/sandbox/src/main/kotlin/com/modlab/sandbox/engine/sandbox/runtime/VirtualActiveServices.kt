@@ -182,11 +182,15 @@ class VirtualActiveServices(
     override fun onStartCommand(slotIndex: Int, hostService: Service, intent: Intent?, flags: Int, startId: Int): Int {
         val resolved = resolveOrCreateGuestService(slotIndex, hostService, intent) ?: return Service.START_NOT_STICKY
         resolved.record.started.set(true)
-        return runCatching {
+        runCatching {
             resolved.record.service.onStartCommand(resolved.targetIntent, flags, startId)
         }.onFailure { cause ->
             logger.e(TAG, "Guest Service onStartCommand failed", mapOf("service" to resolved.key.className), cause)
-        }.getOrDefault(Service.START_NOT_STICKY)
+        }
+        // Always return START_NOT_STICKY to AMS for pooled StubService$PN slots: returning START_STICKY
+        // causes Android to auto-resurrect killed/stopped/reassigned slots as orphan processes that hold
+        // guest WebView/SQLite locks and crash subsequent launches (crbug.com/558377).
+        return Service.START_NOT_STICKY
     }
 
     override fun onBind(slotIndex: Int, hostService: Service, intent: Intent?): IBinder? {

@@ -179,6 +179,44 @@ class ProcessSlotPool(
         }
     }
 
+    /**
+     * Marks an allocated slot as [ProcessSlotState.RUNNING], or adopts a live orphan slot reporting
+     * a heartbeat after a host process restart so the pool never spawns a duplicate conflicting slot.
+     */
+    suspend fun adoptOrMarkRunning(
+        slotIndex: Int,
+        packageName: String,
+        userId: Int,
+        pid: Int,
+        processName: String = packageName,
+    ): AppResult<ProcessSlotSnapshot> {
+        if (slotIndex !in slots.indices) return AppResult.Failure(invalidSlotError(slotIndex))
+        val validationError = SandboxPathLayout.validatePackageName(packageName)
+            ?: SandboxPathLayout.validateUserId(userId)
+        if (validationError != null) return AppResult.Failure(validationError)
+        val resolvedProcess = normalizeProcessName(packageName, processName)
+        return mutex.withLock {
+            val current = slots[slotIndex]
+            val updated = if (current.isActive && current.packageName != null) {
+                current.copy(state = ProcessSlotState.RUNNING, pid = pid)
+            } else {
+                ProcessSlotSnapshot(
+                    slotIndex = slotIndex,
+                    processSuffix = current.processSuffix,
+                    state = ProcessSlotState.RUNNING,
+                    packageName = packageName,
+                    processName = resolvedProcess,
+                    userId = userId,
+                    pid = pid,
+                    allocatedAtMs = clock(),
+                )
+            }
+            slots[slotIndex] = updated
+            publishLocked()
+            AppResult.Success(updated)
+        }
+    }
+
     suspend fun releaseSlot(slotIndex: Int): AppResult<Unit> {
         if (slotIndex !in slots.indices) {
             return AppResult.Failure(invalidSlotError(slotIndex))

@@ -390,6 +390,7 @@ class GuestSlotRuntimeCoordinator(
 
     internal fun onStubActivityFinished(slotIndex: Int) {
         if (slotIndex < 0) return
+        handlerHolder.current()?.ensureFrontmostCallback()
         crashLoopBreaker?.reset(slotIndex)
         logger.i(TAG, "Last guest activity finished; reporting slot exit", mapOf("slot" to slotIndex.toString()))
         reportSlotExitedSafe(slotIndex)

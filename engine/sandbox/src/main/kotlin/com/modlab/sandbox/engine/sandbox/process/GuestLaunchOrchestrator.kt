@@ -9,6 +9,7 @@ import com.modlab.sandbox.engine.sandbox.pkg.VirtualComponentKind
 import com.modlab.sandbox.engine.sandbox.pkg.VirtualComponentRecord
 import com.modlab.sandbox.engine.sandbox.pkg.VirtualComponentResolver
 import com.modlab.sandbox.engine.sandbox.pkg.VirtualPackageRecord
+import kotlinx.coroutines.delay
 
 /**
  * Orchestrates two-stage cold-start launch (`PREPARING_ENVIRONMENT` -> background `PREWARMING_PROCESS`
@@ -297,7 +298,7 @@ internal class GuestLaunchOrchestrator(
         )
     }
 
-    private fun terminateStaleCachedSlotIfNeeded(packageName: String, allocation: SlotAllocation) {
+    private suspend fun terminateStaleCachedSlotIfNeeded(packageName: String, allocation: SlotAllocation) {
         if (!allocation.reused && processLauncher.isSlotProcessAlive(allocation.slotIndex, pid = null)) {
             logger.w(
                 TAG,
@@ -305,6 +306,10 @@ internal class GuestLaunchOrchestrator(
                 mapOf("packageName" to packageName, "slot" to allocation.slotIndex.toString()),
             )
             processLauncher.terminateSlotProcess(allocation.slotIndex, pid = null)
+            repeat(STALE_SLOT_EXIT_POLL_ATTEMPTS) {
+                if (!processLauncher.isSlotProcessAlive(allocation.slotIndex, pid = null)) return
+                delay(STALE_SLOT_EXIT_POLL_MS)
+            }
         }
     }
 
@@ -334,5 +339,7 @@ internal class GuestLaunchOrchestrator(
     companion object {
         private const val TAG = "GuestLaunchOrchestrator"
         private const val MAX_DEAD_SLOT_RETRIES = 1
+        private const val STALE_SLOT_EXIT_POLL_ATTEMPTS = 15
+        private const val STALE_SLOT_EXIT_POLL_MS = 20L
     }
 }

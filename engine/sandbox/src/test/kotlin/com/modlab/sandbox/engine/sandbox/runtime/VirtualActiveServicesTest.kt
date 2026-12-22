@@ -144,7 +144,10 @@ class VirtualActiveServicesTest {
             ) as AppResult.Success
             ).data
 
-        assertEquals(Service.START_STICKY, dispatcher.onStartCommand(0, hostService, stubA, 0, 1))
+        // StubService$PN always clamps host start mode to START_NOT_STICKY so AMS cannot
+        // auto-resurrect killed/stopped slots as zombie processes holding WebView locks.
+        assertEquals(Service.START_NOT_STICKY, dispatcher.onStartCommand(0, hostService, stubA, 0, 1))
+        verify(exactly = 1) { serviceA.onStartCommand(any(), 0, 1) }
         assertEquals(Service.START_NOT_STICKY, dispatcher.onStartCommand(0, hostService, stubB, 0, 2))
         assertEquals(2, dispatcher.activeServiceCount())
 
