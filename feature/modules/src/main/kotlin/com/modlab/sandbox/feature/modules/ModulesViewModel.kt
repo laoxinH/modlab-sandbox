@@ -10,6 +10,7 @@ import com.modlab.sandbox.core.error.AppError
 import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.core.error.EngineError
 import com.modlab.sandbox.core.error.ModLabError
+import com.modlab.sandbox.core.model.ModuleHostingMode
 import com.modlab.sandbox.core.model.ModuleScope
 import com.modlab.sandbox.core.model.ModuleSource
 import com.modlab.sandbox.core.model.VirtualApp
@@ -64,6 +65,15 @@ class ModulesViewModel private constructor(
     val uiState: StateFlow<ModulesUiState> = mutableUiState.asStateFlow()
 
     private val cachedScopes = mutableMapOf<String, Set<ScopeTargetKey>>()
+    private val compatCoordinator = ModulesCompatCoordinator(
+        moduleController = moduleController,
+        appController = appController,
+        dispatchers = dispatchers,
+        scope = viewModelScope,
+        uiState = mutableUiState,
+        onInfo = ::showInfo,
+        onError = ::recordError,
+    )
 
     init {
         observeModules()
@@ -80,6 +90,7 @@ class ModulesViewModel private constructor(
             is ModulesUiEvent.ImportModuleToSandbox -> importModuleToSandbox(event.module)
             is ModulesUiEvent.RemoveModuleFromSandbox -> removeModuleFromSandbox(event.module)
             is ModulesUiEvent.ScopeEvent -> handleScopeEvent(event)
+            is ModulesUiEvent.CompatEvent -> compatCoordinator.handleCompatEvent(event)
             else -> handleUiFeedbackEvent(event)
         }
     }
@@ -212,14 +223,8 @@ class ModulesViewModel private constructor(
             val result = withContext(dispatchers.io) { moduleController.importLocalModule(apkPath) }
             when (result) {
                 is AppResult.Success -> {
-                    val module = result.data
-                    val autoSandboxed = autoInstallLocalModuleInSandbox(module)
+                    val msg = compatCoordinator.routeImportedLocalModule(result.data)
                     mutableUiState.update { it.copy(isImporting = false) }
-                    val msg = if (autoSandboxed) {
-                        "已导入模块 ${module.name} 并自动部署至沙盒，可直接打开「管理页」"
-                    } else {
-                        "已导入模块 ${module.name}"
-                    }
                     showInfo(msg)
                 }
 
@@ -238,19 +243,6 @@ class ModulesViewModel private constructor(
     ) {
         is AppResult.Success -> result.data
         is AppResult.Failure -> false
-    }
-
-    private suspend fun autoInstallLocalModuleInSandbox(module: XposedModule): Boolean {
-        val needsSandboxApp = module.source == ModuleSource.LOCAL_IMPORTED &&
-            (!module.settingsActivityClassName.isNullOrBlank() || module.hasXposedServiceProvider)
-        if (!needsSandboxApp) return false
-        val installedOnHost = mutableUiState.value.hostModules.any { it.packageName == module.packageName } ||
-            withContext(dispatchers.io) { moduleController.isHostPackageInstalled(module.packageName) }
-        if (installedOnHost) return false
-        val installResult = withContext(dispatchers.io) {
-            appController.installFromApkPath(module.apkPath, VirtualApp.DEFAULT_USER_ID)
-        }
-        return installResult is AppResult.Success
     }
 
     private fun toggleModuleEnabled(packageName: String, enabled: Boolean) {
@@ -292,6 +284,13 @@ class ModulesViewModel private constructor(
         viewModelScope.launch(dispatchers.main) {
             mutableUiState.update { it.copy(busyModules = it.busyModules + module.packageName) }
             val result = withContext(dispatchers.io) {
+                if (module.isSandboxSameUidHosted) {
+                    moduleController.updateModuleCompatOptions(
+                        packageName = module.packageName,
+                        hostingMode = ModuleHostingMode.HOST_DIRECT,
+                        advertiseSystemCapCompat = module.advertiseSystemCapCompat,
+                    )
+                }
                 appController.uninstallApp(module.packageName, VirtualApp.DEFAULT_USER_ID)
             }
             mutableUiState.update { it.copy(busyModules = it.busyModules - module.packageName) }

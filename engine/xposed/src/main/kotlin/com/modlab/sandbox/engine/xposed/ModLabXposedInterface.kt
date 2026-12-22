@@ -7,6 +7,7 @@ import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.core.model.ModLabVersion
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.error.HookFailedError
+import io.github.libxposed.service.IXposedService
 import java.io.FileNotFoundException
 import java.lang.reflect.Constructor
 import java.lang.reflect.Executable
@@ -41,6 +42,7 @@ class ModLabXposedInterface internal constructor(
     private val remotePrefsProvider: ((String) -> SharedPreferences)? = null,
     private val remoteFilesLister: (() -> Array<String>)? = null,
     private val remoteFileOpener: ((String) -> ParcelFileDescriptor)? = null,
+    private val frameworkProperties: Long = DEFAULT_FRAMEWORK_PROPERTIES,
     internal val hookRegistry: ModuleHookRegistry = ModuleHookRegistry(),
 ) : XposedInterface {
     private val fallbackPrefsCache = java.util.concurrent.ConcurrentHashMap<String, SharedPreferences>()
@@ -61,6 +63,7 @@ class ModLabXposedInterface internal constructor(
         remotePrefsProvider = remotePrefsProvider,
         remoteFilesLister = null,
         remoteFileOpener = null,
+        frameworkProperties = DEFAULT_FRAMEWORK_PROPERTIES,
         hookRegistry = ModuleHookRegistry(),
     )
 
@@ -73,6 +76,7 @@ class ModLabXposedInterface internal constructor(
         remotePrefsProvider: ((String) -> SharedPreferences)? = null,
         remoteFilesLister: (() -> Array<String>)? = null,
         remoteFileOpener: ((String) -> ParcelFileDescriptor)? = null,
+        frameworkProperties: Long = DEFAULT_FRAMEWORK_PROPERTIES,
     ) : this(
         modulePackage = modulePackage,
         moduleAppInfo = moduleAppInfo,
@@ -82,6 +86,7 @@ class ModLabXposedInterface internal constructor(
         remotePrefsProvider = remotePrefsProvider,
         remoteFilesLister = remoteFilesLister,
         remoteFileOpener = remoteFileOpener,
+        frameworkProperties = frameworkProperties,
         hookRegistry = ModuleHookRegistry(),
     )
 
@@ -91,7 +96,7 @@ class ModLabXposedInterface internal constructor(
 
     override fun getFrameworkVersionCode(): Long = FRAMEWORK_VERSION_CODE
 
-    override fun getFrameworkProperties(): Long = 0L
+    override fun getFrameworkProperties(): Long = frameworkProperties
 
     override fun hook(origin: Executable): XposedInterface.HookBuilder = ModuleHookBuilder(origin)
 
@@ -160,5 +165,12 @@ class ModLabXposedInterface internal constructor(
         const val FRAMEWORK_NAME = ModLabVersion.FRAMEWORK_NAME
         const val FRAMEWORK_VERSION = ModLabVersion.VERSION_NAME
         const val FRAMEWORK_VERSION_CODE = ModLabVersion.VERSION_CODE
+        const val DEFAULT_FRAMEWORK_PROPERTIES = IXposedService.PROP_CAP_REMOTE
+
+        fun resolveFrameworkProperties(advertiseSystemCapCompat: Boolean): Long = if (advertiseSystemCapCompat) {
+            IXposedService.PROP_CAP_REMOTE or IXposedService.PROP_CAP_SYSTEM
+        } else {
+            DEFAULT_FRAMEWORK_PROPERTIES
+        }
     }
 }

@@ -4,6 +4,7 @@ import android.content.ComponentName
 import android.content.Intent
 import android.os.IBinder
 import com.modlab.sandbox.core.error.AppResult
+import com.modlab.sandbox.core.model.ModuleHostingMode
 import com.modlab.sandbox.core.model.ModuleScope
 import com.modlab.sandbox.core.model.ModuleSource
 import com.modlab.sandbox.core.model.StealthPolicy
@@ -197,6 +198,164 @@ class XposedModuleHostDecouplingTest {
         )
         assertEquals(AppResult.Success(false), deniedClient.deliverBinderToHostModule("com.example.host.xposedmod"))
     }
+
+    @Test
+    fun `SANDBOX_SAME_UID routes only opted-in module to sandbox while preserving guest stealth and HOST_DIRECT`() =
+        runTest {
+            val layout = SandboxPathLayout(File(tempDir, "sandbox_same_uid").absolutePath)
+            val store = VirtualPackageStore()
+            val persistence = InMemorySandboxPersistenceAdapter()
+            val guestRecord = sampleRecord("com.example.guest")
+            val directModRecord = sampleRecord("com.example.direct.mod", "com.example.direct.mod.provider")
+            val sameUidModRecord = sampleRecord("com.example.sameuid.mod", "com.example.sameuid.mod.admission")
+            listOf(guestRecord, directModRecord, sameUidModRecord).forEach { rec ->
+                store.put(rec)
+                persistence.upsertApp(VirtualApp(rec.packageName, rec.packageName, "1.0", 1L))
+            }
+            persistence.upsertModule(sampleModule(directModRecord.packageName, apkPath = directModRecord.baseApkPath))
+            persistence.upsertModule(
+                sampleModule(
+                    sameUidModRecord.packageName,
+                    apkPath = sameUidModRecord.baseApkPath,
+                    hostingMode = ModuleHostingMode.SANDBOX_SAME_UID,
+                    advertiseSystemCapCompat = true,
+                ),
+            )
+            val guestStealth =
+                StealthPolicy(enabled = true, hideProcMapsAndMountInfo = true, interceptRawSyscall = true)
+            val bridge = createBridge(layout, store, persistence, guestStealth)
+
+            val guestBundle = assertInstanceOf(
+                AppResult.Success::class.java,
+                bridge.prepareAndFetchLaunchBundle(guestRecord.packageName, 0, slotIndex = 0),
+            ).data as GuestLaunchBundle
+            assertTrue(sameUidModRecord.packageName in guestBundle.sandboxPackageNames)
+            assertFalse(directModRecord.packageName in guestBundle.sandboxPackageNames)
+            assertTrue(directModRecord.packageName in guestBundle.hostInstalledModulePackages)
+            assertFalse(sameUidModRecord.packageName in guestBundle.hostInstalledModulePackages)
+            assertTrue(guestBundle.stealthPolicy.enabled && guestBundle.stealthPolicy.interceptRawSyscall)
+
+            assertInstanceOf(
+                AppResult.Failure::class.java,
+                bridge.handleResolveProviderAuthorityJson("com.example.direct.mod.provider", 0),
+            )
+            assertInstanceOf(
+                AppResult.Success::class.java,
+                bridge.handleResolveProviderAuthorityJson("com.example.sameuid.mod.admission", 0),
+            )
+
+            val hostedModBundle = assertInstanceOf(
+                AppResult.Success::class.java,
+                bridge.prepareAndFetchLaunchBundle(sameUidModRecord.packageName, 0, slotIndex = 1),
+            ).data as GuestLaunchBundle
+            assertFalse(hostedModBundle.stealthPolicy.enabled)
+            assertTrue(hostedModBundle.moduleCandidates.isEmpty())
+        }
+
+    @Test
+    fun `XposedServiceHostRegistry enforces per-module compat caps and ignores system scopes`() = runTest {
+        val layout = SandboxPathLayout(File(tempDir, "sandbox_svc_caps").absolutePath)
+        val store = VirtualPackageStore()
+        val persistence = InMemorySandboxPersistenceAdapter()
+        persistence.upsertModule(sampleModule("com.example.default.mod", advertiseSystemCapCompat = false))
+        persistence.upsertModule(sampleModule("com.example.compat.mod", advertiseSystemCapCompat = true))
+        val coordinator = SandboxCoreCoordinator(
+            packageStore = store,
+            componentResolver = VirtualComponentResolver(store),
+            slotPool = ProcessSlotPool(),
+            intentRewriter = StubIntentRewriter("com.modlab.sandbox"),
+            processLauncher = mockk(relaxed = true),
+        )
+        val registry = XposedServiceHostRegistry(layout, persistence, coordinator, hostUid = 10426)
+
+        val defaultHandler = com.modlab.sandbox.engine.xposed.ModLabXposedServiceHandler(
+            modulePackage = "com.example.default.mod",
+            remoteStorage = com.modlab.sandbox.engine.xposed.ModuleRemoteStorage(File(tempDir, "s1")),
+            backend = registry.backend,
+        )
+        val compatHandler = com.modlab.sandbox.engine.xposed.ModLabXposedServiceHandler(
+            modulePackage = "com.example.compat.mod",
+            remoteStorage = com.modlab.sandbox.engine.xposed.ModuleRemoteStorage(File(tempDir, "s2")),
+            backend = registry.backend,
+        )
+
+        assertEquals(
+            io.github.libxposed.service.IXposedService.PROP_CAP_REMOTE,
+            defaultHandler.getFrameworkProperties(),
+        )
+        assertEquals(
+            io.github.libxposed.service.IXposedService.PROP_CAP_REMOTE or
+                io.github.libxposed.service.IXposedService.PROP_CAP_SYSTEM,
+            compatHandler.getFrameworkProperties(),
+        )
+        compatHandler.requestScope(listOf("android", "system", "com.example.guest"), null)
+        assertEquals(listOf("com.example.guest"), compatHandler.getScope())
+    }
+
+    @Test
+    fun `refreshHostModules prunes uninstalled host modules while preserving local modules and compat options`() =
+        runTest {
+            val layout = SandboxPathLayout(File(tempDir, "sandbox_refresh").absolutePath)
+            val persistence = InMemorySandboxPersistenceAdapter()
+            persistence.upsertModule(
+                sampleModule(
+                    "com.example.kept.host",
+                    hostingMode = ModuleHostingMode.SANDBOX_SAME_UID,
+                    advertiseSystemCapCompat = true,
+                ),
+            )
+            persistence.upsertModule(sampleModule("com.example.uninstalled.host"))
+            persistence.upsertModule(sampleModule("com.example.local.mod", source = ModuleSource.LOCAL_IMPORTED))
+
+            val loader = mockk<com.modlab.sandbox.engine.xposed.DualSourceModuleLoader>()
+            every { loader.discoverHostModules() } returns AppResult.Success(
+                listOf(
+                    com.modlab.sandbox.engine.xposed.DiscoveredXposedModule(
+                        module = sampleModule("com.example.kept.host", isEnabled = false),
+                        metadata = mockk(relaxed = true),
+                    ),
+                ),
+            )
+            val controller = com.modlab.sandbox.engine.sandbox.controller.ModLabXposedModuleController(
+                persistence = persistence,
+                moduleLoader = loader,
+                pathLayout = layout,
+                apkPackageParser = mockk(relaxed = true),
+            )
+
+            @Suppress("UNCHECKED_CAST")
+            val keptList = assertInstanceOf(
+                AppResult.Success::class.java,
+                controller.refreshHostModules(),
+            ).data as List<XposedModule>
+            assertEquals(1, keptList.size)
+            assertTrue(keptList[0].isEnabled && keptList[0].advertiseSystemCapCompat)
+            assertEquals(ModuleHostingMode.SANDBOX_SAME_UID, keptList[0].hostingMode)
+            assertNull((persistence.getModule("com.example.uninstalled.host") as AppResult.Success).data)
+            assertEquals(
+                "com.example.local.mod",
+                (persistence.getModule("com.example.local.mod") as AppResult.Success).data?.packageName,
+            )
+        }
+
+    private fun sampleModule(
+        packageName: String,
+        source: ModuleSource = ModuleSource.HOST_INSTALLED,
+        apkPath: String = "/tmp/$packageName.apk",
+        isEnabled: Boolean = true,
+        hostingMode: ModuleHostingMode = ModuleHostingMode.HOST_DIRECT,
+        advertiseSystemCapCompat: Boolean = false,
+    ): XposedModule = XposedModule(
+        packageName = packageName,
+        name = packageName,
+        versionName = "1.0",
+        apiVersion = 102,
+        source = source,
+        apkPath = apkPath,
+        isEnabled = isEnabled,
+        hostingMode = hostingMode,
+        advertiseSystemCapCompat = advertiseSystemCapCompat,
+    )
 
     private fun sampleRecord(packageName: String, providerAuthority: String? = null): VirtualPackageRecord {
         val apk = File(tempDir, "$packageName.apk").apply { writeBytes(byteArrayOf(1, 2, 3)) }

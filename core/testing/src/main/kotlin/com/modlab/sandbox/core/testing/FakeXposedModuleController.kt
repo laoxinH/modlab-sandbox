@@ -4,6 +4,7 @@ import com.modlab.sandbox.core.error.AppError
 import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.core.error.EngineError
 import com.modlab.sandbox.core.error.ModLabError
+import com.modlab.sandbox.core.model.ModuleHostingMode
 import com.modlab.sandbox.core.model.ModuleScope
 import com.modlab.sandbox.core.model.ModuleSource
 import com.modlab.sandbox.core.model.XposedModule
@@ -121,6 +122,31 @@ class FakeXposedModuleController(
     }
 
     override suspend fun isHostPackageInstalled(packageName: String): Boolean = packageName in installedHostPackages
+
+    override suspend fun updateModuleCompatOptions(
+        packageName: String,
+        hostingMode: ModuleHostingMode,
+        advertiseSystemCapCompat: Boolean,
+    ): AppResult<Unit> {
+        val current = modulesState.value
+        val idx = current.indexOfFirst { it.packageName == packageName }
+        if (idx < 0) {
+            return AppResult.Failure(
+                EngineError.Xposed(
+                    modulePackage = packageName,
+                    code = "ENG_XP_NOT_FOUND",
+                    message = "Module $packageName not found",
+                ),
+            )
+        }
+        val updated = current.toMutableList()
+        updated[idx] = current[idx].copy(
+            hostingMode = hostingMode,
+            advertiseSystemCapCompat = advertiseSystemCapCompat,
+        )
+        modulesState.value = updated
+        return AppResult.Success(Unit)
+    }
 
     fun observeScopes(modulePackageName: String): Flow<List<ModuleScope>> =
         scopesState.map { map -> map[modulePackageName].orEmpty() }

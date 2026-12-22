@@ -51,4 +51,23 @@ class ModLabDatabaseMigrationTest {
             db.execSQL("ALTER TABLE xposed_modules ADD COLUMN has_xposed_service INTEGER NOT NULL DEFAULT 0")
         }
     }
+
+    @Test
+    fun `MIGRATION_5_6 adds module compat columns non-destructively`() {
+        val db = mockk<SupportSQLiteDatabase>(relaxed = true)
+        assertEquals(5, ModLabDatabase.MIGRATION_5_6.startVersion)
+        assertEquals(6, ModLabDatabase.MIGRATION_5_6.endVersion)
+
+        ModLabDatabase.MIGRATION_5_6.migrate(db)
+
+        verify(exactly = 1) {
+            db.execSQL("ALTER TABLE xposed_modules ADD COLUMN hosting_mode TEXT NOT NULL DEFAULT 'HOST_DIRECT'")
+        }
+        verify(exactly = 1) {
+            db.execSQL("ALTER TABLE xposed_modules ADD COLUMN advertise_system_cap_compat INTEGER NOT NULL DEFAULT 0")
+        }
+        verify(exactly = 1) {
+            db.execSQL("ALTER TABLE xposed_modules ADD COLUMN has_custom_content_provider INTEGER NOT NULL DEFAULT 0")
+        }
+    }
 }

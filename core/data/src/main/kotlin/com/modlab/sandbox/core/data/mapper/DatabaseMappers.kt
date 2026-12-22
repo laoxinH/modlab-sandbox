@@ -6,6 +6,7 @@ import com.modlab.sandbox.core.data.local.entity.VirtualAppEntity
 import com.modlab.sandbox.core.data.local.entity.XposedModuleEntity
 import com.modlab.sandbox.core.model.AppStealthMode
 import com.modlab.sandbox.core.model.AppStealthPolicyOverride
+import com.modlab.sandbox.core.model.ModuleHostingMode
 import com.modlab.sandbox.core.model.ModuleScope
 import com.modlab.sandbox.core.model.ModuleSource
 import com.modlab.sandbox.core.model.StealthPolicy
@@ -44,6 +45,9 @@ fun XposedModuleEntity.toDomain(): XposedModule = XposedModule(
     staticScope = staticScope,
     settingsActivityClassName = settingsActivity?.takeIf { it.isNotBlank() },
     hasXposedServiceProvider = hasXposedService,
+    hostingMode = parseModuleHostingMode(hostingMode),
+    advertiseSystemCapCompat = advertiseSystemCapCompat,
+    hasCustomContentProvider = hasCustomContentProvider,
 )
 
 fun XposedModule.toEntity(updatedAtMs: Long = 0L): XposedModuleEntity = XposedModuleEntity(
@@ -59,6 +63,9 @@ fun XposedModule.toEntity(updatedAtMs: Long = 0L): XposedModuleEntity = XposedMo
     staticScope = staticScope,
     settingsActivity = settingsActivityClassName?.takeIf { it.isNotBlank() },
     hasXposedService = hasXposedServiceProvider,
+    hostingMode = hostingMode.name,
+    advertiseSystemCapCompat = advertiseSystemCapCompat,
+    hasCustomContentProvider = hasCustomContentProvider,
 )
 
 private fun encodeScopeList(scopes: List<String>): String =
@@ -86,6 +93,9 @@ fun ModuleScope.toEntity(): ModuleScopeEntity = ModuleScopeEntity(
 
 private fun parseModuleSource(raw: String): ModuleSource =
     ModuleSource.entries.firstOrNull { it.name == raw } ?: ModuleSource.LOCAL_IMPORTED
+
+private fun parseModuleHostingMode(raw: String): ModuleHostingMode =
+    ModuleHostingMode.entries.firstOrNull { it.name == raw } ?: ModuleHostingMode.HOST_DIRECT
 
 fun AppStealthPolicyEntity.toDomain(): AppStealthPolicyOverride = AppStealthPolicyOverride(
     packageName = packageName,

@@ -32,6 +32,22 @@ interface XposedModuleDao {
     )
     suspend fun updateEnabled(packageName: String, enabled: Boolean, updatedAtMs: Long): Int
 
+    @Query(
+        """
+        UPDATE xposed_modules
+        SET hosting_mode = :hostingMode,
+            advertise_system_cap_compat = :advertiseSystemCapCompat,
+            updated_at_ms = :updatedAtMs
+        WHERE package_name = :packageName
+        """,
+    )
+    suspend fun updateCompatOptions(
+        packageName: String,
+        hostingMode: String,
+        advertiseSystemCapCompat: Boolean,
+        updatedAtMs: Long,
+    ): Int
+
     @Query("DELETE FROM xposed_modules WHERE package_name = :packageName")
     suspend fun delete(packageName: String): Int
 }

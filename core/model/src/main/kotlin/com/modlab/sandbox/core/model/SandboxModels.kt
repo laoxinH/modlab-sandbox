@@ -106,6 +106,20 @@ enum class ModuleSource {
     LOCAL_IMPORTED,
 }
 
+/**
+ * Controls how an Xposed module's manager UI & ContentProvider/Broadcast IPC are hosted.
+ *
+ * - [HOST_DIRECT]: Default for host-installed modules. Zero sandbox clone; guest IPC passes
+ *   through directly to the host-installed module process.
+ * - [SANDBOX_SAME_UID]: Opt-in compatibility mode (and auto-selected for standalone local modules
+ *   declaring UI/providers when absent on host). Runs the module inside ModLab's same-UID sandbox
+ *   so same-UID provider/broadcast checks succeed without affecting target guest stealth policies.
+ */
+enum class ModuleHostingMode {
+    HOST_DIRECT,
+    SANDBOX_SAME_UID,
+}
+
 data class XposedModule(
     val packageName: String,
     val name: String,
@@ -118,7 +132,16 @@ data class XposedModule(
     val staticScope: Boolean = false,
     val settingsActivityClassName: String? = null,
     val hasXposedServiceProvider: Boolean = false,
-)
+    val hostingMode: ModuleHostingMode = ModuleHostingMode.HOST_DIRECT,
+    val advertiseSystemCapCompat: Boolean = false,
+    val hasCustomContentProvider: Boolean = false,
+) {
+    val isSandboxSameUidHosted: Boolean
+        get() = hostingMode == ModuleHostingMode.SANDBOX_SAME_UID
+
+    val needsManagerOrProviderHosting: Boolean
+        get() = !settingsActivityClassName.isNullOrBlank() || hasXposedServiceProvider || hasCustomContentProvider
+}
 
 data class ModuleScope(
     val modulePackageName: String,

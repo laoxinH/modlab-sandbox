@@ -55,6 +55,12 @@ data class XposedModuleEntity(
     val settingsActivity: String? = null,
     @ColumnInfo(name = "has_xposed_service")
     val hasXposedService: Boolean = false,
+    @ColumnInfo(name = "hosting_mode")
+    val hostingMode: String = com.modlab.sandbox.core.model.ModuleHostingMode.HOST_DIRECT.name,
+    @ColumnInfo(name = "advertise_system_cap_compat")
+    val advertiseSystemCapCompat: Boolean = false,
+    @ColumnInfo(name = "has_custom_content_provider")
+    val hasCustomContentProvider: Boolean = false,
 )
 
 @Entity(

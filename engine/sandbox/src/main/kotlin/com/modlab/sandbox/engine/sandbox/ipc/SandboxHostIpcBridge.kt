@@ -117,7 +117,11 @@ class SandboxHostIpcBridge(
         resolveOrHydratePackage = ::resolveOrHydratePackage,
         resolveComponentSlot = { pkg, proc, uid -> extension.handleResolveComponentSlot(pkg, proc, uid) },
         isHostInstalledXposedModule = { pkg ->
-            loadAllKnownModules().any { it.packageName == pkg && it.source == ModuleSource.HOST_INSTALLED }
+            loadAllKnownModules().any { module ->
+                module.packageName == pkg &&
+                    module.source == ModuleSource.HOST_INSTALLED &&
+                    !module.isSandboxSameUidHosted
+            }
         },
         logger = logger,
         json = json,

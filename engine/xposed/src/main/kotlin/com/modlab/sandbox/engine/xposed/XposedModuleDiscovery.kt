@@ -18,6 +18,7 @@ data class InstalledPackageRecord(
     val apkPath: String,
     val settingsActivityClassName: String? = null,
     val hasXposedServiceProvider: Boolean = false,
+    val hasCustomContentProvider: Boolean = false,
 )
 
 /**
@@ -38,8 +39,10 @@ class AndroidHostPackageProvider(private val context: Context) : HostPackageProv
             val appInfo = pkgInfo.applicationInfo ?: return@mapNotNull null
             val apkPath = appInfo.sourceDir ?: return@mapNotNull null
             val hasServiceProvider = pkgInfo.providers?.any { provider ->
-                provider.name == XPOSED_PROVIDER_CLASS ||
-                    provider.authority?.split(';')?.any { it.endsWith(XPOSED_SERVICE_AUTHORITY_SUFFIX) } == true
+                isXposedServiceProvider(provider.name, provider.authority)
+            } == true
+            val hasCustomProvider = pkgInfo.providers?.any { provider ->
+                isCustomModuleProvider(provider.name, provider.authority)
             } == true
             InstalledPackageRecord(
                 packageName = pkgInfo.packageName,
@@ -48,6 +51,7 @@ class AndroidHostPackageProvider(private val context: Context) : HostPackageProv
                 apkPath = apkPath,
                 settingsActivityClassName = resolveSettingsActivity(pm, pkgInfo.packageName),
                 hasXposedServiceProvider = hasServiceProvider,
+                hasCustomContentProvider = hasCustomProvider,
             )
         }
         AppResult.Success(records)
@@ -90,6 +94,27 @@ class AndroidHostPackageProvider(private val context: Context) : HostPackageProv
             CATEGORY_LIBXPOSED_SETTINGS,
             Intent.CATEGORY_LAUNCHER,
         )
+        private val BOILERPLATE_PROVIDER_PREFIXES = listOf(
+            "androidx.",
+            "android.",
+            "com.google.firebase.provider.",
+            "com.google.android.gms.",
+        )
+
+        fun isXposedServiceProvider(className: String?, authority: String?): Boolean =
+            className == XPOSED_PROVIDER_CLASS ||
+                authority?.split(';')?.any { it.trim().endsWith(XPOSED_SERVICE_AUTHORITY_SUFFIX) } == true
+
+        /**
+         * Generic static Manifest check for whether a module declares a custom non-XposedService
+         * `ContentProvider` (excluding standard AndroidX/Play boilerplate providers).
+         */
+        fun isCustomModuleProvider(className: String?, authority: String?): Boolean {
+            if (authority.isNullOrBlank()) return false
+            if (isXposedServiceProvider(className, authority)) return false
+            val cls = className.orEmpty()
+            return BOILERPLATE_PROVIDER_PREFIXES.none { cls.startsWith(it) }
+        }
     }
 }
 
@@ -121,6 +146,7 @@ class DualSourceModuleLoader(
         isEnabled: Boolean = false,
         settingsActivityClassName: String? = null,
         hasXposedServiceProvider: Boolean = false,
+        hasCustomContentProvider: Boolean = false,
     ): AppResult<DiscoveredXposedModule> = when (val parsed = metadataParser.parseApk(apkFile, packageName)) {
         is AppResult.Failure -> parsed
 
@@ -144,6 +170,7 @@ class DualSourceModuleLoader(
                 staticScope = metadata.staticScope,
                 settingsActivityClassName = settingsActivityClassName,
                 hasXposedServiceProvider = hasXposedServiceProvider,
+                hasCustomContentProvider = hasCustomContentProvider,
             )
             AppResult.Success(DiscoveredXposedModule(module = module, metadata = metadata))
         }
@@ -201,6 +228,7 @@ class DualSourceModuleLoader(
             staticScope = metadata.staticScope,
             settingsActivityClassName = record.settingsActivityClassName,
             hasXposedServiceProvider = record.hasXposedServiceProvider,
+            hasCustomContentProvider = record.hasCustomContentProvider,
         )
         return DiscoveredXposedModule(module = module, metadata = metadata)
     }

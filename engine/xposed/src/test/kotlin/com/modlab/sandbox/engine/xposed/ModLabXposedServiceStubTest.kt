@@ -115,4 +115,71 @@ class ModLabXposedServiceStubTest {
         assertFalse(target.exists())
         assertTrue(storage.listFiles().isEmpty())
     }
+
+    @Test
+    fun `ModLabXposedInterface and ModLabXposedServiceHandler report consistent framework properties`(
+        @TempDir tempDir: File,
+    ) {
+        val compatModules = setOf("com.example.compat.mod")
+        val backend = object : XposedServiceBackend {
+            override val frameworkVersion: String = "1.1.0"
+            override val frameworkVersionCode: Long = 110L
+
+            override fun getScope(modulePackage: String): List<String> = emptyList()
+
+            override fun requestScope(modulePackage: String, packages: List<String>): AppResult<List<String>> =
+                AppResult.Success(packages)
+
+            override fun removeScope(modulePackage: String, packages: List<String>): AppResult<Unit> =
+                AppResult.Success(Unit)
+
+            override fun getFrameworkProperties(modulePackage: String): Long =
+                ModLabXposedInterface.resolveFrameworkProperties(modulePackage in compatModules)
+        }
+        val storage = ModuleRemoteStorage(tempDir)
+        val defaultService = ModLabXposedServiceHandler("com.example.default.mod", storage, backend)
+        val compatService = ModLabXposedServiceHandler("com.example.compat.mod", storage, backend)
+
+        val fakeDispatcher = mockk<XposedChainDispatcher>(relaxed = true)
+        val fakeBackend = mockk<ArtHookBackend>(relaxed = true)
+        val appInfo = mockk<android.content.pm.ApplicationInfo>(relaxed = true)
+        val defaultIface = ModLabXposedInterface("com.example.default.mod", appInfo, fakeDispatcher, fakeBackend)
+        val compatIface = ModLabXposedInterface(
+            modulePackage = "com.example.compat.mod",
+            moduleAppInfo = appInfo,
+            dispatcher = fakeDispatcher,
+            backend = fakeBackend,
+            frameworkProperties = ModLabXposedInterface.resolveFrameworkProperties(advertiseSystemCapCompat = true),
+        )
+
+        assertEquals(IXposedService.PROP_CAP_REMOTE, defaultService.getFrameworkProperties())
+        assertEquals(IXposedService.PROP_CAP_REMOTE, defaultIface.getFrameworkProperties())
+        assertEquals(
+            IXposedService.PROP_CAP_REMOTE or IXposedService.PROP_CAP_SYSTEM,
+            compatService.getFrameworkProperties(),
+        )
+        assertEquals(compatService.getFrameworkProperties(), compatIface.getFrameworkProperties())
+    }
+
+    @Test
+    fun `isCustomModuleProvider detects non-Xposed custom providers while skipping boilerplate`() {
+        assertTrue(
+            AndroidHostPackageProvider.isCustomModuleProvider(
+                "com.example.mod.AdmissionProvider",
+                "com.example.mod.admission",
+            ),
+        )
+        assertFalse(
+            AndroidHostPackageProvider.isCustomModuleProvider(
+                AndroidHostPackageProvider.XPOSED_PROVIDER_CLASS,
+                "com.example.mod.XposedService",
+            ),
+        )
+        assertFalse(
+            AndroidHostPackageProvider.isCustomModuleProvider(
+                "androidx.startup.InitializationProvider",
+                "com.example.mod.androidx-startup",
+            ),
+        )
+    }
 }

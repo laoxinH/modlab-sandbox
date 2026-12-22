@@ -200,8 +200,7 @@ private fun LazyListScope.moduleSection(
             onOpenScopes = { onEvent(ModulesUiEvent.OpenScopeEditor(module)) },
             onOpenLogs = { onOpenModuleLogs(module.packageName) },
             onOpenSettings = { onOpenModuleSettings(module) },
-            onImportToSandbox = { onEvent(ModulesUiEvent.ImportModuleToSandbox(module)) },
-            onRemoveFromSandbox = { onEvent(ModulesUiEvent.RemoveModuleFromSandbox(module)) },
+            onOpenCompat = { onEvent(ModulesUiEvent.OpenCompatSheet(module)) },
         )
     }
 }

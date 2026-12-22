@@ -2,6 +2,7 @@ package com.modlab.sandbox.engine.sandbox.persistence
 
 import com.modlab.sandbox.core.error.AppError
 import com.modlab.sandbox.core.error.AppResult
+import com.modlab.sandbox.core.model.ModuleHostingMode
 import com.modlab.sandbox.core.model.ModuleScope
 import com.modlab.sandbox.core.model.VirtualApp
 import com.modlab.sandbox.core.model.XposedModule
@@ -102,6 +103,21 @@ class InMemorySandboxPersistenceAdapter : SandboxPersistenceAdapter {
         val existing = modulesState.value[packageName] ?: return@withLock AppResult.Success(false)
         val next = modulesState.value.toMutableMap()
         next[packageName] = existing.copy(isEnabled = enabled)
+        modulesState.value = next
+        AppResult.Success(true)
+    }
+
+    override suspend fun updateModuleCompatOptions(
+        packageName: String,
+        hostingMode: ModuleHostingMode,
+        advertiseSystemCapCompat: Boolean,
+    ): AppResult<Boolean> = mutex.withLock {
+        val existing = modulesState.value[packageName] ?: return@withLock AppResult.Success(false)
+        val next = modulesState.value.toMutableMap()
+        next[packageName] = existing.copy(
+            hostingMode = hostingMode,
+            advertiseSystemCapCompat = advertiseSystemCapCompat,
+        )
         modulesState.value = next
         AppResult.Success(true)
     }
