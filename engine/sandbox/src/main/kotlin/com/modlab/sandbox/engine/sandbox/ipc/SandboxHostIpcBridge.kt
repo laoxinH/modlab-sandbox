@@ -7,6 +7,7 @@ import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.core.error.EngineError
 import com.modlab.sandbox.core.model.IconBadgePolicy
 import com.modlab.sandbox.core.model.ModuleScope
+import com.modlab.sandbox.core.model.ModuleScopeMatcher
 import com.modlab.sandbox.core.model.ModuleSource
 import com.modlab.sandbox.core.model.PackageSignatureSnapshot
 import com.modlab.sandbox.core.model.SharedPublicDirectory
@@ -85,6 +86,7 @@ class SandboxHostIpcBridge(
     private val logger: ModLabLogger = NoOpModLabLogger,
     private val abnormalExitRecorder: GuestAbnormalExitRecorder =
         GuestAbnormalExitRecorder(logsDir = File(pathLayout.logsDir()), logger = logger),
+    private val hostModuleReconciler: HostModulePathReconciler? = null,
     private val json: Json = Json { ignoreUnknownKeys = true },
 ) : SandboxLaunchSnapshotPublisher {
     internal val activeSlotCount: Int
@@ -324,11 +326,14 @@ class SandboxHostIpcBridge(
         allModules: List<XposedModule>,
         targetPackageName: String,
         userId: Int,
-    ): List<XposedModule> = allModules.filter { it.isEnabled }.filter { module ->
-        val allScopes = (persistence.observeAllScopesForModule(module.packageName).first() as? AppResult.Success)
-            ?.data
-            .orEmpty()
-        allScopes.isEmpty() || allScopes.any { it.targetPackageName == targetPackageName && it.userId == userId }
+    ): List<XposedModule> {
+        val matched = allModules.filter { it.isEnabled }.filter { module ->
+            val allScopes = (persistence.observeAllScopesForModule(module.packageName).first() as? AppResult.Success)
+                ?.data
+                .orEmpty()
+            ModuleScopeMatcher.matchesTarget(module, allScopes, targetPackageName, userId)
+        }
+        return hostModuleReconciler?.reconcileForLaunch(matched, targetPackageName) ?: matched
     }
 
     private suspend fun loadScopesForTarget(targetPackageName: String, userId: Int): List<ModuleScope> =

@@ -5,6 +5,7 @@ import android.content.Context
 import com.modlab.sandbox.core.common.HiddenApiBridge
 import com.modlab.sandbox.core.common.logging.ModLabLogger
 import com.modlab.sandbox.core.error.AppResult
+import com.modlab.sandbox.engine.api.XposedModuleController
 import com.modlab.sandbox.engine.sandbox.bootstrap.GuestSlotRuntimeCoordinator
 import com.modlab.sandbox.engine.sandbox.ipc.ProcessRole
 import com.modlab.sandbox.engine.sandbox.ipc.SandboxHostBridgeRegistry
@@ -61,9 +62,13 @@ class ModLabApplication : Application() {
     lateinit var guestSlotRuntimeCoordinator: Lazy<GuestSlotRuntimeCoordinator>
 
     @Inject
+    lateinit var xposedModuleController: Lazy<XposedModuleController>
+
+    @Inject
     lateinit var logger: ModLabLogger
 
     private var processRole: ProcessRole = ProcessRole.HostMain
+    private var modulePackageReceiver: HostModulePackageChangeReceiver? = null
 
     override fun attachBaseContext(base: Context) {
         super.attachBaseContext(base)
@@ -84,6 +89,7 @@ class ModLabApplication : Application() {
             onHostMain = {
                 runCatching { externalCacheDir?.mkdirs() }
                 SandboxHostBridgeRegistry.activeBridge = hostIpcBridge.get()
+                registerHostModulePackageReceiver()
                 logger.i(TAG, "Host main process initialized and IPC bridge registered")
             },
             onGuestSlot = { slotIndex ->
@@ -98,6 +104,24 @@ class ModLabApplication : Application() {
                 }
             },
         )
+    }
+
+    private fun registerHostModulePackageReceiver() {
+        if (modulePackageReceiver != null) return
+        val receiver = HostModulePackageChangeReceiver(
+            moduleControllerProvider = { xposedModuleController.get() },
+            logger = logger,
+        )
+        runCatching {
+            registerReceiver(
+                receiver,
+                HostModulePackageChangeReceiver.createIntentFilter(),
+                RECEIVER_NOT_EXPORTED,
+            )
+            modulePackageReceiver = receiver
+        }.onFailure { cause ->
+            logger.w(TAG, "Failed to register host module package change receiver", throwable = cause)
+        }
     }
 
     companion object {
