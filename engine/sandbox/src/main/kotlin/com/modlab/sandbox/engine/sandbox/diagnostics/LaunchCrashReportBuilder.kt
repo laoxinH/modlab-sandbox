@@ -44,6 +44,7 @@ object LaunchCrashReportBuilder {
         "SIGFPE",
         "SIGTRAP",
         "Fatal signal",
+        "GUEST_ABNORMAL_EXIT",
         "ModLabNativeCrash",
         "GuestBootstrapper",
         "GuestLaunchSplash",
@@ -69,7 +70,7 @@ object LaunchCrashReportBuilder {
             appendStoredCrashesSection(input.storedCrashes)
             appendStoredNativeCrashesSection(input.storedNativeCrashes)
             appendCrashBufferSection(input.runtimeSnapshot.crashLogcatLines)
-            appendProcessExitSection(input.runtimeSnapshot.processExits)
+            appendProcessExitSection(input.runtimeSnapshot.processExits, input.launchEvents)
             appendLaunchTimelineSection(input.launchEvents)
             appendCriticalLogHighlights(input.runtimeSnapshot.logcatLines, input.targetPackageName)
             appendXposedLogsSection(input.xposedLogs, input.targetPackageName)
@@ -191,18 +192,39 @@ object LaunchCrashReportBuilder {
         appendLine()
     }
 
-    private fun StringBuilder.appendProcessExitSection(exits: List<ProcessExitSummary>) {
-        appendLine("--- 5. System Process Exit Reasons (Native Crash / ANR / Signal) (${exits.size}) ---")
+    private fun StringBuilder.appendProcessExitSection(exits: List<ProcessExitSummary>, launchEvents: List<String>) {
+        val abnormalExits = launchEvents.mapNotNull(GuestAbnormalExitFormatter::parseJournalLine)
+        val totalCount = abnormalExits.size + exits.size
+        appendLine("--- 5. System Process Exit Reasons (Native Crash / ANR / Signal) ($totalCount) ---")
+        if (abnormalExits.isNotEmpty()) {
+            appendLine("[沙盒进程异常退出记录 (${abnormalExits.size})]")
+            abnormalExits.asReversed().forEach { entry ->
+                appendLine(GuestAbnormalExitFormatter.formatReadableEntry(entry))
+            }
+            if (exits.isNotEmpty()) appendLine()
+        }
         if (exits.isEmpty()) {
-            appendLine("(No historical process exit records returned by ActivityManager)")
+            if (abnormalExits.isEmpty()) {
+                appendLine("(No historical process exit records returned by ActivityManager)")
+            }
             appendLine()
             return
         }
+        if (abnormalExits.isNotEmpty()) {
+            appendLine("[系统历史进程退出记录 (${exits.size})]")
+        }
         exits.forEach { exit ->
             val ts = GuestCrashAndLaunchLogRecorder.formatUtcTimestamp(exit.timestampMs)
+            val statusDisplay = GuestAbnormalExitFormatter.formatSignalStatus(exit.reasonCode, exit.statusCode)
+            val reasonCode = AndroidRuntimeLogCollector.reasonCodeName(exit.reasonCode)
+            val cnCause = GuestAbnormalExitFormatter.classifyChineseCause(
+                exitReason = reasonCode,
+                statusField = statusDisplay,
+                silentExit = false,
+            )
             appendLine(
-                "$ts | ${exit.processName} (pid=${exit.pid}) | ${exit.reasonLabel} " +
-                    "| status=${exit.statusCode} | ${exit.description}",
+                "$ts | 【$cnCause】 ${exit.processName} (pid=${exit.pid}) | ${exit.reasonLabel} " +
+                    "| status=$statusDisplay | ${exit.description}",
             )
             val snippet = exit.traceSnippet?.takeIf { it.isNotBlank() }
             if (snippet != null) {

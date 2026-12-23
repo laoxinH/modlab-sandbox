@@ -18,6 +18,8 @@ import com.modlab.sandbox.engine.sandbox.bootstrap.GuestProcessBootstrapper
 import com.modlab.sandbox.engine.sandbox.bootstrap.GuestSlotRuntimeCoordinator
 import com.modlab.sandbox.engine.sandbox.bootstrap.SharedActivityThreadHandlerHolder
 import com.modlab.sandbox.engine.sandbox.controller.SandboxPackageInstaller
+import com.modlab.sandbox.engine.sandbox.diagnostics.AndroidProcessExitReasonLookup
+import com.modlab.sandbox.engine.sandbox.diagnostics.GuestAbnormalExitRecorder
 import com.modlab.sandbox.engine.sandbox.diagnostics.XposedLogRingBuffer
 import com.modlab.sandbox.engine.sandbox.ipc.AndroidGuestIpcClient
 import com.modlab.sandbox.engine.sandbox.ipc.CrashLoopCircuitBreaker
@@ -30,6 +32,7 @@ import com.modlab.sandbox.engine.sandbox.ipc.SandboxLaunchSnapshotPublisher
 import com.modlab.sandbox.engine.sandbox.ipc.SandboxLaunchSnapshotStore
 import com.modlab.sandbox.engine.sandbox.ipc.SlotDeathMonitor
 import com.modlab.sandbox.engine.sandbox.path.SandboxPathLayout
+import com.modlab.sandbox.engine.sandbox.path.logsDir
 import com.modlab.sandbox.engine.sandbox.persistence.IconBadgePolicyProvider
 import com.modlab.sandbox.engine.sandbox.persistence.SandboxPersistenceAdapter
 import com.modlab.sandbox.engine.sandbox.persistence.SharedPublicDirectoriesProvider
@@ -184,6 +187,11 @@ object SandboxRuntimeModule {
             xposedLogRingBuffer = xposedLogRingBuffer,
             launchProgressBus = launchProgressBus,
             slotDeathMonitor = slotDeathMonitor,
+            abnormalExitRecorder = GuestAbnormalExitRecorder(
+                logsDir = File(pathLayout.logsDir()),
+                exitReasonLookup = AndroidProcessExitReasonLookup(context),
+                logger = logger,
+            ),
             onSyncTaskWatcher = syncWatcher,
             logger = logger,
         )

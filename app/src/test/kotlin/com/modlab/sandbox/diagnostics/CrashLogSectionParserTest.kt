@@ -48,4 +48,20 @@ class CrashLogSectionParserTest {
         assertEquals("沙盒启动与页面生命周期时间线", sections[5].title)
         assertFalse(sections[5].isCritical)
     }
+
+    @Test
+    fun `parse highlights section 5 abnormal exit summary as critical card`() {
+        val sample = """
+            --- 5. System Process Exit Reasons (Native Crash / ANR / Signal) (1) ---
+            [沙盒进程异常退出记录 (1)]
+            【静默信号终止 (SIGBUS)】 2026-12-23T05:30:00.000Z | com.demo.app (pid=4242, :p0)
+              原因: CRASH_NATIVE | 状态/信号: 7(SIGBUS) | 无崩溃堆栈（静默退出）
+        """.trimIndent()
+
+        val sections = CrashLogSectionParser.parse(sample)
+        assertEquals(1, sections.size)
+        assertEquals("异常退出与静默终止记录（信号 / 低内存 / 冻结 / ANR）", sections[0].title)
+        assertTrue(sections[0].isCritical)
+        assertTrue(sections[0].body.contains("静默信号终止 (SIGBUS)"))
+    }
 }

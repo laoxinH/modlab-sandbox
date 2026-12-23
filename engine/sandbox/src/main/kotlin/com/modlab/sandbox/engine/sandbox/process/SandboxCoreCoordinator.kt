@@ -56,6 +56,7 @@ class SandboxCoreCoordinator(
     private val processLauncher: GuestProcessLauncher,
     private val logger: ModLabLogger = NoOpModLabLogger,
     private val onSlotManuallyStopped: (Int) -> Unit = {},
+    private val onBeforeTerminateSlot: (Int) -> Unit = {},
     private val isolatedSlotPool: IsolatedSlotPool = IsolatedSlotPool(),
 ) {
     private val launchOrchestrator = GuestLaunchOrchestrator(
@@ -63,6 +64,7 @@ class SandboxCoreCoordinator(
         intentRewriter = intentRewriter,
         processLauncher = processLauncher,
         logger = logger,
+        onBeforeTerminateSlot = onBeforeTerminateSlot,
     )
     fun observeSlots(): StateFlow<List<ProcessSlotSnapshot>> = slotPool.observeSlots()
 
@@ -141,6 +143,7 @@ class SandboxCoreCoordinator(
 
         var firstFailure: AppResult.Failure? = null
         for (previous in releasedSlots) {
+            onBeforeTerminateSlot(previous.slotIndex)
             intentRewriter.clearAuthoritiesForSlot(previous.slotIndex)
             if (resetCrashLoop) {
                 onSlotManuallyStopped(previous.slotIndex)
@@ -181,6 +184,7 @@ class SandboxCoreCoordinator(
         current: ProcessSlotSnapshot,
         resetCrashLoop: Boolean,
     ): AppResult<Unit> {
+        onBeforeTerminateSlot(slotIndex)
         intentRewriter.clearAuthoritiesForSlot(slotIndex)
         if (resetCrashLoop) {
             onSlotManuallyStopped(slotIndex)
@@ -224,6 +228,7 @@ class SandboxCoreCoordinator(
     ): AppResult<ProcessSlotSnapshot> = slotPool.adoptOrMarkRunning(slotIndex, packageName, userId, pid)
 
     suspend fun releaseSlot(slotIndex: Int): AppResult<Unit> {
+        onBeforeTerminateSlot(slotIndex)
         intentRewriter.clearAuthoritiesForSlot(slotIndex)
         return slotPool.releaseSlot(slotIndex)
     }
