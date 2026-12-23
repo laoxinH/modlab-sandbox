@@ -112,7 +112,7 @@ void ResolveFdPathLocalAsyncSafe(int fd, char* out_buf, std::size_t out_cap) noe
 const char* ResolveRelativePathAsyncSafe(
     int dirfd, const char* raw_path, char* out_buf, std::size_t out_cap) noexcept {
     if (raw_path == nullptr || raw_path[0] == '/' || dirfd == AT_FDCWD || dirfd < 0) return raw_path;
-    char dir_path[512];
+    char dir_path[384];
     ResolveFdPathLocalAsyncSafe(dirfd, dir_path, sizeof(dir_path));
     if (dir_path[0] != '/') return raw_path;
     const std::size_t dlen = std::strlen(dir_path);
@@ -125,7 +125,7 @@ const char* ResolveRelativePathAsyncSafe(
     return out_buf;
 }
 
-void HandleOpenatAsyncSafe(
+__attribute__((noinline)) void HandleOpenatAsyncSafe(
     const SeccompFlatSnapshot& snap,
     std::uint64_t* regs) noexcept {
     const int dirfd = static_cast<int>(static_cast<std::int64_t>(regs[0]));
@@ -133,7 +133,7 @@ void HandleOpenatAsyncSafe(
     const long flags = static_cast<long>(regs[2]);
     const long mode = static_cast<long>(regs[3]);
 
-    char abs_buf[1024];
+    char abs_buf[512];
     const char* lookup_path = ResolveRelativePathAsyncSafe(dirfd, raw_path, abs_buf, sizeof(abs_buf));
     if (IsIsolatedDeniedAsyncSafe(snap, lookup_path)) {
         regs[0] = static_cast<std::uint64_t>(static_cast<std::int64_t>(-EACCES));
@@ -158,7 +158,7 @@ void HandleOpenatAsyncSafe(
         return;
     }
 
-    char redirected[1024];
+    char redirected[512];
     const bool did_redirect = RedirectPathAsyncSafe(snap, lookup_path, redirected, sizeof(redirected));
     const char* effective = did_redirect ? redirected : raw_path;
     const long effective_dirfd = did_redirect ? AT_FDCWD : static_cast<long>(dirfd);
@@ -168,18 +168,18 @@ void HandleOpenatAsyncSafe(
         __NR_openat, effective_dirfd, reinterpret_cast<long>(effective), flags, mode, 0, 0));
 }
 
-void HandleReadlinkatAsyncSafe(const SeccompFlatSnapshot& snap, std::uint64_t* regs) noexcept {
+__attribute__((noinline)) void HandleReadlinkatAsyncSafe(const SeccompFlatSnapshot& snap, std::uint64_t* regs) noexcept {
     const int dirfd = static_cast<int>(static_cast<std::int64_t>(regs[0]));
     const char* raw_path = reinterpret_cast<const char*>(regs[1]);
     char* buf = reinterpret_cast<char*>(regs[2]);
     const std::size_t bufsiz = static_cast<std::size_t>(regs[3]);
-    char abs_buf[1024];
+    char abs_buf[512];
     const char* lookup_path = ResolveRelativePathAsyncSafe(dirfd, raw_path, abs_buf, sizeof(abs_buf));
     if (IsIsolatedDeniedAsyncSafe(snap, lookup_path)) {
         regs[0] = static_cast<std::uint64_t>(static_cast<std::int64_t>(-EACCES));
         return;
     }
-    char redirected[1024];
+    char redirected[512];
     const bool did_redirect = RedirectPathAsyncSafe(snap, lookup_path, redirected, sizeof(redirected));
     const char* effective = did_redirect ? redirected : raw_path;
     const long effective_dirfd = did_redirect ? AT_FDCWD : static_cast<long>(dirfd);
@@ -197,19 +197,19 @@ void HandleReadlinkatAsyncSafe(const SeccompFlatSnapshot& snap, std::uint64_t* r
     regs[0] = static_cast<std::uint64_t>(rc);
 }
 
-void HandlePathAtSyscallAsyncSafe(
+__attribute__((noinline)) void HandlePathAtSyscallAsyncSafe(
     const SeccompFlatSnapshot& snap,
     long nr,
     std::uint64_t* regs) noexcept {
     const int dirfd = static_cast<int>(static_cast<std::int64_t>(regs[0]));
     const char* raw_path = reinterpret_cast<const char*>(regs[1]);
-    char abs_buf[1024];
+    char abs_buf[512];
     const char* lookup_path = ResolveRelativePathAsyncSafe(dirfd, raw_path, abs_buf, sizeof(abs_buf));
     if (IsIsolatedDeniedAsyncSafe(snap, lookup_path)) {
         regs[0] = static_cast<std::uint64_t>(static_cast<std::int64_t>(-EACCES));
         return;
     }
-    char redirected[1024];
+    char redirected[512];
     const bool did_redirect = RedirectPathAsyncSafe(snap, lookup_path, redirected, sizeof(redirected));
     const char* effective = did_redirect ? redirected : raw_path;
     const long effective_dirfd = did_redirect ? AT_FDCWD : static_cast<long>(regs[0]);

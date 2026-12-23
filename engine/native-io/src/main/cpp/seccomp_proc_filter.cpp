@@ -105,11 +105,16 @@ bool IsSmapsHeader(const char* line, std::size_t len) noexcept {
 }
 
 std::size_t ApplyLineRewrites(
-    const char* line, std::size_t len, const SeccompFlatSnapshot& snap, char* out, std::size_t out_cap) noexcept {
+    const char* line,
+    std::size_t len,
+    const SeccompFlatSnapshot& snap,
+    char* out,
+    std::size_t out_cap,
+    char* scratch,
+    std::size_t scratch_cap) noexcept {
     std::size_t cur_len = len < out_cap ? len : out_cap;
     std::memcpy(out, line, cur_len);
     if (snap.path_rewrite_count == 0) return cur_len;
-    char scratch[2048];
     for (std::uint16_t i = 0; i < snap.path_rewrite_count; ++i) {
         const auto& rw = snap.path_rewrites[i];
         if (rw.src.len == 0) continue;
@@ -119,14 +124,14 @@ std::size_t ApplyLineRewrites(
             const char* hit = FindSubstr(out + src_pos, cur_len - src_pos, rw.src.data, rw.src.len);
             if (hit == nullptr) {
                 const std::size_t rem = cur_len - src_pos;
-                if (dst_pos + rem > sizeof(scratch)) break;
+                if (dst_pos + rem > scratch_cap) break;
                 std::memcpy(scratch + dst_pos, out + src_pos, rem);
                 dst_pos += rem;
                 break;
             }
             changed = true;
             const std::size_t before = static_cast<std::size_t>(hit - (out + src_pos));
-            if (dst_pos + before + rw.dst.len > sizeof(scratch)) { changed = false; break; }
+            if (dst_pos + before + rw.dst.len > scratch_cap) { changed = false; break; }
             if (before > 0) { std::memcpy(scratch + dst_pos, out + src_pos, before); dst_pos += before; }
             if (rw.dst.len > 0) { std::memcpy(scratch + dst_pos, rw.dst.data, rw.dst.len); dst_pos += rw.dst.len; }
             src_pos += before + rw.src.len;
@@ -138,7 +143,8 @@ std::size_t ApplyLineRewrites(
 
 bool ProcessProcLine(
     int vfd, const char* line, std::size_t len, bool has_nl,
-    SeccompProcKind kind, const SeccompFlatSnapshot& snap, bool& skip_smaps_block) noexcept {
+    SeccompProcKind kind, const SeccompFlatSnapshot& snap, bool& skip_smaps_block,
+    char* work_a, char* work_b, std::size_t work_cap) noexcept {
     if (kind == SeccompProcKind::kStatus) {
         if (snap.process_short_name_len > 0 && len >= 6 && std::memcmp(line, "Name:\t", 6) == 0) {
             if (!WriteAllSyscall(vfd, "Name:\t", 6) ||
@@ -172,21 +178,19 @@ bool ProcessProcLine(
         }
         return true;
     }
-    char rewritten[2048];
     const std::size_t rw_len = (is_maps || kind == SeccompProcKind::kMountInfo || kind == SeccompProcKind::kMounts)
-        ? ApplyLineRewrites(line, len, snap, rewritten, sizeof(rewritten))
-        : (len < sizeof(rewritten) ? (std::memcpy(rewritten, line, len), len) : sizeof(rewritten));
-    const bool drop = LineHasHideToken(rewritten, rw_len, snap);
+        ? ApplyLineRewrites(line, len, snap, work_a, work_cap, work_b, work_cap)
+        : (len < work_cap ? (std::memcpy(work_a, line, len), len) : work_cap);
+    const bool drop = LineHasHideToken(work_a, rw_len, snap);
     if (kind == SeccompProcKind::kSmaps) skip_smaps_block = drop;
     if (drop) return true;
     if (is_maps) {
-        char norm_buf[2048];
-        const std::size_t norm_len = NormalizeTruncatedAnonMapsLine(rewritten, rw_len, norm_buf, sizeof(norm_buf));
+        const std::size_t norm_len = NormalizeTruncatedAnonMapsLine(work_a, rw_len, work_b, work_cap);
         if (norm_len > 0) {
-            return WriteAllSyscall(vfd, norm_buf, norm_len) && (!has_nl || WriteAllSyscall(vfd, "\n", 1));
+            return WriteAllSyscall(vfd, work_b, norm_len) && (!has_nl || WriteAllSyscall(vfd, "\n", 1));
         }
     }
-    return WriteAllSyscall(vfd, rewritten, rw_len) && (!has_nl || WriteAllSyscall(vfd, "\n", 1));
+    return WriteAllSyscall(vfd, work_a, rw_len) && (!has_nl || WriteAllSyscall(vfd, "\n", 1));
 }
 
 const char* StripProcSelfPrefix(const char* orig_path, int self_pid) noexcept {
@@ -236,7 +240,7 @@ long TryApplyFlatRewrites(
         if (rw.src.len == 0 || ulen < rw.src.len || std::memcmp(buf, rw.src.data, rw.src.len) != 0) continue;
         if (ulen > rw.src.len && rw.src.data[rw.src.len - 1] != '/' && buf[rw.src.len] != '/') continue;
         const std::size_t suffix_len = ulen - rw.src.len;
-        char tmp[1024];
+        char tmp[512];
         if (static_cast<std::size_t>(rw.dst.len) + suffix_len > sizeof(tmp)) return orig_len;
         std::memcpy(tmp, rw.dst.data, rw.dst.len);
         if (suffix_len > 0) std::memcpy(tmp + rw.dst.len, buf + rw.src.len, suffix_len);
@@ -303,7 +307,7 @@ int VirtualizeProcFdAsyncSafe(
         return real_fd;
     }
 
-    char read_buf[4096], line_buf[2048];
+    char read_buf[512], line_buf[768], work_a[768], work_b[768];
     std::size_t line_len = 0;
     bool skip_smaps_block = false, write_ok = true;
     while (write_ok) {
@@ -313,7 +317,8 @@ int VirtualizeProcFdAsyncSafe(
         if (n <= 0) break;
         for (long i = 0; i < n && write_ok; ++i) {
             if (read_buf[i] == '\n') {
-                write_ok = ProcessProcLine(vfd, line_buf, line_len, true, kind, snap, skip_smaps_block);
+                write_ok = ProcessProcLine(
+                    vfd, line_buf, line_len, true, kind, snap, skip_smaps_block, work_a, work_b, sizeof(work_a));
                 line_len = 0;
             } else if (line_len < sizeof(line_buf)) {
                 line_buf[line_len++] = read_buf[i];
@@ -321,7 +326,8 @@ int VirtualizeProcFdAsyncSafe(
         }
     }
     if (write_ok && line_len > 0) {
-        write_ok = ProcessProcLine(vfd, line_buf, line_len, false, kind, snap, skip_smaps_block);
+        write_ok = ProcessProcLine(
+            vfd, line_buf, line_len, false, kind, snap, skip_smaps_block, work_a, work_b, sizeof(work_a));
     }
     if (write_ok && modlab_raw_syscall6(SYS_lseek, vfd, 0, SEEK_SET, 0, 0, 0) == 0) {
         modlab_raw_syscall6(SYS_close, real_fd, 0, 0, 0, 0, 0);
