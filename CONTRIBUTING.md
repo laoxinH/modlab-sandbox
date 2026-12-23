@@ -48,6 +48,9 @@
 ### 4. 安全与合规红线
 
 - 严禁提交任何签名密钥（`*.jks` / `*.keystore`）、`local.properties`、个人 Token、测试 APK 或临时日志产物。
+- **固定签名配置（本地开发与 GitHub Release 统一）**：
+  - 维护者可在仓库外生成固定 PKCS12 正式签名文件（例如 `~/.android/modlab-release.jks`），并在被 `.gitignore` 忽略的 `local.properties` 中配置 `MODLAB_SIGNING_STORE_FILE`、`MODLAB_SIGNING_STORE_PASSWORD`、`MODLAB_SIGNING_KEY_ALIAS`、`MODLAB_SIGNING_KEY_PASSWORD`；同时在 GitHub Repository Secrets 配置对应的 `MODLAB_SIGNING_KEYSTORE_BASE64` 与其余 3 项密码/别名。
+  - 配置后，本地 `debug` / `releaseVerify` / `release`（可通过 `MODLAB_SIGN_DEBUG_WITH_RELEASE=false` 关闭 `debug` 复用）与 GitHub Release 正式包均使用同一签名证书，可跨版本无缝覆盖升级；未配置密钥的外部贡献者与 PR CI 自动回退至默认 `debug` 签名，零配置即可编译。
 - 引入第三方依赖必须核对开源许可证与 16KB 页对齐情况，并在 [NOTICE](NOTICE) 中同步更新归属声明。
 
 ---

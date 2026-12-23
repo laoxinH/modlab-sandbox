@@ -47,6 +47,9 @@ android {
             keyPasswordValue != null &&
             file(keystorePath).isFile
 
+    val signDebugWithRelease =
+        resolveSigningProperty("MODLAB_SIGN_DEBUG_WITH_RELEASE")?.equals("false", ignoreCase = true) != true
+
     signingConfigs {
         if (hasReleaseSigning) {
             create("release") {
@@ -54,11 +57,18 @@ android {
                 storePassword = keystorePassword
                 keyAlias = keyAliasName
                 keyPassword = keyPasswordValue
+                enableV2Signing = true
+                enableV3Signing = true
             }
         }
     }
 
     buildTypes {
+        debug {
+            if (hasReleaseSigning && signDebugWithRelease) {
+                signingConfig = signingConfigs.getByName("release")
+            }
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
@@ -72,7 +82,12 @@ android {
         }
         create("releaseVerify") {
             initWith(getByName("release"))
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig =
+                if (hasReleaseSigning) {
+                    signingConfigs.getByName("release")
+                } else {
+                    signingConfigs.getByName("debug")
+                }
             matchingFallbacks += listOf("release")
         }
     }

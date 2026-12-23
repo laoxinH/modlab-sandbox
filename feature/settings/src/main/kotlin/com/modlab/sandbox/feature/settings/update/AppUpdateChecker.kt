@@ -173,9 +173,13 @@ private data class GitHubReleaseDto(
 ) {
     fun toReleaseInfo(normalizedVersion: String): GitHubReleaseInfo {
         val apkAssets = assets.filter { it.name.endsWith(".apk", ignoreCase = true) }
-        val preferredApk = apkAssets.firstOrNull {
-            it.name.contains("arm64", ignoreCase = true) || it.name.contains("release", ignoreCase = true)
-        } ?: apkAssets.firstOrNull()
+        val signedReleaseApks = apkAssets.filterNot {
+            it.name.contains("releaseVerify", ignoreCase = true) || it.name.contains("debug", ignoreCase = true)
+        }
+        val preferredApk = signedReleaseApks.firstOrNull { it.name.contains("arm64", ignoreCase = true) }
+            ?: signedReleaseApks.firstOrNull()
+            ?: apkAssets.firstOrNull { it.name.contains("arm64", ignoreCase = true) }
+            ?: apkAssets.firstOrNull()
         return GitHubReleaseInfo(
             tagName = tagName,
             versionName = normalizedVersion,
