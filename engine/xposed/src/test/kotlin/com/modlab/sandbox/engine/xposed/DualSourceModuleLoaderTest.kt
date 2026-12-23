@@ -46,9 +46,13 @@ class DualSourceModuleLoaderTest {
         val loader = DualSourceModuleLoader(hostProvider)
         val result = loader.discoverHostModules()
 
-        val modules = assertInstanceOf(AppResult.Success::class.java, result).data as List<*>
-        assertEquals(1, modules.size)
-        val discovered = modules.single() as DiscoveredXposedModule
+        val report = assertInstanceOf(AppResult.Success::class.java, result).data as HostModuleDiscoveryReport
+        assertEquals(1, report.discovered.size)
+        assertEquals(setOf("com.host.mod", "com.regular.app", "com.old.mod"), report.installedHostPackages)
+        assertEquals(1, report.parseFailures.size)
+        assertEquals("com.old.mod", report.parseFailures.single().packageName)
+        assertEquals(XposedModuleMetadataParser.CODE_UNSUPPORTED_API, report.parseFailures.single().errorCode)
+        val discovered = report.discovered.single()
         assertEquals("com.host.mod", discovered.module.packageName)
         assertEquals("Host Mod", discovered.module.name)
         assertEquals(ModuleSource.HOST_INSTALLED, discovered.module.source)

@@ -103,7 +103,16 @@ data class ModuleLoadReport(
     val loadedModulePackages: List<String>,
     val failures: List<EngineError.Xposed>,
     val lazySkipped: Boolean = false,
+    val failedModules: Map<String, String> = failures.toFailedModulesMap(),
 )
+
+typealias XposedRuntimeReport = ModuleLoadReport
+
+fun List<EngineError.Xposed>.toFailedModulesMap(): Map<String, String> = linkedMapOf<String, String>().apply {
+    for (err in this@toFailedModulesMap) {
+        putIfAbsent(err.modulePackage, "${err.code}: ${err.message}")
+    }
+}
 
 /**
  * Orchestrates LSPlant initialization and libxposed API 102 module loading with per-module fault isolation.
@@ -289,6 +298,17 @@ class XposedRuntimeEngine(
         dispatchPackageReady: Boolean,
     ): AppResult<Unit> {
         val modulePkg = candidate.module.packageName
+        candidate.metadataError?.let { return AppResult.Failure(it) }
+        if (candidate.metadata.entryClasses.isEmpty()) {
+            return AppResult.Failure(
+                EngineError.Xposed(
+                    modulePackage = modulePkg,
+                    code = XposedModuleMetadataParser.CODE_MISSING_ENTRY_CLASS,
+                    message = "No entry classes declared for module $modulePkg",
+                    context = mapOf("targetPackage" to request.targetPackageName),
+                ),
+            )
+        }
         val moduleAppInfo = request.moduleAppInfoFactory(candidate)
         val xposedInterface = ModLabXposedInterface(
             modulePackage = modulePkg,

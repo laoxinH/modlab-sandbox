@@ -202,6 +202,8 @@ private fun LazyListScope.moduleSection(
             isBusy = module.packageName in uiState.busyModules,
             isInstalledInSandbox = module.packageName in uiState.sandboxInstalledPackages,
             scopeCount = uiState.scopeCounts[module.packageName],
+            discoveryFailure = uiState.discoveryFailures[module.packageName],
+            onInspectFailure = { failure -> onEvent(ModulesUiEvent.InspectDiscoveryFailure(failure)) },
             modifier = Modifier.animateItem(
                 fadeInSpec = ModLabMotion.listItemFadeSpec(),
                 placementSpec = ModLabMotion.listItemPlacementSpec(),

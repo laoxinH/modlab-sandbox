@@ -381,15 +381,7 @@ private fun CrashLogFullTextList(
 @Composable
 private fun CrashLogLineItem(entry: IndexedLogLine, showLineNumber: Boolean) {
     val line = entry.text
-    val isErrorLine = line.contains("FATAL") ||
-        line.contains("Exception") ||
-        line.contains("Error") ||
-        line.contains("GUEST_ABNORMAL_EXIT") ||
-        line.contains("SIGSEGV") ||
-        line.contains("SIGBUS") ||
-        line.contains("SIGKILL") ||
-        line.contains("SIGILL") ||
-        line.contains("SIGSYS")
+    val isErrorLine = ERROR_LINE_TOKENS.any { token -> line.contains(token) }
     val displayText = if (showLineNumber) "L${entry.lineNumber}: $line" else line
     SelectionContainer {
         Text(
@@ -399,6 +391,20 @@ private fun CrashLogLineItem(entry: IndexedLogLine, showLineNumber: Boolean) {
         )
     }
 }
+
+private val ERROR_LINE_TOKENS = listOf(
+    "FATAL",
+    "Exception",
+    "Error",
+    "GUEST_ABNORMAL_EXIT",
+    "moduleFailures=",
+    "XposedFailure:",
+    "SIGSEGV",
+    "SIGBUS",
+    "SIGKILL",
+    "SIGILL",
+    "SIGSYS",
+)
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable

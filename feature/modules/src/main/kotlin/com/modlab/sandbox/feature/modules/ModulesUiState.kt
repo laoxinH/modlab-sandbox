@@ -3,6 +3,7 @@ package com.modlab.sandbox.feature.modules
 import androidx.compose.runtime.Immutable
 import com.modlab.sandbox.core.error.ModLabError
 import com.modlab.sandbox.core.model.IconBadgePolicy
+import com.modlab.sandbox.core.model.ModuleDiscoveryFailure
 import com.modlab.sandbox.core.model.ModuleSource
 import com.modlab.sandbox.core.model.VirtualApp
 import com.modlab.sandbox.core.model.XposedModule
@@ -64,6 +65,8 @@ data class ModulesUiState(
     val iconBadgePolicy: IconBadgePolicy = IconBadgePolicy(),
     val busyModules: Set<String> = emptySet(),
     val scopeCounts: Map<String, Int> = emptyMap(),
+    val discoveryFailures: Map<String, ModuleDiscoveryFailure> = emptyMap(),
+    val inspectedFailure: ModuleDiscoveryFailure? = null,
     val scopeEditor: ScopeEditorState? = null,
     val compatSheetModulePackage: String? = null,
     val bannerError: ModLabError? = null,
@@ -133,6 +136,12 @@ sealed interface ModulesUiEvent {
     sealed interface CompatEvent : ModulesUiEvent
 
     data object RefreshHostModules : ModulesUiEvent
+
+    data object SilentResumeSyncHostModules : ModulesUiEvent
+
+    data class InspectDiscoveryFailure(val failure: ModuleDiscoveryFailure) : ModulesUiEvent
+
+    data object DismissDiscoveryFailureDialog : ModulesUiEvent
 
     data class ImportLocalModulePath(val apkPath: String) : ModulesUiEvent
 

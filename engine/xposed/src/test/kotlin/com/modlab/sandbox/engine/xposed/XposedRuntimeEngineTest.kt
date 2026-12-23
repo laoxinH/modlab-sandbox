@@ -162,6 +162,7 @@ class XposedRuntimeEngineTest {
         assertEquals(1, report.failures.size)
         assertEquals("com.mod.failing", report.failures.single().modulePackage)
         assertEquals("ENG_XP_MODULE_LOAD_FAILED", report.failures.single().code)
+        assertTrue(report.failedModules["com.mod.failing"].orEmpty().startsWith("ENG_XP_MODULE_LOAD_FAILED:"))
         assertEquals(1, faults.size)
         assertEquals(
             listOf(

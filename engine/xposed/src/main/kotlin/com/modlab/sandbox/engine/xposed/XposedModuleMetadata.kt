@@ -19,7 +19,11 @@ data class XposedModuleMetadata(
     val properties: Map<String, String> = emptyMap(),
 )
 
-data class DiscoveredXposedModule(val module: XposedModule, val metadata: XposedModuleMetadata)
+data class DiscoveredXposedModule(
+    val module: XposedModule,
+    val metadata: XposedModuleMetadata,
+    val metadataError: EngineError.Xposed? = null,
+)
 
 /**
  * Pure JVM parser for libxposed API 102 module metadata (`META-INF/xposed/module.prop`,
@@ -30,7 +34,7 @@ class XposedModuleMetadataParser {
         if (!apkFile.isFile || !apkFile.canRead()) {
             return failure(
                 modulePackage = packageNameHint,
-                code = "ENG_XP_APK_UNREADABLE",
+                code = CODE_APK_UNREADABLE,
                 message = "Module APK does not exist or is unreadable: ${apkFile.path}",
             )
         }
@@ -44,7 +48,7 @@ class XposedModuleMetadataParser {
         } catch (ex: IOException) {
             failure(
                 modulePackage = packageNameHint,
-                code = "ENG_XP_APK_CORRUPT",
+                code = CODE_APK_CORRUPT,
                 message = "Failed to read module APK archive: ${ex.message}",
                 cause = ex,
             )
@@ -60,7 +64,7 @@ class XposedModuleMetadataParser {
         if (modulePropText == null) {
             return failure(
                 modulePackage = packageNameHint,
-                code = "ENG_XP_MISSING_MODULE_PROP",
+                code = CODE_MISSING_MODULE_PROP,
                 message = "Missing $ENTRY_MODULE_PROP; legacy Xposed API 82 modules are not supported",
             )
         }
@@ -74,7 +78,7 @@ class XposedModuleMetadataParser {
 
             entryClasses.isEmpty() -> failure(
                 modulePackage = packageNameHint,
-                code = "ENG_XP_MISSING_ENTRY_CLASS",
+                code = CODE_MISSING_ENTRY_CLASS,
                 message = "Missing or empty $ENTRY_JAVA_INIT in module $packageNameHint",
             )
 
@@ -94,19 +98,19 @@ class XposedModuleMetadataParser {
     private fun validateApiVersion(minApi: Int?, targetApi: Int?, packageNameHint: String): AppResult.Failure? = when {
         minApi == null -> failure(
             modulePackage = packageNameHint,
-            code = "ENG_XP_INVALID_API_VERSION",
+            code = CODE_INVALID_API_VERSION,
             message = "Missing or non-numeric minApiVersion in $ENTRY_MODULE_PROP",
         )
 
         minApi < MIN_SUPPORTED_API || minApi > MAX_SUPPORTED_API -> failure(
             modulePackage = packageNameHint,
-            code = "ENG_XP_UNSUPPORTED_API",
+            code = CODE_UNSUPPORTED_API,
             message = "Unsupported libxposed minApiVersion=$minApi (supported: $MIN_SUPPORTED_API..$MAX_SUPPORTED_API)",
         )
 
         targetApi != null && targetApi < MIN_SUPPORTED_API -> failure(
             modulePackage = packageNameHint,
-            code = "ENG_XP_UNSUPPORTED_API",
+            code = CODE_UNSUPPORTED_API,
             message = "Unsupported libxposed targetApiVersion=$targetApi (minimum: $MIN_SUPPORTED_API)",
         )
 
@@ -115,10 +119,14 @@ class XposedModuleMetadataParser {
 
     private fun parseProperties(content: String): Map<String, String> {
         val properties = Properties()
-        StringReader(content).use { reader -> properties.load(reader) }
+        StringReader(content.stripUtf8Bom()).use { reader -> properties.load(reader) }
         return buildMap {
             for (name in properties.stringPropertyNames()) {
-                put(name.trim(), properties.getProperty(name).trim())
+                val normalizedKey = name.stripUtf8Bom().trim()
+                val normalizedVal = properties.getProperty(name).stripUtf8Bom().trim()
+                if (normalizedKey.isNotEmpty()) {
+                    put(normalizedKey, normalizedVal)
+                }
             }
         }
     }
@@ -126,8 +134,9 @@ class XposedModuleMetadataParser {
     private fun parseLineList(content: String?): List<String> {
         if (content.isNullOrBlank()) return emptyList()
         return content
+            .stripUtf8Bom()
             .lineSequence()
-            .map { line -> line.substringBefore('#').trim() }
+            .map { line -> line.stripUtf8Bom().substringBefore('#').trim() }
             .filter { line -> line.isNotEmpty() }
             .distinct()
             .toList()
@@ -135,8 +144,10 @@ class XposedModuleMetadataParser {
 
     private fun readZipEntryText(zip: ZipFile, entryPath: String): String? {
         val entry = zip.getEntry(entryPath) ?: return null
-        return zip.getInputStream(entry).bufferedReader(Charsets.UTF_8).use { it.readText() }
+        return zip.getInputStream(entry).bufferedReader(Charsets.UTF_8).use { it.readText() }.stripUtf8Bom()
     }
+
+    private fun String.stripUtf8Bom(): String = removePrefix(UTF8_BOM)
 
     private fun failure(
         modulePackage: String,
@@ -153,6 +164,14 @@ class XposedModuleMetadataParser {
     )
 
     companion object {
+        private const val UTF8_BOM = "\uFEFF"
+        const val CODE_APK_UNREADABLE = "ENG_XP_APK_UNREADABLE"
+        const val CODE_APK_CORRUPT = "ENG_XP_APK_CORRUPT"
+        const val CODE_MISSING_MODULE_PROP = "ENG_XP_MISSING_MODULE_PROP"
+        const val CODE_INVALID_API_VERSION = "ENG_XP_INVALID_API_VERSION"
+        const val CODE_UNSUPPORTED_API = "ENG_XP_UNSUPPORTED_API"
+        const val CODE_MISSING_ENTRY_CLASS = "ENG_XP_MISSING_ENTRY_CLASS"
+
         const val ENTRY_MODULE_PROP = "META-INF/xposed/module.prop"
         const val ENTRY_JAVA_INIT = "META-INF/xposed/java_init.list"
         const val ENTRY_SCOPE_LIST = "META-INF/xposed/scope.list"

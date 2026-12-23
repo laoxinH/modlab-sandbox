@@ -81,6 +81,12 @@ fun ModuleScopeBottomSheet(
                 onClearAll = onClearAll,
             )
             if (!editorState.isLoadingScopes) {
+                if (editorState.selectedTargets.isEmpty() &&
+                    editorState.module.defaultScopes.isNotEmpty() &&
+                    !editorState.module.staticScope
+                ) {
+                    DefaultScopeFallbackBanner()
+                }
                 ModuleRecommendedScopesSection(
                     module = editorState.module,
                     installedApps = installedApps,
@@ -110,6 +116,32 @@ fun ModuleScopeBottomSheet(
                 isLoadingScopes = editorState.isLoadingScopes,
                 onDismiss = onDismiss,
                 onSave = onSave,
+            )
+        }
+    }
+}
+
+@Composable
+private fun DefaultScopeFallbackBanner() {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+    ) {
+        Row(
+            modifier = Modifier.padding(ModLabSpacing.Small),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(ModLabSpacing.Small),
+        ) {
+            Icon(
+                imageVector = ModLabIcons.Info,
+                contentDescription = null,
+                modifier = Modifier.size(ModLabSpacing.Medium),
+            )
+            Text(
+                text = "当前按模块默认作用域生效，手动勾选后将覆盖默认",
+                style = MaterialTheme.typography.labelMedium,
             )
         }
     }

@@ -309,4 +309,24 @@ class GuestProcessBootstrapperTest {
         assertInstanceOf(AppResult.Failure::class.java, result)
         assertEquals(hostApp, currentInitialApp)
     }
+
+    @Test
+    fun `formatBootstrapDoneDetail appends moduleFailures summary only when failures exist`() {
+        val clean = GuestProcessBootstrapper.formatBootstrapDoneDetail(okIoStatus, okBinderReport, okXposedReport)
+        assertTrue(!clean.contains("moduleFailures="))
+
+        val failedReport = ModuleLoadReport(
+            loadedModulePackages = emptyList(),
+            failures = listOf(
+                EngineError.Xposed(
+                    modulePackage = "com.mod.broken",
+                    code = "ENG_XP_MODULE_LOAD_FAILED",
+                    message = "ClassNotFoundException: com.mod.broken.Entry",
+                ),
+            ),
+        )
+        val withFailure = GuestProcessBootstrapper.formatBootstrapDoneDetail(okIoStatus, okBinderReport, failedReport)
+        assertTrue(withFailure.contains("moduleFailures=1"))
+        assertTrue(withFailure.contains("firstModuleFailure=com.mod.broken:ENG_XP_MODULE_LOAD_FAILED:"))
+    }
 }

@@ -1,6 +1,8 @@
 package com.modlab.sandbox.core.data.repository
 
+import androidx.room.withTransaction
 import com.modlab.sandbox.core.common.DispatcherProvider
+import com.modlab.sandbox.core.data.local.ModLabDatabase
 import com.modlab.sandbox.core.data.local.dao.ModuleScopeDao
 import com.modlab.sandbox.core.data.local.dao.XposedModuleDao
 import com.modlab.sandbox.core.data.mapper.toDomain
@@ -62,11 +64,35 @@ interface XposedModuleRepository {
 }
 
 @Singleton
-class DefaultXposedModuleRepository @Inject constructor(
+class DefaultXposedModuleRepository internal constructor(
     private val xposedModuleDao: XposedModuleDao,
     private val moduleScopeDao: ModuleScopeDao,
     private val dispatchers: DispatcherProvider,
+    private val runInTransaction: suspend (suspend () -> Boolean) -> Boolean,
 ) : XposedModuleRepository {
+    @Inject
+    constructor(
+        database: ModLabDatabase,
+        xposedModuleDao: XposedModuleDao,
+        moduleScopeDao: ModuleScopeDao,
+        dispatchers: DispatcherProvider,
+    ) : this(
+        xposedModuleDao = xposedModuleDao,
+        moduleScopeDao = moduleScopeDao,
+        dispatchers = dispatchers,
+        runInTransaction = { block -> database.withTransaction(block) },
+    )
+
+    internal constructor(
+        xposedModuleDao: XposedModuleDao,
+        moduleScopeDao: ModuleScopeDao,
+        dispatchers: DispatcherProvider,
+    ) : this(
+        xposedModuleDao = xposedModuleDao,
+        moduleScopeDao = moduleScopeDao,
+        dispatchers = dispatchers,
+        runInTransaction = { block -> block() },
+    )
     override fun observeModules(): Flow<AppResult<List<XposedModule>>> = xposedModuleDao
         .observeAll()
         .toSafeStorageFlow(
@@ -212,7 +238,10 @@ class DefaultXposedModuleRepository @Inject constructor(
             code = CODE_MODULE_DELETE_FAILED,
             context = mapOf("packageName" to packageName),
         ) {
-            xposedModuleDao.delete(packageName) > 0
+            runInTransaction {
+                moduleScopeDao.deleteAllScopesForModule(packageName)
+                xposedModuleDao.delete(packageName) > 0
+            }
         }
     }
 

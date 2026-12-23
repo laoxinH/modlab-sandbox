@@ -45,6 +45,8 @@ object LaunchCrashReportBuilder {
         "SIGTRAP",
         "Fatal signal",
         "GUEST_ABNORMAL_EXIT",
+        "moduleFailures=",
+        "XposedFailure:",
         "ModLabNativeCrash",
         "GuestBootstrapper",
         "GuestLaunchSplash",

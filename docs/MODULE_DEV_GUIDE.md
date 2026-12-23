@@ -49,10 +49,12 @@ dependencies {
    ```text
    com.example.mymodule.MyHookModule
    ```
-3. **`scope.list`**（可选，推荐目标包名，用户可在 ModLab 作用域弹窗一键应用）：
+3. **`scope.list`**（可选，推荐目标包名，用户可在 ModLab 作用域弹窗一键应用；若未手动勾选显式作用域，运行时自动按 `scope.list` 默认生效）：
    ```text
    com.modlab.sample.guest
    ```
+
+> **编码规范建议**：`module.prop`、`java_init.list` 与 `scope.list` 均强烈建议使用 **无 BOM 的 UTF-8（UTF-8 without BOM）** 编码与 `\n` 换行符。ModLab 解析器已内置对 UTF-8 BOM（`\uFEFF`）的防御性剥离，但保持无 BOM 格式可避免在其他框架或工具链中产生键名/类名错配。
 
 ---
 
@@ -159,3 +161,24 @@ class MyXposedProvider : ContentProvider() {
    - 凡声明了管理页或 `XposedProvider` 的本地模块，ModLab 会**自动部署至沙盒虚拟空间**（卡片展示「沙盒内」+「管理页」按钮，且默认不在「应用」页混排）。
 3. 打开模块开关、点击「作用域」勾选目标应用（可点击「一键应用推荐作用域」）。
 4. 点击「管理页」在沙盒内修改配置，随后启动目标客体应用，在「诊断中心 → 模块日志」查看实时回流日志与 Hook 效果。
+
+---
+
+## 6. Android 15+ 原生库（`.so`）与 16KB 页对齐打包最佳实践
+
+若模块包含原生 C/C++ `.so` 库，在 Android 15–17（含 16KB 内存页设备）上运行必须遵守以下配置：
+
+1. **关闭旧式压缩打包（推荐 AGP `useLegacyPackaging = false`）**：
+   在模块 `build.gradle.kts` 中确保 `.so` 以未压缩、页对齐方式直接封装进 APK，允许 `PathClassLoader` / `dlopen` 直接通过 `base.apk!/lib/arm64-v8a` 内存映射加载，避免额外解压与只读权限冲突：
+   ```kotlin
+   android {
+       packaging {
+           jniLibs {
+               useLegacyPackaging = false
+           }
+       }
+   }
+   ```
+2. **启用 16KB ELF `PT_LOAD` 对齐**：
+   - 建议使用 NDK r28+（默认 16KB 对齐）；如使用 NDK r27，请在 `CMakeLists.txt` 或 `externalNativeBuild` 显式附加链接参数 `-Wl,-z,max-page-size=16384`；
+   - 确保仅构建 `arm64-v8a`（或确保所有 ABI 满足 16KB 对齐），并避免在模块中静态/动态引入与沙盒或宿主 ART/linker 冲突的二次 PLT/Inline Hook 库（如 `libshadowhook.so`、`libbytehook.so`）。

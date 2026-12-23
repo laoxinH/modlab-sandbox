@@ -4,6 +4,7 @@ import com.modlab.sandbox.core.error.AppError
 import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.core.error.EngineError
 import com.modlab.sandbox.core.error.ModLabError
+import com.modlab.sandbox.core.model.ModuleDiscoveryFailure
 import com.modlab.sandbox.core.model.ModuleHostingMode
 import com.modlab.sandbox.core.model.ModuleScope
 import com.modlab.sandbox.core.model.ModuleSource
@@ -11,6 +12,8 @@ import com.modlab.sandbox.core.model.XposedModule
 import com.modlab.sandbox.engine.api.XposedModuleController
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import java.util.concurrent.CopyOnWriteArrayList
@@ -33,8 +36,12 @@ class FakeXposedModuleController(
     val deliveredHostBinders: CopyOnWriteArrayList<String> = CopyOnWriteArrayList()
     private val modulesState = MutableStateFlow(initialModules)
     private val scopesState = MutableStateFlow(initialScopes)
+    private val discoveryFailuresState = MutableStateFlow<Map<String, ModuleDiscoveryFailure>>(emptyMap())
     private val errorInjector = FakeErrorInjector<XposedModuleOperation>()
     private val calls = CopyOnWriteArrayList<XposedModuleOperation>()
+
+    override val discoveryFailures: StateFlow<Map<String, ModuleDiscoveryFailure>> =
+        discoveryFailuresState.asStateFlow()
 
     @Volatile
     private var hostModulesToDiscover: List<XposedModule> = initialHostModules
@@ -159,6 +166,10 @@ class FakeXposedModuleController(
 
     fun setHostModulesToDiscover(modules: List<XposedModule>) {
         hostModulesToDiscover = modules
+    }
+
+    fun setDiscoveryFailures(failures: Map<String, ModuleDiscoveryFailure>) {
+        discoveryFailuresState.value = failures
     }
 
     fun failNextOperation(error: ModLabError) = errorInjector.failNext(error)

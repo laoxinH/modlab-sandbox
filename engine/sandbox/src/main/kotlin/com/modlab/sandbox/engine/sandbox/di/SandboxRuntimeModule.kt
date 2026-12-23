@@ -9,6 +9,9 @@ import android.os.Process
 import android.widget.Toast
 import com.modlab.sandbox.core.common.logging.ModLabLogger
 import com.modlab.sandbox.core.common.reflection.HiddenApiReflector
+import com.modlab.sandbox.core.model.VirtualApp
+import com.modlab.sandbox.core.model.XposedLogEntry
+import com.modlab.sandbox.core.model.XposedLogLevel
 import com.modlab.sandbox.engine.sandbox.backup.SandboxDataBackupManager
 import com.modlab.sandbox.engine.sandbox.bootstrap.ActivityThreadStateBinder
 import com.modlab.sandbox.engine.sandbox.bootstrap.AndroidActivityThreadBindingAdapter
@@ -22,10 +25,12 @@ import com.modlab.sandbox.engine.sandbox.diagnostics.AndroidProcessExitReasonLoo
 import com.modlab.sandbox.engine.sandbox.diagnostics.GuestAbnormalExitRecorder
 import com.modlab.sandbox.engine.sandbox.diagnostics.XposedLogRingBuffer
 import com.modlab.sandbox.engine.sandbox.ipc.AndroidGuestIpcClient
+import com.modlab.sandbox.engine.sandbox.ipc.AndroidHostModulePackageLookup
 import com.modlab.sandbox.engine.sandbox.ipc.CrashLoopCircuitBreaker
 import com.modlab.sandbox.engine.sandbox.ipc.GuestControlChannel
 import com.modlab.sandbox.engine.sandbox.ipc.GuestLaunchProgressBus
 import com.modlab.sandbox.engine.sandbox.ipc.GuestXposedLogForwarder
+import com.modlab.sandbox.engine.sandbox.ipc.HostModulePathReconciler
 import com.modlab.sandbox.engine.sandbox.ipc.RealInstallPaths
 import com.modlab.sandbox.engine.sandbox.ipc.SandboxHostIpcBridge
 import com.modlab.sandbox.engine.sandbox.ipc.SandboxLaunchSnapshotPublisher
@@ -192,10 +197,39 @@ object SandboxRuntimeModule {
                 exitReasonLookup = AndroidProcessExitReasonLookup(context),
                 logger = logger,
             ),
+            hostModuleReconciler = createHostModuleReconciler(context, persistence, xposedLogRingBuffer, logger),
             onSyncTaskWatcher = syncWatcher,
             logger = logger,
         )
     }
+
+    private fun createHostModuleReconciler(
+        context: Context,
+        persistence: SandboxPersistenceAdapter,
+        xposedLogRingBuffer: XposedLogRingBuffer,
+        logger: ModLabLogger,
+    ): HostModulePathReconciler = HostModulePathReconciler(
+        persistence = persistence,
+        packageLookup = AndroidHostModulePackageLookup(context),
+        onDiagnostic = { targetPkg, error ->
+            xposedLogRingBuffer.appendBatch(
+                listOf(
+                    XposedLogEntry(
+                        id = 0L,
+                        timestampMs = System.currentTimeMillis(),
+                        level = XposedLogLevel.ERROR,
+                        modulePackage = error.modulePackage,
+                        targetPackage = targetPkg,
+                        userId = VirtualApp.DEFAULT_USER_ID,
+                        slotIndex = -1,
+                        tag = "HostModuleReconciler",
+                        message = "[${error.code}] ${error.message}",
+                    ),
+                ),
+            )
+        },
+        logger = logger,
+    )
 
     @Provides
     @Singleton

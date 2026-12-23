@@ -11,7 +11,6 @@ import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.core.error.EngineError
 import com.modlab.sandbox.core.error.ModLabError
 import com.modlab.sandbox.core.model.ModuleHostingMode
-import com.modlab.sandbox.core.model.ModuleScope
 import com.modlab.sandbox.core.model.ModuleSource
 import com.modlab.sandbox.core.model.VirtualApp
 import com.modlab.sandbox.core.model.XposedModule
@@ -24,7 +23,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emptyFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -38,6 +36,7 @@ class ModulesViewModel private constructor(
     private val moduleRepository: XposedModuleRepository,
     private val dispatchers: DispatcherProvider,
     private val preferencesFlow: Flow<AppResult<UserPreferences>>,
+    private val clock: () -> Long,
 ) : ViewModel() {
     @Inject
     constructor(
@@ -52,6 +51,7 @@ class ModulesViewModel private constructor(
         moduleRepository = moduleRepository,
         dispatchers = dispatchers,
         preferencesFlow = preferencesRepository.observePreferences(),
+        clock = System::currentTimeMillis,
     )
 
     internal constructor(
@@ -59,12 +59,23 @@ class ModulesViewModel private constructor(
         appController: SandboxAppController,
         moduleRepository: XposedModuleRepository,
         dispatchers: DispatcherProvider,
-    ) : this(moduleController, appController, moduleRepository, dispatchers, emptyFlow())
+        clock: () -> Long = System::currentTimeMillis,
+    ) : this(moduleController, appController, moduleRepository, dispatchers, emptyFlow(), clock)
 
     private val mutableUiState = MutableStateFlow(ModulesUiState())
     val uiState: StateFlow<ModulesUiState> = mutableUiState.asStateFlow()
 
-    private val cachedScopes = mutableMapOf<String, Set<ScopeTargetKey>>()
+    private var lastResumeSyncAtMs: Long = Long.MIN_VALUE
+
+    private val scopeCoordinator = ModulesScopeCoordinator(
+        moduleController = moduleController,
+        moduleRepository = moduleRepository,
+        dispatchers = dispatchers,
+        scope = viewModelScope,
+        uiState = mutableUiState,
+        onError = ::recordError,
+    )
+
     private val compatCoordinator = ModulesCompatCoordinator(
         moduleController = moduleController,
         appController = appController,
@@ -77,19 +88,21 @@ class ModulesViewModel private constructor(
 
     init {
         observeModules()
+        observeDiscoveryFailures()
         observeInstalledApps()
         observeIconBadgePolicy()
     }
 
     fun onEvent(event: ModulesUiEvent) {
         when (event) {
-            ModulesUiEvent.RefreshHostModules -> refreshHostModules()
+            ModulesUiEvent.RefreshHostModules -> refreshHostModules(silent = false)
+            ModulesUiEvent.SilentResumeSyncHostModules -> syncHostModulesOnResume()
             is ModulesUiEvent.ImportLocalModulePath -> importLocalModule(event.apkPath)
             is ModulesUiEvent.ImportFailed -> recordError(event.error)
             is ModulesUiEvent.ToggleModuleEnabled -> toggleModuleEnabled(event.packageName, event.enabled)
             is ModulesUiEvent.ImportModuleToSandbox -> importModuleToSandbox(event.module)
             is ModulesUiEvent.RemoveModuleFromSandbox -> removeModuleFromSandbox(event.module)
-            is ModulesUiEvent.ScopeEvent -> handleScopeEvent(event)
+            is ModulesUiEvent.ScopeEvent -> scopeCoordinator.handleScopeEvent(event)
             is ModulesUiEvent.CompatEvent -> compatCoordinator.handleCompatEvent(event)
             else -> handleUiFeedbackEvent(event)
         }
@@ -98,34 +111,22 @@ class ModulesViewModel private constructor(
     private fun handleUiFeedbackEvent(event: ModulesUiEvent) {
         when (event) {
             is ModulesUiEvent.SelectSourceFilter -> mutableUiState.update { it.copy(sourceFilter = event.filter) }
+
             is ModulesUiEvent.UpdateSearchQuery -> mutableUiState.update { it.copy(searchQuery = event.query) }
+
             is ModulesUiEvent.ShowInfoMessage -> showInfo(event.message)
-            ModulesUiEvent.DismissErrorBanner -> mutableUiState.update { it.copy(bannerError = null) }
-            ModulesUiEvent.DismissSnackbar -> mutableUiState.update { it.copy(snackbar = null) }
-            else -> Unit
-        }
-    }
 
-    private fun handleScopeEvent(event: ModulesUiEvent.ScopeEvent) {
-        when (event) {
-            is ModulesUiEvent.OpenScopeEditor -> openScopeEditor(event.module)
-
-            is ModulesUiEvent.UpdateScopeSearchQuery -> mutableUiState.update { state ->
-                val editor = state.scopeEditor ?: return@update state
-                state.copy(scopeEditor = editor.copy(searchQuery = event.query))
+            is ModulesUiEvent.InspectDiscoveryFailure -> mutableUiState.update {
+                it.copy(inspectedFailure = event.failure)
             }
 
-            is ModulesUiEvent.ToggleScopeTarget -> toggleScopeTarget(event.target)
+            ModulesUiEvent.DismissDiscoveryFailureDialog -> mutableUiState.update { it.copy(inspectedFailure = null) }
 
-            ModulesUiEvent.SelectAllScopeTargets -> selectAllScopeTargets()
+            ModulesUiEvent.DismissErrorBanner -> mutableUiState.update { it.copy(bannerError = null) }
 
-            ModulesUiEvent.ClearAllScopeTargets -> clearAllScopeTargets()
+            ModulesUiEvent.DismissSnackbar -> mutableUiState.update { it.copy(snackbar = null) }
 
-            ModulesUiEvent.ApplyRecommendedScopes -> applyRecommendedScopes()
-
-            ModulesUiEvent.SaveScopes -> saveScopes()
-
-            ModulesUiEvent.DismissScopeEditor -> mutableUiState.update { it.copy(scopeEditor = null) }
+            else -> Unit
         }
     }
 
@@ -139,6 +140,14 @@ class ModulesViewModel private constructor(
                         mutableUiState.update { it.copy(iconBadgePolicy = result.data.iconBadgePolicy) }
                     }
                 }
+        }
+    }
+
+    private fun observeDiscoveryFailures() {
+        viewModelScope.launch(dispatchers.main) {
+            moduleController.discoveryFailures.collect { failures ->
+                mutableUiState.update { it.copy(discoveryFailures = failures) }
+            }
         }
     }
 
@@ -162,15 +171,14 @@ class ModulesViewModel private constructor(
                     }
                 }
                 .collect { modules ->
+                    val sorted = modules.sortedWith(
+                        compareByDescending<XposedModule> { it.isEnabled }
+                            .thenBy { it.name.lowercase() },
+                    )
                     mutableUiState.update { state ->
-                        state.copy(
-                            isLoading = false,
-                            modules = modules.sortedWith(
-                                compareByDescending<XposedModule> { it.isEnabled }
-                                    .thenBy { it.name.lowercase() },
-                            ),
-                        )
+                        state.copy(isLoading = false, modules = sorted)
                     }
+                    scopeCoordinator.hydrateScopeCounts(sorted)
                 }
         }
     }
@@ -203,15 +211,30 @@ class ModulesViewModel private constructor(
         }
     }
 
-    private fun refreshHostModules() {
+    private fun syncHostModulesOnResume() {
+        if (mutableUiState.value.isRefreshingHost) return
+        val now = clock()
+        if (lastResumeSyncAtMs != Long.MIN_VALUE && now - lastResumeSyncAtMs < RESUME_SYNC_DEBOUNCE_MS) return
+        lastResumeSyncAtMs = now
+        refreshHostModules(silent = true)
+    }
+
+    private fun refreshHostModules(silent: Boolean) {
         if (mutableUiState.value.isRefreshingHost) return
         viewModelScope.launch(dispatchers.main) {
             mutableUiState.update { it.copy(isRefreshingHost = true) }
             val result = withContext(dispatchers.io) { moduleController.refreshHostModules() }
             mutableUiState.update { it.copy(isRefreshingHost = false) }
             when (result) {
-                is AppResult.Success -> showInfo("已扫描本机模块 (${result.data.size} 个)")
-                is AppResult.Failure -> recordError(result.error)
+                is AppResult.Success -> if (!silent) {
+                    val failureCount = moduleController.discoveryFailures.value.size
+                    val suffix = if (failureCount > 0) "，$failureCount 个解析异常" else ""
+                    showInfo("已扫描本机模块 (${result.data.size} 个$suffix)")
+                }
+
+                is AppResult.Failure -> if (!silent) {
+                    recordError(result.error)
+                }
             }
         }
     }
@@ -301,111 +324,6 @@ class ModulesViewModel private constructor(
         }
     }
 
-    private fun openScopeEditor(module: XposedModule) {
-        val initialSelected = cachedScopes[module.packageName].orEmpty()
-        mutableUiState.update { state ->
-            state.copy(
-                scopeEditor = ScopeEditorState(
-                    module = module,
-                    selectedTargets = initialSelected,
-                    isLoadingScopes = true,
-                ),
-            )
-        }
-        viewModelScope.launch(dispatchers.main) {
-            val loaded = withContext(dispatchers.io) {
-                moduleRepository.observeAllScopesForModule(module.packageName).first()
-            }
-            when (loaded) {
-                is AppResult.Success -> applyLoadedScopes(module.packageName, loaded.data)
-
-                is AppResult.Failure -> {
-                    mutableUiState.update { state ->
-                        val editor = state.scopeEditor
-                        if (editor?.module?.packageName == module.packageName) {
-                            state.copy(scopeEditor = editor.copy(isLoadingScopes = false))
-                        } else {
-                            state
-                        }
-                    }
-                    recordError(loaded.error)
-                }
-            }
-        }
-    }
-
-    private fun applyLoadedScopes(modulePackageName: String, scopes: List<ModuleScope>) {
-        val targetSet = scopes.map { ScopeTargetKey(it.targetPackageName, it.userId) }.toSet()
-        val effectiveSet = if (targetSet.isNotEmpty() || modulePackageName !in cachedScopes) {
-            cachedScopes[modulePackageName] = targetSet
-            targetSet
-        } else {
-            cachedScopes[modulePackageName].orEmpty()
-        }
-        mutableUiState.update { state ->
-            val updatedCounts = state.scopeCounts + (modulePackageName to effectiveSet.size)
-            val editor = state.scopeEditor
-            if (editor?.module?.packageName == modulePackageName) {
-                state.copy(
-                    scopeCounts = updatedCounts,
-                    scopeEditor = editor.copy(selectedTargets = effectiveSet, isLoadingScopes = false),
-                )
-            } else {
-                state.copy(scopeCounts = updatedCounts)
-            }
-        }
-    }
-
-    private fun toggleScopeTarget(target: ScopeTargetKey) {
-        mutableUiState.update { ModulesScopeStateReducer.toggleTarget(it, target) }
-    }
-
-    private fun selectAllScopeTargets() {
-        mutableUiState.update(ModulesScopeStateReducer::selectAll)
-    }
-
-    private fun clearAllScopeTargets() {
-        mutableUiState.update(ModulesScopeStateReducer::clearAll)
-    }
-
-    private fun applyRecommendedScopes() {
-        mutableUiState.update(ModulesScopeStateReducer::applyRecommended)
-    }
-
-    private fun saveScopes() {
-        val editor = mutableUiState.value.scopeEditor ?: return
-        if (editor.isSaving) return
-        val modulePkg = editor.module.packageName
-        val scopes = ModulesScopeStateReducer.buildScopes(modulePkg, editor.selectedTargets)
-        viewModelScope.launch(dispatchers.main) {
-            mutableUiState.update { state ->
-                state.copy(scopeEditor = state.scopeEditor?.copy(isSaving = true))
-            }
-            val result = withContext(dispatchers.io) {
-                moduleController.updateScopes(modulePkg, scopes)
-            }
-            when (result) {
-                is AppResult.Success -> {
-                    cachedScopes[modulePkg] = editor.selectedTargets
-                    mutableUiState.update { state ->
-                        state.copy(
-                            scopeCounts = state.scopeCounts + (modulePkg to scopes.size),
-                            scopeEditor = null,
-                            snackbar = ModulesSnackbar.Info("已保存 ${editor.module.name} 作用域 (${scopes.size} 个实例)"),
-                        )
-                    }
-                }
-
-                is AppResult.Failure -> {
-                    mutableUiState.update { state ->
-                        state.copy(scopeEditor = state.scopeEditor?.copy(isSaving = false))
-                    }
-                    recordError(result.error)
-                }
-            }
-        }
-    }
-
     private fun showInfo(message: String) {
         mutableUiState.update { it.copy(snackbar = ModulesSnackbar.Info(message)) }
     }
@@ -435,5 +353,6 @@ class ModulesViewModel private constructor(
     companion object {
         const val CODE_OBSERVE_MODULES_FAILED = "APP_UNEXP_MOD_001"
         const val CODE_OBSERVE_TARGETS_FAILED = "APP_UNEXP_MOD_002"
+        const val RESUME_SYNC_DEBOUNCE_MS = 3_000L
     }
 }
