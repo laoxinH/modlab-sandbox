@@ -65,6 +65,35 @@ class SemVerAndUpdateCheckerTest {
     }
 
     @Test
+    fun `GitHubReleaseUpdateChecker prefers formally signed release apk over releaseVerify`() = runTest {
+        val payload = """
+            {
+              "tag_name": "v1.3.1",
+              "name": "ModLab Sandbox v1.3.1",
+              "body": "Signed release",
+              "html_url": "https://github.com/laoxinH/modlab-sandbox/releases/tag/v1.3.1",
+              "assets": [
+                {
+                  "name": "modlab-sandbox-v1.3.1-arm64-v8a-releaseVerify.apk",
+                  "browser_download_url": "https://example.com/verify.apk"
+                },
+                {
+                  "name": "modlab-sandbox-v1.3.1-arm64-v8a-release.apk",
+                  "browser_download_url": "https://example.com/release.apk"
+                }
+              ]
+            }
+        """.trimIndent()
+        val checker = GitHubReleaseUpdateChecker(
+            fetcher = { HttpResponsePayload(statusCode = 200, body = payload) },
+        )
+
+        val result = checker.checkLatestRelease("1.3.0") as AppResult.Success
+        val available = assertInstanceOf(UpdateCheckOutcome.UpdateAvailable::class.java, result.data)
+        assertEquals("https://example.com/release.apk", available.release.apkDownloadUrl)
+    }
+
+    @Test
     fun `GitHubReleaseUpdateChecker maps network errors, rate limits, 404, and bad json cleanly`() = runTest {
         val offlineChecker = GitHubReleaseUpdateChecker(fetcher = { throw IOException("No route to host") })
         val offlineRes = offlineChecker.checkLatestRelease("1.3.0") as AppResult.Failure

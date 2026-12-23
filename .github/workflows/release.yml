@@ -106,9 +106,6 @@ jobs:
             echo "signed=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Assemble releaseVerify APK
-        run: ./gradlew :app:assembleReleaseVerify --no-daemon
-
       - name: Assemble signed release APK (when signing secrets configured)
         if: steps.signing.outputs.signed == 'true'
         env:
@@ -116,6 +113,10 @@ jobs:
           MODLAB_SIGNING_KEY_ALIAS: ${{ secrets.MODLAB_SIGNING_KEY_ALIAS }}
           MODLAB_SIGNING_KEY_PASSWORD: ${{ secrets.MODLAB_SIGNING_KEY_PASSWORD }}
         run: ./gradlew :app:assembleRelease --no-daemon
+
+      - name: Assemble releaseVerify APK (fallback when signing secrets absent)
+        if: steps.signing.outputs.signed != 'true'
+        run: ./gradlew :app:assembleReleaseVerify --no-daemon
 
       - name: Verify 16KB ELF Alignment & Stage Release Assets
         shell: bash
@@ -125,14 +126,14 @@ jobs:
           OUT_DIR="${RUNNER_TEMP}/release-assets"
           mkdir -p "$OUT_DIR"
 
-          VERIFY_APK="app/build/outputs/apk/releaseVerify/app-releaseVerify.apk"
-          python3 scripts/verify_16kb_apk.py "$VERIFY_APK"
-          cp "$VERIFY_APK" "$OUT_DIR/modlab-sandbox-${TAG}-arm64-v8a-releaseVerify.apk"
-
           if [ "${{ steps.signing.outputs.signed }}" = "true" ]; then
             SIGNED_APK="app/build/outputs/apk/release/app-release.apk"
             python3 scripts/verify_16kb_apk.py "$SIGNED_APK"
             cp "$SIGNED_APK" "$OUT_DIR/modlab-sandbox-${TAG}-arm64-v8a-release.apk"
+          else
+            VERIFY_APK="app/build/outputs/apk/releaseVerify/app-releaseVerify.apk"
+            python3 scripts/verify_16kb_apk.py "$VERIFY_APK"
+            cp "$VERIFY_APK" "$OUT_DIR/modlab-sandbox-${TAG}-arm64-v8a-releaseVerify.apk"
           fi
 
           (cd "$OUT_DIR" && sha256sum *.apk > SHA256SUMS.txt)
@@ -147,10 +148,18 @@ jobs:
           from pathlib import Path
 
           version = "${{ steps.meta.outputs.version }}"
+          signed = "${{ steps.signing.outputs.signed }}" == "true"
           changelog = Path("CHANGELOG.md").read_text(encoding="utf-8") if Path("CHANGELOG.md").is_file() else ""
           pattern = re.compile(rf"^## \[{re.escape(version)}\][^\n]*\n(.*?)(?=^## \[|\Z)", re.M | re.S)
           m = pattern.search(changelog)
           notes = m.group(1).strip() if m else f"ModLab Sandbox {version} release."
+          if not signed:
+              warning = (
+                  "> [!WARNING]\n"
+                  "> This build was signed with an ephemeral CI debug keystore because release signing secrets "
+                  "are not configured; in-place upgrades across releases will not be compatible.\n\n"
+              )
+              notes = warning + notes
           Path(os.environ["RUNNER_TEMP"]).joinpath("release-notes.md").write_text(notes + "\n", encoding="utf-8")
           PY
 
@@ -166,6 +175,9 @@ jobs:
 
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$OUT_DIR"/* --clobber
+            if [ "${{ steps.signing.outputs.signed }}" = "true" ]; then
+              gh release delete-asset "$TAG" "modlab-sandbox-${TAG}-arm64-v8a-releaseVerify.apk" -y >/dev/null 2>&1 || true
+            fi
             gh release edit "$TAG" --title "ModLab Sandbox ${TAG}" --notes-file "$NOTES"
           else
             gh release create "$TAG" "$OUT_DIR"/* \
