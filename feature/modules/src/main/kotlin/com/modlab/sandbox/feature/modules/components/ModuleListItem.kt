@@ -26,8 +26,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import com.modlab.sandbox.core.designsystem.components.ModLabExpressiveSwitch
 import com.modlab.sandbox.core.designsystem.icon.ModLabIcons
 import com.modlab.sandbox.core.designsystem.theme.ModLabSpacing
+import com.modlab.sandbox.core.model.ModuleDiscoveryFailure
 import com.modlab.sandbox.core.model.ModuleSource
 import com.modlab.sandbox.core.model.XposedModule
+import com.modlab.sandbox.feature.modules.ModuleScopeBadgeKind
+import com.modlab.sandbox.feature.modules.ModulesScopeStateReducer
 
 /**
  * Three-layer full-width M3 Expressive module card designed to prevent text overflow/wrapping on
@@ -36,6 +39,7 @@ import com.modlab.sandbox.core.model.XposedModule
  * 2. Full-width metadata tag row: single-line FlowRow pills (source, API, scope, sandbox hint)
  * 3. Full-width bottom action bar: uniform single-line chips (作用域 / 管理页 / 日志 / 导入沙盒)
  */
+@Suppress("LongParameterList")
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun ModuleListItem(
@@ -48,6 +52,8 @@ fun ModuleListItem(
     onOpenScopes: () -> Unit,
     modifier: Modifier = Modifier,
     isInstalledInSandbox: Boolean = false,
+    discoveryFailure: ModuleDiscoveryFailure? = null,
+    onInspectFailure: (ModuleDiscoveryFailure) -> Unit = {},
     onOpenLogs: () -> Unit = {},
     onOpenSettings: () -> Unit = {},
     onOpenCompat: () -> Unit = {},
@@ -81,6 +87,8 @@ fun ModuleListItem(
                 module = module,
                 isInstalledInSandbox = isInstalledInSandbox,
                 scopeCount = scopeCount,
+                discoveryFailure = discoveryFailure,
+                onInspectFailure = onInspectFailure,
             )
             ModuleActionBar(
                 hasSettingsEntry = !module.settingsActivityClassName.isNullOrBlank(),
@@ -137,7 +145,13 @@ private fun ModuleCardHeaderRow(module: XposedModule, isBusy: Boolean, onToggleE
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ModuleMetadataRow(module: XposedModule, isInstalledInSandbox: Boolean, scopeCount: Int?) {
+private fun ModuleMetadataRow(
+    module: XposedModule,
+    isInstalledInSandbox: Boolean,
+    scopeCount: Int?,
+    discoveryFailure: ModuleDiscoveryFailure?,
+    onInspectFailure: (ModuleDiscoveryFailure) -> Unit,
+) {
     FlowRow(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(ModLabSpacing.ExtraSmall),
@@ -153,25 +167,35 @@ private fun ModuleMetadataRow(module: XposedModule, isInstalledInSandbox: Boolea
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        val hasScopes = scopeCount != null && scopeCount > 0
+        val scopeBadge = ModulesScopeStateReducer.resolveScopeBadge(module, scopeCount)
+        val (scopeBg, scopeFg) = when (scopeBadge.kind) {
+            ModuleScopeBadgeKind.EXPLICIT ->
+                MaterialTheme.colorScheme.primaryContainer to MaterialTheme.colorScheme.onPrimaryContainer
+
+            ModuleScopeBadgeKind.DEFAULT_FALLBACK ->
+                MaterialTheme.colorScheme.secondaryContainer to MaterialTheme.colorScheme.onSecondaryContainer
+
+            ModuleScopeBadgeKind.NONE ->
+                MaterialTheme.colorScheme.surfaceContainerHigh to MaterialTheme.colorScheme.onSurfaceVariant
+        }
         MetadataPill(
-            text = if (hasScopes) "作用域 $scopeCount" else "未配置作用域",
-            containerColor = if (hasScopes) {
-                MaterialTheme.colorScheme.primaryContainer
-            } else {
-                MaterialTheme.colorScheme.surfaceContainerHigh
-            },
-            contentColor = if (hasScopes) {
-                MaterialTheme.colorScheme.onPrimaryContainer
-            } else {
-                MaterialTheme.colorScheme.onSurfaceVariant
-            },
+            text = scopeBadge.label,
+            containerColor = scopeBg,
+            contentColor = scopeFg,
         )
         if (module.advertiseSystemCapCompat) {
             MetadataPill(
                 text = "能力兼容",
                 containerColor = MaterialTheme.colorScheme.tertiaryContainer,
                 contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+            )
+        }
+        if (discoveryFailure != null) {
+            ClickableMetadataPill(
+                text = "解析异常 · 查看",
+                containerColor = MaterialTheme.colorScheme.errorContainer,
+                contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                onClick = { onInspectFailure(discoveryFailure) },
             )
         }
     }
@@ -214,6 +238,28 @@ private fun resolveSourceBadgeStyle(module: XposedModule, isInstalledInSandbox: 
 @Composable
 private fun MetadataPill(text: String, containerColor: Color, contentColor: Color) {
     Surface(
+        shape = MaterialTheme.shapes.extraSmall,
+        color = containerColor,
+        contentColor = contentColor,
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(
+                horizontal = ModLabSpacing.Small,
+                vertical = ModLabSpacing.ExtraSmall,
+            ),
+        )
+    }
+}
+
+@Composable
+private fun ClickableMetadataPill(text: String, containerColor: Color, contentColor: Color, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
         shape = MaterialTheme.shapes.extraSmall,
         color = containerColor,
         contentColor = contentColor,

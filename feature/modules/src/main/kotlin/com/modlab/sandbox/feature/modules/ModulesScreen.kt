@@ -1,10 +1,13 @@
 package com.modlab.sandbox.feature.modules
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -18,6 +21,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
@@ -32,6 +36,7 @@ import androidx.compose.ui.unit.dp
 import com.modlab.sandbox.core.designsystem.components.ModLabCollapsingTopAppBar
 import com.modlab.sandbox.core.designsystem.components.ModLabErrorFormatter
 import com.modlab.sandbox.core.designsystem.icon.ModLabIcons
+import com.modlab.sandbox.core.designsystem.theme.ModLabSpacing
 import com.modlab.sandbox.core.designsystem.theme.ModLabTheme
 import com.modlab.sandbox.core.model.ModuleSource
 import com.modlab.sandbox.core.model.XposedModule
@@ -174,6 +179,32 @@ private fun ModulesModalOverlays(uiState: ModulesUiState, onEvent: (ModulesUiEve
                 onEvent(ModulesUiEvent.RemoveModuleFromSandbox(compatModule))
             },
             onDismiss = { onEvent(ModulesUiEvent.DismissCompatSheet) },
+        )
+    }
+
+    uiState.inspectedFailure?.let { failure ->
+        AlertDialog(
+            onDismissRequest = { onEvent(ModulesUiEvent.DismissDiscoveryFailureDialog) },
+            title = { Text(text = "模块解析异常") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(ModLabSpacing.Small)) {
+                    Text(
+                        text = "本机仍检测到该模块，ModLab 已保留原有启用状态与兼容配置，未执行误删。",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Text(
+                        text = "包名：${failure.packageName}\n错误码：${failure.errorCode}\n原因：${failure.reason}" +
+                            if (failure.apkPath.isNotBlank()) "\n路径：${failure.apkPath}" else "",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { onEvent(ModulesUiEvent.DismissDiscoveryFailureDialog) }) {
+                    Text(text = "知道了")
+                }
+            },
         )
     }
 }
