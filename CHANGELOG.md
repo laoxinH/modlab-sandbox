@@ -6,6 +6,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [1.3.1] - 2026-12-23
+
+### Changed
+- **Permanent Unified Release Signing (v2/v3) & Seamless In-Place Upgrades**:
+  - Enabled permanent RSA-4096 PKCS12 release signing (`CN=ModLab Sandbox`) for GitHub Releases (`modlab-sandbox-v1.3.1-arm64-v8a-release.apk`) and unified local `debug` / `releaseVerify` / `release` build signing when `local.properties` signing credentials are configured (preserving zero-config `debug` fallback for external contributors and PR CI).
+  - Updated `.github/workflows/release.yml` to publish a single formally signed `-release.apk` (and clean up stale `-releaseVerify.apk` assets when updating an existing release) once signing secrets are configured.
+  - Note for users upgrading from earlier `v1.2.x` / `v1.3.0` ephemeral debug-signed builds: because this release switches to the permanent release signing certificate, a one-time clean reinstall is required (use ModLab's built-in backup/restore to preserve sandbox app data); all subsequent releases (`v1.3.1+`) will upgrade in-place seamlessly.
+- **Bumped Release Metadata**: Updated `ModLabVersion` (`1.3.1` / `versionCode = 131`), `app` `versionName`, `sdk:hook-dsl` Maven publication (`com.modlab.sandbox:hook-dsl:1.3.1`), `samples/module-template`, `README.md`, and `docs/MODULE_DEV_GUIDE.md`.
+
+### Fixed
+- **Updater Asset Selection Priority**: Updated `GitHubReleaseUpdateChecker` to strictly prefer formally signed `*-release.apk` assets over `*releaseVerify.apk` / `*debug.apk` regardless of GitHub API asset ordering.
+
+---
+
 ## [1.3.0] - 2026-12-23
 
 ### Added
