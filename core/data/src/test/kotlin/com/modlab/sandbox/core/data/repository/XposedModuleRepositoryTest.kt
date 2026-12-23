@@ -143,6 +143,7 @@ class XposedModuleRepositoryTest {
         coEvery { moduleDao.upsert(any()) } returns Unit
         coEvery { moduleDao.upsertAll(any()) } returns Unit
         coEvery { moduleDao.updateEnabled("com.xp.a", true, any()) } returns 1
+        coEvery { scopeDao.deleteAllScopesForModule("com.xp.a") } returns 2
         coEvery { moduleDao.delete("com.xp.a") } returns 1
         coEvery { scopeDao.getEnabledModulePackagesForTarget("com.guest.one", 0) } returns listOf("com.xp.a")
 
@@ -150,6 +151,8 @@ class XposedModuleRepositoryTest {
         assertEquals(AppResult.Success(Unit), repo.upsertModules(listOf(module)))
         assertEquals(AppResult.Success(true), repo.setModuleEnabled("com.xp.a", true))
         assertEquals(AppResult.Success(true), repo.deleteModule("com.xp.a"))
+        coVerify(exactly = 1) { scopeDao.deleteAllScopesForModule("com.xp.a") }
+        coVerify(exactly = 1) { moduleDao.delete("com.xp.a") }
         assertEquals(AppResult.Success(listOf("com.xp.a")), repo.getEnabledModulesForTarget("com.guest.one"))
 
         val invalidBatch = repo.upsertModules(listOf(module.copy(packageName = "")))

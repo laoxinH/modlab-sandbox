@@ -7,11 +7,16 @@ import com.modlab.sandbox.core.common.logging.NoOpModLabLogger
 import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.core.error.EngineError
 import com.modlab.sandbox.core.error.runCatchingResult
+import com.modlab.sandbox.core.model.ModuleDiscoveryFailure
 import com.modlab.sandbox.core.model.ModuleHostingMode
 import com.modlab.sandbox.core.model.ModuleScope
 import com.modlab.sandbox.core.model.ModuleSource
+import com.modlab.sandbox.core.model.VirtualApp
+import com.modlab.sandbox.core.model.XposedLogEntry
+import com.modlab.sandbox.core.model.XposedLogLevel
 import com.modlab.sandbox.core.model.XposedModule
 import com.modlab.sandbox.engine.api.XposedModuleController
+import com.modlab.sandbox.engine.sandbox.diagnostics.XposedLogRingBuffer
 import com.modlab.sandbox.engine.sandbox.ipc.HostXposedServiceHandshakeClient
 import com.modlab.sandbox.engine.sandbox.path.SandboxPathLayout
 import com.modlab.sandbox.engine.sandbox.persistence.SandboxPersistenceAdapter
@@ -20,7 +25,12 @@ import com.modlab.sandbox.engine.sandbox.pkg.VirtualComponentKind
 import com.modlab.sandbox.engine.sandbox.pkg.VirtualPackageRecord
 import com.modlab.sandbox.engine.xposed.AndroidHostPackageProvider
 import com.modlab.sandbox.engine.xposed.DualSourceModuleLoader
+import com.modlab.sandbox.engine.xposed.HostModuleDiscoveryReport
+import com.modlab.sandbox.engine.xposed.XposedModuleMetadataParser
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
@@ -41,7 +51,12 @@ class ModLabXposedModuleController @Inject constructor(
     private val dispatchers: DispatcherProvider = DefaultDispatcherProvider,
     private val logger: ModLabLogger = NoOpModLabLogger,
     private val hostHandshakeClient: HostXposedServiceHandshakeClient? = null,
+    private val xposedLogRingBuffer: XposedLogRingBuffer = XposedLogRingBuffer(),
 ) : XposedModuleController {
+    private val discoveryFailuresState = MutableStateFlow<Map<String, ModuleDiscoveryFailure>>(emptyMap())
+    override val discoveryFailures: StateFlow<Map<String, ModuleDiscoveryFailure>> =
+        discoveryFailuresState.asStateFlow()
+
     override fun observeModules(): Flow<List<XposedModule>> = persistence.observeModules().map { result ->
         when (result) {
             is AppResult.Success -> result.data
@@ -61,31 +76,110 @@ class ModLabXposedModuleController @Inject constructor(
     override suspend fun refreshHostModules(): AppResult<List<XposedModule>> = withContext(dispatchers.io) {
         when (val discoveredResult = moduleLoader.discoverHostModules()) {
             is AppResult.Failure -> discoveredResult
+            is AppResult.Success -> applyHostDiscoveryReport(discoveredResult.data)
+        }
+    }
 
-            is AppResult.Success -> {
-                val existingList = (persistence.observeModules().first() as? AppResult.Success)?.data.orEmpty()
-                val existingByPkg = existingList.associateBy { it.packageName }
-                val merged = discoveredResult.data.map { discovered ->
-                    val existing = existingByPkg[discovered.module.packageName]
-                    discovered.module.copy(
-                        isEnabled = existing?.isEnabled ?: false,
-                        hostingMode = existing?.hostingMode ?: ModuleHostingMode.HOST_DIRECT,
-                        advertiseSystemCapCompat = existing?.advertiseSystemCapCompat ?: false,
-                    )
-                }
-                val discoveredPkgs = merged.mapTo(hashSetOf()) { it.packageName }
-                val staleHostModules = existingList.filter { module ->
-                    module.source == ModuleSource.HOST_INSTALLED && module.packageName !in discoveredPkgs
-                }
-                staleHostModules.forEach { stale ->
-                    persistence.deleteModule(stale.packageName)
-                }
-                when (val saveResult = persistence.upsertModules(merged)) {
-                    is AppResult.Failure -> saveResult
-                    is AppResult.Success -> AppResult.Success(merged)
-                }
+    private suspend fun applyHostDiscoveryReport(report: HostModuleDiscoveryReport): AppResult<List<XposedModule>> {
+        val existingList = (persistence.observeModules().first() as? AppResult.Success)?.data.orEmpty()
+        val existingByPkg = existingList.associateBy { it.packageName }
+        val merged = mergeDiscoveredHostModules(report, existingByPkg)
+        val discoveredPkgs = merged.mapTo(hashSetOf()) { it.packageName }
+        val surfacedFailures = collectInitialFailures(report, existingByPkg)
+
+        reconcileMissingHostModules(
+            existingList = existingList,
+            discoveredPkgs = discoveredPkgs,
+            report = report,
+            surfacedFailures = surfacedFailures,
+        )
+
+        discoveryFailuresState.value = surfacedFailures.toMap()
+        return when (val saveResult = persistence.upsertModules(merged)) {
+            is AppResult.Failure -> saveResult
+            is AppResult.Success -> AppResult.Success(merged)
+        }
+    }
+
+    private fun mergeDiscoveredHostModules(
+        report: HostModuleDiscoveryReport,
+        existingByPkg: Map<String, XposedModule>,
+    ): List<XposedModule> = report.discovered.map { discovered ->
+        val existing = existingByPkg[discovered.module.packageName]
+        discovered.module.copy(
+            isEnabled = existing?.isEnabled ?: false,
+            hostingMode = existing?.hostingMode ?: ModuleHostingMode.HOST_DIRECT,
+            advertiseSystemCapCompat = existing?.advertiseSystemCapCompat ?: false,
+        )
+    }
+
+    private fun collectInitialFailures(
+        report: HostModuleDiscoveryReport,
+        existingByPkg: Map<String, XposedModule>,
+    ): LinkedHashMap<String, ModuleDiscoveryFailure> {
+        val result = linkedMapOf<String, ModuleDiscoveryFailure>()
+        for (failure in report.parseFailures) {
+            if (failure.packageName in existingByPkg || failure.errorCode in SURFACED_NEW_FAILURE_CODES) {
+                result[failure.packageName] = failure
             }
         }
+        return result
+    }
+
+    private suspend fun reconcileMissingHostModules(
+        existingList: List<XposedModule>,
+        discoveredPkgs: Set<String>,
+        report: HostModuleDiscoveryReport,
+        surfacedFailures: MutableMap<String, ModuleDiscoveryFailure>,
+    ) {
+        val failuresByPkg = report.parseFailures.associateBy { it.packageName }
+        val missingFromDiscovery = existingList.filter { module ->
+            module.source == ModuleSource.HOST_INSTALLED && module.packageName !in discoveredPkgs
+        }
+        for (existing in missingFromDiscovery) {
+            val stillInstalled = existing.packageName in report.installedHostPackages ||
+                isHostPackageInstalled(existing.packageName)
+            if (!stillInstalled) {
+                persistence.deleteModule(existing.packageName)
+            } else {
+                val failure = failuresByPkg[existing.packageName] ?: ModuleDiscoveryFailure(
+                    packageName = existing.packageName,
+                    errorCode = XposedModuleMetadataParser.CODE_MISSING_MODULE_PROP,
+                    reason = "本机已安装该模块，但本次扫描未解析到有效 API 102 元数据；已保留启用状态与配置",
+                    apkPath = existing.apkPath,
+                )
+                surfacedFailures[existing.packageName] = failure
+                recordDiscoveryFailureDiagnostic(failure)
+            }
+        }
+    }
+
+    private fun recordDiscoveryFailureDiagnostic(failure: ModuleDiscoveryFailure) {
+        logger.w(
+            TAG,
+            "Preserving host Xposed module after parse failure",
+            mapOf(
+                "module" to failure.packageName,
+                "code" to failure.errorCode,
+                "apkPath" to failure.apkPath,
+                "reason" to failure.reason,
+            ),
+        )
+        xposedLogRingBuffer.appendBatch(
+            listOf(
+                XposedLogEntry(
+                    id = 0L,
+                    timestampMs = System.currentTimeMillis(),
+                    level = XposedLogLevel.WARN,
+                    modulePackage = failure.packageName,
+                    targetPackage = "",
+                    userId = VirtualApp.DEFAULT_USER_ID,
+                    slotIndex = -1,
+                    tag = TAG,
+                    message = "[${failure.errorCode}] ${failure.reason}",
+                ),
+            ),
+        )
     }
 
     override suspend fun importLocalModule(apkPath: String): AppResult<XposedModule> = withContext(dispatchers.io) {
@@ -236,6 +330,12 @@ class ModLabXposedModuleController @Inject constructor(
         const val CODE_MODULE_NOT_FOUND = "ENG_XP_MODULE_NOT_FOUND"
         const val CODE_MODULE_STAGE_IO = "ENG_XP_STAGE_IO"
         private const val ACTION_MAIN = "android.intent.action.MAIN"
+        private val SURFACED_NEW_FAILURE_CODES = setOf(
+            XposedModuleMetadataParser.CODE_APK_CORRUPT,
+            XposedModuleMetadataParser.CODE_INVALID_API_VERSION,
+            XposedModuleMetadataParser.CODE_UNSUPPORTED_API,
+            XposedModuleMetadataParser.CODE_MISSING_ENTRY_CLASS,
+        )
 
         internal fun resolveLocalSettingsActivity(record: VirtualPackageRecord): String? {
             val activities = record.components.filter { it.kind == VirtualComponentKind.ACTIVITY }

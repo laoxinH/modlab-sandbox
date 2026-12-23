@@ -113,6 +113,28 @@ class XposedModuleMetadataParserTest {
         assertFalse(corruptError.message.isBlank())
     }
 
+    @Test
+    fun `strips UTF-8 BOM from module prop java_init and scope list`(@TempDir tempDir: Path) {
+        val bom = "\uFEFF"
+        val apk = writeZip(
+            tempDir.resolve("bom-module.apk").toFile(),
+            mapOf(
+                XposedModuleMetadataParser.ENTRY_MODULE_PROP to
+                    "${bom}minApiVersion=102\ntargetApiVersion=102\nname=BOM Mod",
+                XposedModuleMetadataParser.ENTRY_JAVA_INIT to "${bom}com.example.bom.Entry",
+                XposedModuleMetadataParser.ENTRY_SCOPE_LIST to "${bom}com.target.bom",
+            ),
+        )
+
+        val result = parser.parseApk(apk, "com.example.bom")
+        val metadata = assertInstanceOf(AppResult.Success::class.java, result).data as XposedModuleMetadata
+        assertEquals(102, metadata.minApiVersion)
+        assertEquals(102, metadata.targetApiVersion)
+        assertEquals("BOM Mod", metadata.properties["name"])
+        assertEquals(listOf("com.example.bom.Entry"), metadata.entryClasses)
+        assertEquals(listOf("com.target.bom"), metadata.defaultScopes)
+    }
+
     companion object {
         fun writeZip(targetFile: File, entries: Map<String, String>): File {
             ZipOutputStream(targetFile.outputStream()).use { zos ->

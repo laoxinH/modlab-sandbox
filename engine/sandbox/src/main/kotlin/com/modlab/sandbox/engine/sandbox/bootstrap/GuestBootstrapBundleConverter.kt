@@ -1,7 +1,9 @@
 package com.modlab.sandbox.engine.sandbox.bootstrap
 
 import com.modlab.sandbox.core.error.AppResult
+import com.modlab.sandbox.core.error.EngineError
 import com.modlab.sandbox.engine.sandbox.ipc.GuestLaunchBundle
+import com.modlab.sandbox.engine.sandbox.ipc.XposedModuleDto
 import com.modlab.sandbox.engine.sandbox.ipc.toDomain
 import com.modlab.sandbox.engine.sandbox.pkg.VirtualPackageRecord
 import com.modlab.sandbox.engine.xposed.DiscoveredXposedModule
@@ -16,19 +18,7 @@ import java.io.File
 internal object GuestBootstrapBundleConverter {
     fun toBootstrapRequest(bundle: GuestLaunchBundle, packageRecord: VirtualPackageRecord): GuestBootstrapRequest {
         val metadataParser = XposedModuleMetadataParser()
-        val discoveredModules = bundle.moduleCandidates.map { dto ->
-            val module = dto.toDomain()
-            val apkFile = File(module.apkPath)
-            val metadata = (metadataParser.parseApk(apkFile, module.packageName) as? AppResult.Success)?.data
-                ?: XposedModuleMetadata(
-                    minApiVersion = module.apiVersion,
-                    targetApiVersion = module.apiVersion,
-                    staticScope = false,
-                    entryClasses = emptyList(),
-                    defaultScopes = emptyList(),
-                )
-            DiscoveredXposedModule(module = module, metadata = metadata)
-        }
+        val discoveredModules = bundle.moduleCandidates.map { toDiscoveredModule(it, metadataParser) }
         return GuestBootstrapRequest(
             slotIndex = bundle.slotIndex,
             sandboxRoot = bundle.sandboxRoot,
@@ -59,5 +49,36 @@ internal object GuestBootstrapBundleConverter {
             hostInstallSplitDirs = bundle.hostInstallSplitDirs,
             hostInstallNativeLibDir = bundle.hostInstallNativeLibDir,
         )
+    }
+
+    private fun toDiscoveredModule(
+        dto: XposedModuleDto,
+        metadataParser: XposedModuleMetadataParser,
+    ): DiscoveredXposedModule {
+        val module = dto.toDomain()
+        val apkFile = File(module.apkPath)
+        return when (val parsed = metadataParser.parseApk(apkFile, module.packageName)) {
+            is AppResult.Success -> DiscoveredXposedModule(module = module, metadata = parsed.data)
+
+            is AppResult.Failure -> {
+                val xposedErr = parsed.error as? EngineError.Xposed ?: EngineError.Xposed(
+                    modulePackage = module.packageName,
+                    code = parsed.error.code,
+                    message = parsed.error.message,
+                    cause = parsed.error.cause,
+                )
+                DiscoveredXposedModule(
+                    module = module,
+                    metadata = XposedModuleMetadata(
+                        minApiVersion = module.apiVersion,
+                        targetApiVersion = module.apiVersion,
+                        staticScope = module.staticScope,
+                        entryClasses = emptyList(),
+                        defaultScopes = module.defaultScopes,
+                    ),
+                    metadataError = xposedErr,
+                )
+            }
+        }
     }
 }

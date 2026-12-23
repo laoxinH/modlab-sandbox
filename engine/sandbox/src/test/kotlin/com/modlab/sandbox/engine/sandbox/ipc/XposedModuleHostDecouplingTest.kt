@@ -309,11 +309,15 @@ class XposedModuleHostDecouplingTest {
 
             val loader = mockk<com.modlab.sandbox.engine.xposed.DualSourceModuleLoader>()
             every { loader.discoverHostModules() } returns AppResult.Success(
-                listOf(
-                    com.modlab.sandbox.engine.xposed.DiscoveredXposedModule(
-                        module = sampleModule("com.example.kept.host", isEnabled = false),
-                        metadata = mockk(relaxed = true),
+                com.modlab.sandbox.engine.xposed.HostModuleDiscoveryReport(
+                    discovered = listOf(
+                        com.modlab.sandbox.engine.xposed.DiscoveredXposedModule(
+                            module = sampleModule("com.example.kept.host", isEnabled = false),
+                            metadata = mockk(relaxed = true),
+                        ),
                     ),
+                    installedHostPackages = setOf("com.example.kept.host"),
+                    parseFailures = emptyList(),
                 ),
             )
             val controller = com.modlab.sandbox.engine.sandbox.controller.ModLabXposedModuleController(
@@ -337,6 +341,50 @@ class XposedModuleHostDecouplingTest {
                 (persistence.getModule("com.example.local.mod") as AppResult.Success).data?.packageName,
             )
         }
+
+    @Test
+    fun `refreshHostModules retains host module state and exposes failure on transient parse error`() = runTest {
+        val layout = SandboxPathLayout(File(tempDir, "sandbox_transient_fail").absolutePath)
+        val persistence = InMemorySandboxPersistenceAdapter()
+        persistence.upsertModule(
+            sampleModule(
+                "com.example.flaky.host",
+                isEnabled = true,
+                hostingMode = ModuleHostingMode.SANDBOX_SAME_UID,
+                advertiseSystemCapCompat = true,
+            ),
+        )
+
+        val loader = mockk<com.modlab.sandbox.engine.xposed.DualSourceModuleLoader>()
+        every { loader.discoverHostModules() } returns AppResult.Success(
+            com.modlab.sandbox.engine.xposed.HostModuleDiscoveryReport(
+                discovered = emptyList(),
+                installedHostPackages = setOf("com.example.flaky.host"),
+                parseFailures = listOf(
+                    com.modlab.sandbox.core.model.ModuleDiscoveryFailure(
+                        packageName = "com.example.flaky.host",
+                        errorCode = "ENG_XP_APK_CORRUPT",
+                        reason = "Transient ZIP read failure",
+                        apkPath = "/data/app/flaky.apk",
+                    ),
+                ),
+            ),
+        )
+        val controller = com.modlab.sandbox.engine.sandbox.controller.ModLabXposedModuleController(
+            persistence = persistence,
+            moduleLoader = loader,
+            pathLayout = layout,
+            apkPackageParser = mockk(relaxed = true),
+        )
+
+        val result = controller.refreshHostModules()
+        assertInstanceOf(AppResult.Success::class.java, result)
+        val retained = (persistence.getModule("com.example.flaky.host") as AppResult.Success).data!!
+        assertTrue(retained.isEnabled && retained.advertiseSystemCapCompat)
+        assertEquals(ModuleHostingMode.SANDBOX_SAME_UID, retained.hostingMode)
+        val surfaced = controller.discoveryFailures.value["com.example.flaky.host"]
+        assertEquals("ENG_XP_APK_CORRUPT", surfaced?.errorCode)
+    }
 
     private fun sampleModule(
         packageName: String,

@@ -5,11 +5,19 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.core.error.EngineError
+import com.modlab.sandbox.core.model.ModuleDiscoveryFailure
 import com.modlab.sandbox.core.model.ModuleScope
+import com.modlab.sandbox.core.model.ModuleScopeMatcher
 import com.modlab.sandbox.core.model.ModuleSource
 import com.modlab.sandbox.core.model.VirtualApp
 import com.modlab.sandbox.core.model.XposedModule
 import java.io.File
+
+data class HostModuleDiscoveryReport(
+    val discovered: List<DiscoveredXposedModule>,
+    val installedHostPackages: Set<String>,
+    val parseFailures: List<ModuleDiscoveryFailure>,
+)
 
 data class InstalledPackageRecord(
     val packageName: String,
@@ -66,22 +74,8 @@ class AndroidHostPackageProvider(private val context: Context) : HostPackageProv
         )
     }
 
-    private fun resolveSettingsActivity(pm: PackageManager, packageName: String): String? {
-        val flags = PackageManager.ResolveInfoFlags.of(0L)
-        for (category in SETTINGS_CATEGORIES_PRIORITY) {
-            val intent = Intent(Intent.ACTION_MAIN).apply {
-                addCategory(category)
-                setPackage(packageName)
-            }
-            val match = runCatching { pm.queryIntentActivities(intent, flags) }
-                .getOrNull()
-                ?.firstOrNull { info -> info.activityInfo?.enabled == true && !info.activityInfo?.name.isNullOrBlank() }
-            if (match != null) {
-                return match.activityInfo.name
-            }
-        }
-        return null
-    }
+    fun resolveSettingsActivity(pm: PackageManager, packageName: String): String? =
+        Companion.resolveSettingsActivity(pm, packageName)
 
     companion object {
         private const val DEFAULT_VERSION = "0.0.0"
@@ -100,6 +94,25 @@ class AndroidHostPackageProvider(private val context: Context) : HostPackageProv
             "com.google.firebase.provider.",
             "com.google.android.gms.",
         )
+
+        fun resolveSettingsActivity(pm: PackageManager, packageName: String): String? {
+            val flags = PackageManager.ResolveInfoFlags.of(0L)
+            for (category in SETTINGS_CATEGORIES_PRIORITY) {
+                val intent = Intent(Intent.ACTION_MAIN).apply {
+                    addCategory(category)
+                    setPackage(packageName)
+                }
+                val match = runCatching { pm.queryIntentActivities(intent, flags) }
+                    .getOrNull()
+                    ?.firstOrNull { info ->
+                        info.activityInfo?.enabled == true && !info.activityInfo?.name.isNullOrBlank()
+                    }
+                if (match != null) {
+                    return match.activityInfo.name
+                }
+            }
+            return null
+        }
 
         fun isXposedServiceProvider(className: String?, authority: String?): Boolean =
             className == XPOSED_PROVIDER_CLASS ||
@@ -126,15 +139,40 @@ class DualSourceModuleLoader(
     private val hostPackageProvider: HostPackageProvider,
     private val metadataParser: XposedModuleMetadataParser = XposedModuleMetadataParser(),
 ) {
-    fun discoverHostModules(): AppResult<List<DiscoveredXposedModule>> =
+    fun discoverHostModules(): AppResult<HostModuleDiscoveryReport> =
         when (val hostResult = hostPackageProvider.listInstalledPackages()) {
             is AppResult.Failure -> hostResult
 
             is AppResult.Success -> {
-                val discovered = hostResult.data.mapNotNull { record ->
-                    parseHostRecord(record)
+                val discovered = mutableListOf<DiscoveredXposedModule>()
+                val installedPackages = linkedSetOf<String>()
+                val parseFailures = mutableListOf<ModuleDiscoveryFailure>()
+                for (record in hostResult.data) {
+                    installedPackages.add(record.packageName)
+                    when (val parsed = parseHostRecordResult(record)) {
+                        is AppResult.Success -> discovered.add(parsed.data)
+
+                        is AppResult.Failure -> {
+                            if (parsed.error.code != XposedModuleMetadataParser.CODE_MISSING_MODULE_PROP) {
+                                parseFailures.add(
+                                    ModuleDiscoveryFailure(
+                                        packageName = record.packageName,
+                                        errorCode = parsed.error.code,
+                                        reason = parsed.error.message,
+                                        apkPath = record.apkPath,
+                                    ),
+                                )
+                            }
+                        }
+                    }
                 }
-                AppResult.Success(discovered)
+                AppResult.Success(
+                    HostModuleDiscoveryReport(
+                        discovered = discovered,
+                        installedHostPackages = installedPackages,
+                        parseFailures = parseFailures,
+                    ),
+                )
             }
         }
 
@@ -182,56 +220,45 @@ class DualSourceModuleLoader(
         targetPackageName: String,
         userId: Int = VirtualApp.DEFAULT_USER_ID,
     ): List<DiscoveredXposedModule> {
-        val scopesByModule = explicitScopes
-            .filter { scope -> scope.userId == userId }
-            .groupBy(keySelector = { it.modulePackageName }, valueTransform = { it.targetPackageName })
-
+        val scopesByModule = explicitScopes.groupBy { it.modulePackageName }
         return modules.filter { candidate ->
-            candidate.module.isEnabled &&
-                matchesScope(
-                    candidate = candidate,
-                    explicitTargets = scopesByModule[candidate.module.packageName],
+            val effectiveModule = candidate.module.copy(
+                staticScope = candidate.metadata.staticScope,
+                defaultScopes = candidate.metadata.defaultScopes.ifEmpty { candidate.module.defaultScopes },
+            )
+            effectiveModule.isEnabled &&
+                ModuleScopeMatcher.matchesTarget(
+                    module = effectiveModule,
+                    explicitScopesForModule = scopesByModule[effectiveModule.packageName].orEmpty(),
                     targetPackageName = targetPackageName,
+                    userId = userId,
                 )
         }
     }
 
-    private fun matchesScope(
-        candidate: DiscoveredXposedModule,
-        explicitTargets: List<String>?,
-        targetPackageName: String,
-    ): Boolean {
-        if (candidate.metadata.staticScope) {
-            return targetPackageName in candidate.metadata.defaultScopes
-        }
-        val activeTargets = if (!explicitTargets.isNullOrEmpty()) {
-            explicitTargets
-        } else {
-            candidate.metadata.defaultScopes
-        }
-        return targetPackageName in activeTargets
-    }
+    private fun parseHostRecordResult(record: InstalledPackageRecord): AppResult<DiscoveredXposedModule> =
+        when (val parsed = metadataParser.parseApk(File(record.apkPath), record.packageName)) {
+            is AppResult.Failure -> parsed
 
-    private fun parseHostRecord(record: InstalledPackageRecord): DiscoveredXposedModule? {
-        val parsed = metadataParser.parseApk(File(record.apkPath), record.packageName)
-        if (parsed !is AppResult.Success) return null
-        val metadata = parsed.data
-        val module = XposedModule(
-            packageName = record.packageName,
-            name = metadata.properties[XposedModuleMetadataParser.KEY_NAME] ?: record.label,
-            versionName = record.versionName,
-            apiVersion = metadata.targetApiVersion,
-            source = ModuleSource.HOST_INSTALLED,
-            apkPath = record.apkPath,
-            isEnabled = false,
-            defaultScopes = metadata.defaultScopes,
-            staticScope = metadata.staticScope,
-            settingsActivityClassName = record.settingsActivityClassName,
-            hasXposedServiceProvider = record.hasXposedServiceProvider,
-            hasCustomContentProvider = record.hasCustomContentProvider,
-        )
-        return DiscoveredXposedModule(module = module, metadata = metadata)
-    }
+            is AppResult.Success -> {
+                val metadata = parsed.data
+                val module = XposedModule(
+                    packageName = record.packageName,
+                    name = metadata.properties[XposedModuleMetadataParser.KEY_NAME] ?: record.label,
+                    versionName = record.versionName,
+                    apiVersion = metadata.targetApiVersion,
+                    source = ModuleSource.HOST_INSTALLED,
+                    apkPath = record.apkPath,
+                    isEnabled = false,
+                    defaultScopes = metadata.defaultScopes,
+                    staticScope = metadata.staticScope,
+                    settingsActivityClassName = record.settingsActivityClassName,
+                    hasXposedServiceProvider = record.hasXposedServiceProvider,
+                    hasCustomContentProvider = record.hasCustomContentProvider,
+                )
+                AppResult.Success(DiscoveredXposedModule(module = module, metadata = metadata))
+            }
+        }
 
     companion object {
         private const val DEFAULT_VERSION = "1.0.0"

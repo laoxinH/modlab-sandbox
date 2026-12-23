@@ -267,10 +267,7 @@ class GuestProcessBootstrapper(
                 userId = pkg.userId,
                 slotIndex = request.slotIndex,
                 event = "BOOTSTRAP_DONE",
-                detail = "io=${ioStatus.backendName} seccomp=${ioStatus.seccompInstalled} " +
-                    "binder=${binderReport.healthSnapshot.installedCount}/" +
-                    "${binderReport.healthSnapshot.totalCount} " +
-                    "modules=${xposedReport.loadedModulePackages.size}",
+                detail = formatBootstrapDoneDetail(ioStatus, binderReport, xposedReport),
             )
         }
         val report = GuestBootstrapReport(
@@ -314,5 +311,22 @@ class GuestProcessBootstrapper(
 
     companion object {
         private const val TAG = "GuestBootstrapper"
+        private const val MAX_FAILURE_REASON_CHARS = 160
+
+        internal fun formatBootstrapDoneDetail(
+            ioStatus: NativeIoStatus,
+            binderReport: BinderInstallReport,
+            xposedReport: ModuleLoadReport,
+        ): String {
+            val base = "io=${ioStatus.backendName} seccomp=${ioStatus.seccompInstalled} " +
+                "binder=${binderReport.healthSnapshot.installedCount}/" +
+                "${binderReport.healthSnapshot.totalCount} " +
+                "modules=${xposedReport.loadedModulePackages.size}"
+            val failed = xposedReport.failedModules
+            if (failed.isEmpty()) return base
+            val first = failed.entries.first()
+            val reason = first.value.replace(Regex("[\\r\\n]+"), " ").trim().take(MAX_FAILURE_REASON_CHARS)
+            return "$base moduleFailures=${failed.size} firstModuleFailure=${first.key}:$reason"
+        }
     }
 }

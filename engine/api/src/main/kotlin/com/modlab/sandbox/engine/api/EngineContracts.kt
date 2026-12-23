@@ -3,6 +3,7 @@ package com.modlab.sandbox.engine.api
 import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.core.model.HostInstalledApp
 import com.modlab.sandbox.core.model.ManagedProcessSlot
+import com.modlab.sandbox.core.model.ModuleDiscoveryFailure
 import com.modlab.sandbox.core.model.ModuleHostingMode
 import com.modlab.sandbox.core.model.ModuleScope
 import com.modlab.sandbox.core.model.SandboxApkPreview
@@ -13,7 +14,9 @@ import com.modlab.sandbox.core.model.VirtualApp
 import com.modlab.sandbox.core.model.XposedLogEntry
 import com.modlab.sandbox.core.model.XposedModule
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.emptyFlow
 
 data class EngineHealthSnapshot(
@@ -146,6 +149,9 @@ interface SandboxAppController {
 }
 
 interface XposedModuleController {
+    val discoveryFailures: StateFlow<Map<String, ModuleDiscoveryFailure>>
+        get() = EMPTY_DISCOVERY_FAILURES
+
     fun observeModules(): Flow<List<XposedModule>>
 
     suspend fun refreshHostModules(): AppResult<List<XposedModule>>
@@ -175,6 +181,11 @@ interface XposedModuleController {
         hostingMode: ModuleHostingMode,
         advertiseSystemCapCompat: Boolean,
     ): AppResult<Unit> = AppResult.Success(Unit)
+
+    companion object {
+        private val EMPTY_DISCOVERY_FAILURES: StateFlow<Map<String, ModuleDiscoveryFailure>> =
+            MutableStateFlow<Map<String, ModuleDiscoveryFailure>>(emptyMap()).asStateFlow()
+    }
 }
 
 interface EngineDiagnosticsProvider {
