@@ -133,8 +133,6 @@ class AndroidRuntimeLogCollector(
         lines
     }.getOrDefault(emptyList())
 
-    private fun reasonLabel(reason: Int): String = REASON_LABELS[reason] ?: "REASON_$reason"
-
     companion object {
         const val DEFAULT_MAX_EXIT_RECORDS = 16
         const val DEFAULT_MAX_CRASH_LOGCAT_LINES = 400
@@ -142,18 +140,45 @@ class AndroidRuntimeLogCollector(
         private const val MAX_TRACE_BYTES = 8 * 1024
         private const val LOGCAT_TIMEOUT_MS = 3_000L
         private const val LOGCAT_READER_JOIN_MS = 500L
-        private val REASON_LABELS: Map<Int, String> = mapOf(
-            ApplicationExitInfo.REASON_CRASH to "CRASH (Java/Kotlin)",
-            ApplicationExitInfo.REASON_CRASH_NATIVE to "CRASH_NATIVE (Native Signal)",
+
+        fun reasonCodeName(reason: Int): String = REASON_CODE_NAMES[reason] ?: "REASON_$reason"
+
+        fun reasonLabel(reason: Int): String = REASON_LABELS[reason] ?: "REASON_$reason"
+
+        private val REASON_CODE_NAMES: Map<Int, String> = mapOf(
+            ApplicationExitInfo.REASON_CRASH to "CRASH",
+            ApplicationExitInfo.REASON_CRASH_NATIVE to "CRASH_NATIVE",
             ApplicationExitInfo.REASON_ANR to "ANR",
             ApplicationExitInfo.REASON_SIGNALED to "SIGNALED",
-            ApplicationExitInfo.REASON_LOW_MEMORY to "LOW_MEMORY (LMK)",
+            ApplicationExitInfo.REASON_LOW_MEMORY to "LOW_MEMORY",
+            ApplicationExitInfo.REASON_FREEZER to "FREEZER",
             ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE to "EXCESSIVE_RESOURCE_USAGE",
             ApplicationExitInfo.REASON_USER_REQUESTED to "USER_REQUESTED",
             ApplicationExitInfo.REASON_USER_STOPPED to "USER_STOPPED",
             ApplicationExitInfo.REASON_EXIT_SELF to "EXIT_SELF",
             ApplicationExitInfo.REASON_INITIALIZATION_FAILURE to "INITIALIZATION_FAILURE",
             ApplicationExitInfo.REASON_PERMISSION_CHANGE to "PERMISSION_CHANGE",
+            ApplicationExitInfo.REASON_DEPENDENCY_DIED to "DEPENDENCY_DIED",
+            ApplicationExitInfo.REASON_OTHER to "OTHER",
+            ApplicationExitInfo.REASON_UNKNOWN to "UNKNOWN",
+        )
+
+        private val REASON_LABELS: Map<Int, String> = mapOf(
+            ApplicationExitInfo.REASON_CRASH to "CRASH (Java/Kotlin)",
+            ApplicationExitInfo.REASON_CRASH_NATIVE to "CRASH_NATIVE (Native Signal)",
+            ApplicationExitInfo.REASON_ANR to "ANR",
+            ApplicationExitInfo.REASON_SIGNALED to "SIGNALED",
+            ApplicationExitInfo.REASON_LOW_MEMORY to "LOW_MEMORY (LMK)",
+            ApplicationExitInfo.REASON_FREEZER to "FREEZER",
+            ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE to "EXCESSIVE_RESOURCE_USAGE",
+            ApplicationExitInfo.REASON_USER_REQUESTED to "USER_REQUESTED",
+            ApplicationExitInfo.REASON_USER_STOPPED to "USER_STOPPED",
+            ApplicationExitInfo.REASON_EXIT_SELF to "EXIT_SELF",
+            ApplicationExitInfo.REASON_INITIALIZATION_FAILURE to "INITIALIZATION_FAILURE",
+            ApplicationExitInfo.REASON_PERMISSION_CHANGE to "PERMISSION_CHANGE",
+            ApplicationExitInfo.REASON_DEPENDENCY_DIED to "DEPENDENCY_DIED",
+            ApplicationExitInfo.REASON_OTHER to "OTHER",
+            ApplicationExitInfo.REASON_UNKNOWN to "UNKNOWN",
         )
     }
 }

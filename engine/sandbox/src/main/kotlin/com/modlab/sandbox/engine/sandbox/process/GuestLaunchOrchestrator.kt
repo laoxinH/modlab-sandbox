@@ -21,6 +21,7 @@ internal class GuestLaunchOrchestrator(
     private val intentRewriter: StubIntentRewriter,
     private val processLauncher: GuestProcessLauncher,
     private val logger: ModLabLogger = NoOpModLabLogger,
+    private val onBeforeTerminateSlot: (Int) -> Unit = {},
 ) {
     private sealed interface PrewarmStepResult {
         data object Proceed : PrewarmStepResult
@@ -305,6 +306,7 @@ internal class GuestLaunchOrchestrator(
                 "Terminating stale cached Linux process before reusing freshly allocated slot",
                 mapOf("packageName" to packageName, "slot" to allocation.slotIndex.toString()),
             )
+            onBeforeTerminateSlot(allocation.slotIndex)
             processLauncher.terminateSlotProcess(allocation.slotIndex, pid = null)
             repeat(STALE_SLOT_EXIT_POLL_ATTEMPTS) {
                 if (!processLauncher.isSlotProcessAlive(allocation.slotIndex, pid = null)) return
@@ -324,6 +326,7 @@ internal class GuestLaunchOrchestrator(
 
     private suspend fun cleanupDeadSlot(slotIndex: Int) {
         val pid = slotPool.getSlot(slotIndex)?.pid
+        onBeforeTerminateSlot(slotIndex)
         intentRewriter.clearAuthoritiesForSlot(slotIndex)
         slotPool.releaseSlot(slotIndex)
         processLauncher.terminateSlotProcess(slotIndex, pid)

@@ -16,9 +16,12 @@ import com.modlab.sandbox.core.model.VirtualApp
 import com.modlab.sandbox.core.model.XposedModule
 import com.modlab.sandbox.engine.sandbox.bootstrap.BootstrapTelemetrySink
 import com.modlab.sandbox.engine.sandbox.controller.SandboxPackageInstaller
+import com.modlab.sandbox.engine.sandbox.diagnostics.GuestAbnormalExitRecorder
+import com.modlab.sandbox.engine.sandbox.diagnostics.WatchedSlotContext
 import com.modlab.sandbox.engine.sandbox.diagnostics.XposedLogRingBuffer
 import com.modlab.sandbox.engine.sandbox.path.SandboxPathLayout
 import com.modlab.sandbox.engine.sandbox.path.appIconFile
+import com.modlab.sandbox.engine.sandbox.path.logsDir
 import com.modlab.sandbox.engine.sandbox.persistence.IconBadgePolicyProvider
 import com.modlab.sandbox.engine.sandbox.persistence.SandboxPersistenceAdapter
 import com.modlab.sandbox.engine.sandbox.persistence.StealthPolicyProvider
@@ -32,7 +35,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.launch
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
@@ -81,6 +83,8 @@ class SandboxHostIpcBridge(
     private val deathCleanupScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
     private val onSyncTaskWatcher: (Int) -> Unit = {},
     private val logger: ModLabLogger = NoOpModLabLogger,
+    private val abnormalExitRecorder: GuestAbnormalExitRecorder =
+        GuestAbnormalExitRecorder(logsDir = File(pathLayout.logsDir()), logger = logger),
     private val json: Json = Json { ignoreUnknownKeys = true },
 ) : SandboxLaunchSnapshotPublisher {
     internal val activeSlotCount: Int
@@ -128,6 +132,7 @@ class SandboxHostIpcBridge(
     )
 
     override suspend fun publishLaunchSnapshot(packageName: String, userId: Int, slotIndex: Int) {
+        slotDeathMonitor.unwatchSlot(slotIndex)
         crashLoopBreaker.reset(slotIndex)
         extension.clearRecentExit(slotIndex)
         onSyncTaskWatcher(coreCoordinator.activeSlotCount())
@@ -222,33 +227,28 @@ class SandboxHostIpcBridge(
     }
 
     suspend fun handleSlotHeartbeat(payload: SlotHeartbeatPayload, processToken: IBinder? = null): AppResult<Unit> {
-        logger.i(
-            TAG,
-            "Received guest slot heartbeat",
-            mapOf(
-                "slot" to payload.slotIndex.toString(),
-                "packageName" to payload.packageName,
-                "pid" to payload.pid.toString(),
-            ),
+        val logFields = mapOf(
+            "slot" to payload.slotIndex.toString(),
+            "packageName" to payload.packageName,
+            "pid" to payload.pid.toString(),
         )
-        return when (
-            val result = coreCoordinator.adoptOrMarkSlotRunning(
-                slotIndex = payload.slotIndex,
-                packageName = payload.packageName,
-                userId = payload.userId,
-                pid = payload.pid,
-            )
-        ) {
-            is AppResult.Failure -> result
-
-            is AppResult.Success -> {
-                if (processToken != null) {
-                    watchSlotDeath(payload.slotIndex, payload.pid, processToken)
-                }
+        logger.i(TAG, "Received guest slot heartbeat", logFields)
+        val result = coreCoordinator.adoptOrMarkSlotRunning(
+            payload.slotIndex,
+            payload.packageName,
+            payload.userId,
+            payload.pid,
+        )
+        if (result is AppResult.Failure) return result
+        processToken?.let { token ->
+            val proc = coreCoordinator.getSlotProcessName(payload.slotIndex) ?: payload.packageName
+            val watched = WatchedSlotContext(payload.slotIndex, payload.packageName, payload.userId, proc, payload.pid)
+            abnormalExitRecorder.watchSlotDeath(slotDeathMonitor, deathCleanupScope, watched, token, coreCoordinator) {
                 onSyncTaskWatcher(coreCoordinator.activeSlotCount())
-                AppResult.Success(Unit)
             }
         }
+        onSyncTaskWatcher(coreCoordinator.activeSlotCount())
+        return AppResult.Success(Unit)
     }
 
     suspend fun handleSlotExited(slotIndex: Int): AppResult<Unit> {
@@ -264,17 +264,6 @@ class SandboxHostIpcBridge(
         val result = extension.handleRecentsTaskRemoved(slotIndex, slotDeathMonitor::unwatchSlot)
         onSyncTaskWatcher(coreCoordinator.activeSlotCount())
         return result
-    }
-
-    private fun watchSlotDeath(slotIndex: Int, reportedPid: Int, processToken: IBinder) {
-        slotDeathMonitor.watchSlotProcess(slotIndex, processToken) { deadSlot ->
-            deathCleanupScope.launch {
-                val snapshot = coreCoordinator.getSlotSnapshot(deadSlot)
-                if (snapshot == null || snapshot.pid == null || snapshot.pid == reportedPid) {
-                    coreCoordinator.releaseSlot(deadSlot)
-                }
-            }
-        }
     }
 
     fun handleGuestTelemetry(payload: GuestTelemetryPayload): AppResult<Unit> =

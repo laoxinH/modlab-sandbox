@@ -117,6 +117,7 @@ object SandboxEngineModule {
         intentRewriter: StubIntentRewriter,
         processLauncher: GuestProcessLauncher,
         crashLoopBreaker: com.modlab.sandbox.engine.sandbox.ipc.CrashLoopCircuitBreaker,
+        slotDeathMonitor: com.modlab.sandbox.engine.sandbox.ipc.SlotDeathMonitor,
         logger: ModLabLogger,
     ): SandboxCoreCoordinator = SandboxCoreCoordinator(
         packageStore = packageStore,
@@ -126,6 +127,7 @@ object SandboxEngineModule {
         processLauncher = processLauncher,
         logger = logger,
         onSlotManuallyStopped = crashLoopBreaker::reset,
+        onBeforeTerminateSlot = slotDeathMonitor::unwatchSlot,
     )
 
     @Provides

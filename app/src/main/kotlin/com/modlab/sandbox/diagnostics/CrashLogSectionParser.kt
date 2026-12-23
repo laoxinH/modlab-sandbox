@@ -73,7 +73,7 @@ internal object CrashLogSectionParser {
         "2" -> "已捕获的客体 Java/Kotlin 闪退堆栈"
         "3" -> "已捕获的客体 C++ Native 信号崩溃现场"
         "4" -> "系统 Crash 日志缓冲区（全流程 Java/Native）"
-        "5" -> "系统进程异常退出记录（Native 崩溃 / ANR / 信号）"
+        "5" -> "异常退出与静默终止记录（信号 / 低内存 / 冻结 / ANR）"
         "6" -> "沙盒启动与页面生命周期时间线"
         "7" -> "关键异常与错误摘录"
         "8" -> "最近 Xposed 模块日志"

@@ -384,8 +384,11 @@ private fun CrashLogLineItem(entry: IndexedLogLine, showLineNumber: Boolean) {
     val isErrorLine = line.contains("FATAL") ||
         line.contains("Exception") ||
         line.contains("Error") ||
+        line.contains("GUEST_ABNORMAL_EXIT") ||
         line.contains("SIGSEGV") ||
         line.contains("SIGBUS") ||
+        line.contains("SIGKILL") ||
+        line.contains("SIGILL") ||
         line.contains("SIGSYS")
     val displayText = if (showLineNumber) "L${entry.lineNumber}: $line" else line
     SelectionContainer {

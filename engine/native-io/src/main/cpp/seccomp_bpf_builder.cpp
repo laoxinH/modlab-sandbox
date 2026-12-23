@@ -207,7 +207,7 @@ bool InstallSeccompSigsysHandler(
         ArtSigchainAction action = {};
         action.sc_sigaction = special_fn;
         sigemptyset(&action.sc_mask);
-        action.sc_flags = 0;
+        action.sc_flags = SA_NODEFER;
         add_fn(SIGSYS, &action);
         if (out_used_sigchain != nullptr) {
             *out_used_sigchain = true;

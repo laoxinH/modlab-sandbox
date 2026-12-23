@@ -273,7 +273,7 @@ bool RedirectPathAsyncSafe(
     if (!snap.path_redirect_enabled || snap.rule_count == 0 || raw_path == nullptr || raw_path[0] != '/') {
         return false;
     }
-    char normalized[1024];
+    char normalized[512];
     std::size_t norm_len = 0;
     if (!NormalizeAbsPathOnStack(raw_path, normalized, sizeof(normalized), norm_len)) {
         return false;
@@ -311,7 +311,7 @@ bool IsIsolatedDeniedAsyncSafe(const SeccompFlatSnapshot& snap, const char* raw_
     if (snap.isolated_deny_count == 0 || raw_path == nullptr || raw_path[0] != '/') {
         return false;
     }
-    char normalized[1024];
+    char normalized[512];
     std::size_t norm_len = 0;
     if (!NormalizeAbsPathOnStack(raw_path, normalized, sizeof(normalized), norm_len)) {
         return false;
