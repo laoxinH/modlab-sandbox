@@ -3,6 +3,7 @@ package com.modlab.sandbox.feature.apps
 import androidx.compose.runtime.Immutable
 import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.core.error.ModLabError
+import com.modlab.sandbox.core.model.ApkSignatureStatus
 import com.modlab.sandbox.core.model.AppStealthMode
 import com.modlab.sandbox.core.model.AppStealthPolicyOverride
 import com.modlab.sandbox.core.model.HostInstalledApp
@@ -89,6 +90,13 @@ sealed interface ManualUpdateSource {
 }
 
 @Immutable
+enum class ManualUpdateChangeKind {
+    UPGRADE,
+    SAME_VERSION,
+    DOWNGRADE,
+}
+
+@Immutable
 data class PendingManualUpdateState(
     val source: ManualUpdateSource,
     val packageName: String,
@@ -99,6 +107,7 @@ data class PendingManualUpdateState(
     val selectedUserIds: Set<Int> = instances.mapTo(linkedSetOf()) { it.userId },
     val isDowngrade: Boolean = false,
     val isSignatureMismatched: Boolean = false,
+    val signatureStatus: ApkSignatureStatus? = null,
     val isUpdating: Boolean = false,
 ) {
     val isMultiInstance: Boolean
@@ -106,6 +115,12 @@ data class PendingManualUpdateState(
 
     val allSelected: Boolean
         get() = instances.isNotEmpty() && selectedUserIds.size == instances.size
+
+    fun changeKindFor(instance: VirtualApp): ManualUpdateChangeKind = when {
+        targetVersionCode > instance.versionCode -> ManualUpdateChangeKind.UPGRADE
+        targetVersionCode < instance.versionCode -> ManualUpdateChangeKind.DOWNGRADE
+        else -> ManualUpdateChangeKind.SAME_VERSION
+    }
 }
 
 @Immutable

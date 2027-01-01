@@ -202,6 +202,7 @@ internal class AppsImportCoordinator(
                                     instances = existing,
                                     isDowngrade = existing.any { preview.versionCode < it.versionCode },
                                     isSignatureMismatched = preview.signatureStatus == ApkSignatureStatus.MISMATCHED,
+                                    signatureStatus = preview.signatureStatus,
                                 ),
                             )
                         }

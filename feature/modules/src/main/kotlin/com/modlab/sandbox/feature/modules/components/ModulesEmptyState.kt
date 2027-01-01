@@ -27,6 +27,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import com.modlab.sandbox.core.designsystem.icon.ModLabIcons
 import com.modlab.sandbox.core.designsystem.theme.ModLabSpacing
+import com.modlab.sandbox.feature.modules.ModuleStatusFilter
+import com.modlab.sandbox.feature.modules.ModulesEmptyStateModel
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -48,15 +50,23 @@ fun ModulesLoadingState(modifier: Modifier = Modifier) {
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun ModulesEmptyState(
-    isFiltered: Boolean,
-    isRefreshingHost: Boolean,
-    isImporting: Boolean,
+    model: ModulesEmptyStateModel,
     onRefreshHostModules: () -> Unit,
     onImportLocalApk: () -> Unit,
+    onSwitchStatusFilter: (ModuleStatusFilter) -> Unit,
     onResetFilter: () -> Unit,
     modifier: Modifier = Modifier,
-    isSearchActive: Boolean = false,
 ) {
+    val isEmptyEnabledWithDisabled =
+        !model.isSearchActive &&
+            model.statusFilter == ModuleStatusFilter.ENABLED &&
+            model.disabledCountInSource > 0
+    val isEmptyDisabledWithEnabled =
+        !model.isSearchActive &&
+            model.statusFilter == ModuleStatusFilter.DISABLED &&
+            model.enabledCountInSource > 0
+    val (title, body) = resolveEmptyCopy(model, isEmptyEnabledWithDisabled, isEmptyDisabledWithEnabled)
+
     Card(
         modifier = modifier
             .fillMaxWidth()
@@ -82,56 +92,92 @@ fun ModulesEmptyState(
                     modifier = Modifier.padding(ModLabSpacing.Medium),
                 )
             }
+            Text(text = title, style = MaterialTheme.typography.titleLargeEmphasized, textAlign = TextAlign.Center)
             Text(
-                text = when {
-                    isSearchActive -> "未找到匹配的模块"
-                    isFiltered -> "当前来源筛选下暂无模块"
-                    else -> "尚未发现 Xposed 模块"
-                },
-                style = MaterialTheme.typography.titleLargeEmphasized,
-                textAlign = TextAlign.Center,
-            )
-            Text(
-                text = when {
-                    isSearchActive -> "请尝试更换关键词，或清除搜索条件查看全部模块。"
-                    isFiltered -> "切换到「全部」以查看本机已装与本地导入的所有 Xposed 模块。"
-                    else -> "支持下拉刷新扫描本机已安装的 Xposed 模块，或点击右下角导入本地模块 APK。"
-                },
+                text = body,
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
             )
-            if (isFiltered || isSearchActive) {
-                TextButton(onClick = onResetFilter) {
-                    Text(text = if (isSearchActive) "清除搜索" else "显示全部模块")
-                }
-            } else {
-                Row(horizontalArrangement = Arrangement.spacedBy(ModLabSpacing.Small)) {
-                    FilledTonalButton(
-                        onClick = onRefreshHostModules,
-                        enabled = !isRefreshingHost,
-                    ) {
-                        Icon(
-                            imageVector = ModLabIcons.Refresh,
-                            contentDescription = null,
-                            modifier = Modifier.size(ButtonDefaults.IconSize),
-                        )
-                        Spacer(modifier = Modifier.width(ButtonDefaults.IconSpacing))
-                        Text(text = if (isRefreshingHost) "扫描中..." else "扫描本机")
-                    }
-                    Button(
-                        onClick = onImportLocalApk,
-                        enabled = !isImporting,
-                    ) {
-                        Icon(
-                            imageVector = ModLabIcons.Add,
-                            contentDescription = null,
-                            modifier = Modifier.size(ButtonDefaults.IconSize),
-                        )
-                        Spacer(modifier = Modifier.width(ButtonDefaults.IconSpacing))
-                        Text(text = if (isImporting) "导入中..." else "导入 APK")
-                    }
-                }
+            ModulesEmptyActions(
+                model = model,
+                isEmptyEnabledWithDisabled = isEmptyEnabledWithDisabled,
+                isEmptyDisabledWithEnabled = isEmptyDisabledWithEnabled,
+                onRefreshHostModules = onRefreshHostModules,
+                onImportLocalApk = onImportLocalApk,
+                onSwitchStatusFilter = onSwitchStatusFilter,
+                onResetFilter = onResetFilter,
+            )
+        }
+    }
+}
+
+private fun resolveEmptyCopy(
+    model: ModulesEmptyStateModel,
+    isEmptyEnabledWithDisabled: Boolean,
+    isEmptyDisabledWithEnabled: Boolean,
+): Pair<String, String> = when {
+    model.isSearchActive -> "未找到匹配的模块" to "请尝试更换关键词，或清除搜索条件查看当前分类模块。"
+
+    isEmptyEnabledWithDisabled ->
+        "当前分类下暂无已启用模块" to "当前有 ${model.disabledCountInSource} 个未启用模块，可前往启用并配置作用范围。"
+
+    isEmptyDisabledWithEnabled ->
+        "当前分类下暂无未启用模块" to "当前来源下的 ${model.enabledCountInSource} 个模块均已启用。"
+
+    model.hasAnyModules ->
+        "当前来源筛选下暂无模块" to "切换到「全部」以查看本机已装与本地导入的所有 Xposed 模块。"
+
+    else ->
+        "尚未发现 Xposed 模块" to "支持下拉刷新扫描本机已安装的 Xposed 模块，或点击右下角导入本地模块 APK。"
+}
+
+@Suppress("LongParameterList")
+@Composable
+private fun ModulesEmptyActions(
+    model: ModulesEmptyStateModel,
+    isEmptyEnabledWithDisabled: Boolean,
+    isEmptyDisabledWithEnabled: Boolean,
+    onRefreshHostModules: () -> Unit,
+    onImportLocalApk: () -> Unit,
+    onSwitchStatusFilter: (ModuleStatusFilter) -> Unit,
+    onResetFilter: () -> Unit,
+) {
+    when {
+        isEmptyEnabledWithDisabled -> FilledTonalButton(
+            onClick = { onSwitchStatusFilter(ModuleStatusFilter.DISABLED) },
+        ) {
+            Text(text = "查看未启用模块 (${model.disabledCountInSource})")
+        }
+
+        isEmptyDisabledWithEnabled -> FilledTonalButton(
+            onClick = { onSwitchStatusFilter(ModuleStatusFilter.ENABLED) },
+        ) {
+            Text(text = "查看已启用模块 (${model.enabledCountInSource})")
+        }
+
+        model.hasAnyModules || model.isSearchActive -> TextButton(onClick = onResetFilter) {
+            Text(text = if (model.isSearchActive) "清除搜索" else "显示全部模块")
+        }
+
+        else -> Row(horizontalArrangement = Arrangement.spacedBy(ModLabSpacing.Small)) {
+            FilledTonalButton(onClick = onRefreshHostModules, enabled = !model.isRefreshingHost) {
+                Icon(
+                    imageVector = ModLabIcons.Refresh,
+                    contentDescription = null,
+                    modifier = Modifier.size(ButtonDefaults.IconSize),
+                )
+                Spacer(modifier = Modifier.width(ButtonDefaults.IconSpacing))
+                Text(text = if (model.isRefreshingHost) "扫描中..." else "扫描本机")
+            }
+            Button(onClick = onImportLocalApk, enabled = !model.isImporting) {
+                Icon(
+                    imageVector = ModLabIcons.Add,
+                    contentDescription = null,
+                    modifier = Modifier.size(ButtonDefaults.IconSize),
+                )
+                Spacer(modifier = Modifier.width(ButtonDefaults.IconSpacing))
+                Text(text = if (model.isImporting) "导入中..." else "导入 APK")
             }
         }
     }

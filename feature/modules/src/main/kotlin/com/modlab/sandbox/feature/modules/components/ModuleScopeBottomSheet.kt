@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -19,15 +21,15 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ContainedLoadingIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberBottomSheetState
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -59,7 +61,7 @@ fun ModuleScopeBottomSheet(
     onSave: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden)
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val visibleApps = editorState.filterApps(installedApps)
 
     ModalBottomSheet(
@@ -69,9 +71,11 @@ fun ModuleScopeBottomSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .imePadding()
+                .navigationBarsPadding()
                 .padding(horizontal = ModLabSpacing.Medium)
-                .padding(bottom = ModLabSpacing.Large),
-            verticalArrangement = Arrangement.spacedBy(ModLabSpacing.Medium),
+                .padding(bottom = ModLabSpacing.Medium),
+            verticalArrangement = Arrangement.spacedBy(ModLabSpacing.Small),
         ) {
             ScopeSheetHeader(
                 moduleName = editorState.module.name,
@@ -80,37 +84,17 @@ fun ModuleScopeBottomSheet(
                 onSelectAll = onSelectAll,
                 onClearAll = onClearAll,
             )
-            if (!editorState.isLoadingScopes) {
-                if (editorState.selectedTargets.isEmpty() &&
-                    editorState.module.defaultScopes.isNotEmpty() &&
-                    !editorState.module.staticScope
-                ) {
-                    DefaultScopeFallbackBanner()
-                }
-                ModuleRecommendedScopesSection(
-                    module = editorState.module,
-                    installedApps = installedApps,
-                    selectedTargets = editorState.selectedTargets,
-                    onToggleTarget = onToggleTarget,
-                    onApplyRecommended = onApplyRecommended,
-                )
-            }
-            if (installedApps.isNotEmpty() && !editorState.isLoadingScopes) {
-                ModLabSearchBar(
-                    query = editorState.searchQuery,
-                    onQueryChange = onSearchQueryChange,
-                    placeholder = "搜索目标应用、别名或包名",
-                )
-            }
             ScopeSheetBody(
                 editorState = editorState,
                 installedApps = installedApps,
                 visibleApps = visibleApps,
                 iconBadgePolicy = iconBadgePolicy,
-                onClearSearch = { onSearchQueryChange("") },
+                onSearchQueryChange = onSearchQueryChange,
                 onToggleTarget = onToggleTarget,
+                onApplyRecommended = onApplyRecommended,
                 modifier = Modifier.weight(1f, fill = false),
             )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             ScopeSheetFooter(
                 isSaving = editorState.isSaving,
                 isLoadingScopes = editorState.isLoadingScopes,
@@ -140,7 +124,7 @@ private fun DefaultScopeFallbackBanner() {
                 modifier = Modifier.size(ModLabSpacing.Medium),
             )
             Text(
-                text = "当前按模块默认作用域生效，手动勾选后将覆盖默认",
+                text = "未手动勾选时将自动对下方推荐应用生效，手动勾选后按你的选择为准",
                 style = MaterialTheme.typography.labelMedium,
             )
         }
@@ -183,6 +167,7 @@ private fun ScopeSheetHeader(
     }
 }
 
+@Suppress("LongParameterList")
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun ScopeSheetBody(
@@ -190,83 +175,114 @@ private fun ScopeSheetBody(
     installedApps: List<VirtualApp>,
     visibleApps: List<VirtualApp>,
     iconBadgePolicy: IconBadgePolicy,
-    onClearSearch: () -> Unit,
+    onSearchQueryChange: (String) -> Unit,
     onToggleTarget: (ScopeTargetKey) -> Unit,
+    onApplyRecommended: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    when {
-        editorState.isLoadingScopes -> {
-            Column(
-                modifier = modifier
-                    .fillMaxWidth()
-                    .padding(vertical = ModLabSpacing.Large),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(ModLabSpacing.Small),
-            ) {
-                ContainedLoadingIndicator()
-                Text(
-                    text = "正在读取当前模块作用域...",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+    if (editorState.isLoadingScopes) {
+        Column(
+            modifier = modifier
+                .fillMaxWidth()
+                .padding(vertical = ModLabSpacing.Large),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(ModLabSpacing.Small),
+        ) {
+            ContainedLoadingIndicator()
+            Text(
+                text = "正在读取当前模块作用域...",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        return
+    }
+    LazyColumn(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
+    ) {
+        if (editorState.selectedTargets.isEmpty() &&
+            editorState.module.defaultScopes.isNotEmpty() &&
+            !editorState.module.staticScope
+        ) {
+            item(key = "scope_default_fallback_banner") {
+                DefaultScopeFallbackBanner()
+                Spacer(modifier = Modifier.size(ModLabSpacing.Small))
+            }
+        }
+        if (editorState.module.staticScope || editorState.module.defaultScopes.isNotEmpty()) {
+            item(key = "scope_recommended_section") {
+                ModuleRecommendedScopesSection(
+                    module = editorState.module,
+                    installedApps = installedApps,
+                    iconBadgePolicy = iconBadgePolicy,
+                    selectedTargets = editorState.selectedTargets,
+                    onToggleTarget = onToggleTarget,
+                    onApplyRecommended = onApplyRecommended,
+                    modifier = Modifier.padding(bottom = ModLabSpacing.Small),
                 )
             }
         }
-
-        installedApps.isEmpty() -> {
-            Surface(
-                modifier = modifier.fillMaxWidth(),
-                shape = MaterialTheme.shapes.medium,
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-            ) {
-                Text(
-                    text = "当前沙盒内暂无已安装应用，请先在「应用」页面导入 APK 后再配置作用域。",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(ModLabSpacing.Medium),
+        if (installedApps.isNotEmpty()) {
+            item(key = "scope_search_bar") {
+                ModLabSearchBar(
+                    query = editorState.searchQuery,
+                    onQueryChange = onSearchQueryChange,
+                    placeholder = "搜索目标应用、别名或包名",
+                    modifier = Modifier.padding(bottom = ModLabSpacing.Small),
                 )
             }
         }
-
-        visibleApps.isEmpty() -> {
-            Surface(
-                modifier = modifier.fillMaxWidth(),
-                shape = MaterialTheme.shapes.medium,
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(ModLabSpacing.Medium),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+        when {
+            installedApps.isEmpty() -> item(key = "scope_empty_sandbox") {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.medium,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
                 ) {
                     Text(
-                        text = "未找到匹配的目标应用",
+                        text = "当前沙盒内暂无已安装应用，请先在「应用」页面导入 APK 后再配置作用域。",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(ModLabSpacing.Medium),
                     )
-                    TextButton(onClick = onClearSearch) { Text(text = "清除搜索") }
                 }
             }
-        }
 
-        else -> {
-            LazyColumn(
-                modifier = modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
-            ) {
-                itemsIndexed(
-                    items = visibleApps,
-                    key = { _, app -> app.instanceKey },
-                ) { index, app ->
-                    val targetKey = ScopeTargetKey(app.packageName, app.userId)
-                    ScopeAppTargetRow(
-                        app = app,
-                        badgePolicy = iconBadgePolicy,
-                        index = index,
-                        count = visibleApps.size,
-                        selected = targetKey in editorState.selectedTargets,
-                        onToggle = { onToggleTarget(targetKey) },
-                    )
+            visibleApps.isEmpty() -> item(key = "scope_empty_search") {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.medium,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(ModLabSpacing.Medium),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = "未找到匹配的目标应用",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        TextButton(onClick = { onSearchQueryChange("") }) { Text(text = "清除搜索") }
+                    }
                 }
+            }
+
+            else -> itemsIndexed(
+                items = visibleApps,
+                key = { _, app -> app.instanceKey },
+            ) { index, app ->
+                val targetKey = ScopeTargetKey(app.packageName, app.userId)
+                ScopeAppTargetRow(
+                    app = app,
+                    badgePolicy = iconBadgePolicy,
+                    index = index,
+                    count = visibleApps.size,
+                    selected = targetKey in editorState.selectedTargets,
+                    onToggle = { onToggleTarget(targetKey) },
+                )
             }
         }
     }

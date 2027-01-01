@@ -321,6 +321,7 @@ private fun AppsModalOverlays(
     uiState.pendingManualUpdate?.let { updateState ->
         ManualUpdateSheet(
             state = updateState,
+            iconBadgePolicy = uiState.iconBadgePolicy,
             onToggleTarget = { uid -> onEvent(AppsUiEvent.ToggleManualUpdateTarget(uid)) },
             onToggleAll = { selectAll -> onEvent(AppsUiEvent.ToggleAllManualUpdateTargets(selectAll)) },
             onConfirm = { onEvent(AppsUiEvent.ConfirmManualUpdate) },

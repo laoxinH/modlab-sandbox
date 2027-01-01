@@ -21,15 +21,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import com.modlab.sandbox.core.designsystem.icon.ModLabIcons
 import com.modlab.sandbox.core.designsystem.theme.ModLabSpacing
+import com.modlab.sandbox.core.model.IconBadgePolicy
 import com.modlab.sandbox.core.model.VirtualApp
 import com.modlab.sandbox.core.model.XposedModule
 import com.modlab.sandbox.feature.modules.ScopeTargetKey
+
+private const val RECOMMENDED_ICON_SIZE_MULTIPLIER = 5
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun ModuleRecommendedScopesSection(
     module: XposedModule,
     installedApps: List<VirtualApp>,
+    iconBadgePolicy: IconBadgePolicy,
     selectedTargets: Set<ScopeTargetKey>,
     onToggleTarget: (ScopeTargetKey) -> Unit,
     onApplyRecommended: () -> Unit,
@@ -50,6 +54,7 @@ internal fun ModuleRecommendedScopesSection(
             RecommendedScopeCard(
                 recommendedPackages = module.defaultScopes,
                 appsByPkg = appsByPkg,
+                iconBadgePolicy = iconBadgePolicy,
                 selectedTargets = selectedTargets,
                 importedMatchCount = importedMatchCount,
                 onToggleTarget = onToggleTarget,
@@ -78,7 +83,7 @@ private fun StaticScopeInfoBadge() {
                 modifier = Modifier.size(ModLabSpacing.Medium),
             )
             Text(
-                text = "静态作用域模块 · 运行时默认按内置 scope.list 生效",
+                text = "该模块已固定生效范围，仅对下方推荐应用自动生效，无需额外勾选其他应用",
                 style = MaterialTheme.typography.labelMedium,
             )
         }
@@ -90,6 +95,7 @@ private fun StaticScopeInfoBadge() {
 private fun RecommendedScopeCard(
     recommendedPackages: List<String>,
     appsByPkg: Map<String, List<VirtualApp>>,
+    iconBadgePolicy: IconBadgePolicy,
     selectedTargets: Set<ScopeTargetKey>,
     importedMatchCount: Int,
     onToggleTarget: (ScopeTargetKey) -> Unit,
@@ -136,6 +142,7 @@ private fun RecommendedScopeCard(
                         val key = ScopeTargetKey(app.packageName, app.userId)
                         ImportedRecommendedRow(
                             app = app,
+                            iconBadgePolicy = iconBadgePolicy,
                             selected = key in selectedTargets,
                             onToggle = { onToggleTarget(key) },
                         )
@@ -147,7 +154,12 @@ private fun RecommendedScopeCard(
 }
 
 @Composable
-private fun ImportedRecommendedRow(app: VirtualApp, selected: Boolean, onToggle: () -> Unit) {
+private fun ImportedRecommendedRow(
+    app: VirtualApp,
+    iconBadgePolicy: IconBadgePolicy,
+    selected: Boolean,
+    onToggle: () -> Unit,
+) {
     Surface(
         onClick = onToggle,
         modifier = Modifier.fillMaxWidth(),
@@ -166,8 +178,14 @@ private fun ImportedRecommendedRow(app: VirtualApp, selected: Boolean, onToggle:
         Row(
             modifier = Modifier.padding(horizontal = ModLabSpacing.Small, vertical = ModLabSpacing.ExtraSmall),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(ModLabSpacing.Small),
         ) {
+            ScopeTargetAppIcon(app = app, badgePolicy = iconBadgePolicy)
+            val instanceTag = if (app.isClone) {
+                app.displayAlias ?: "分身 ${app.userId}"
+            } else {
+                "主应用"
+            }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = app.displayTitle,
@@ -176,7 +194,7 @@ private fun ImportedRecommendedRow(app: VirtualApp, selected: Boolean, onToggle:
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = app.packageName,
+                    text = "$instanceTag · ${app.packageName}",
                     style = MaterialTheme.typography.bodySmall,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -202,8 +220,20 @@ private fun UnimportedRecommendedRow(packageName: String) {
         Row(
             modifier = Modifier.padding(horizontal = ModLabSpacing.Small, vertical = ModLabSpacing.ExtraSmall),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(ModLabSpacing.Small),
         ) {
+            Surface(
+                modifier = Modifier.size(ModLabSpacing.Small * RECOMMENDED_ICON_SIZE_MULTIPLIER),
+                shape = MaterialTheme.shapes.medium,
+                color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            ) {
+                Icon(
+                    imageVector = ModLabIcons.Apps,
+                    contentDescription = null,
+                    modifier = Modifier.padding(ModLabSpacing.Small),
+                )
+            }
             Text(
                 text = packageName,
                 style = MaterialTheme.typography.bodySmall,

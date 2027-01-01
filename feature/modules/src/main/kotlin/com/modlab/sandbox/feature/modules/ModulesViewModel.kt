@@ -110,9 +110,17 @@ class ModulesViewModel private constructor(
 
     private fun handleUiFeedbackEvent(event: ModulesUiEvent) {
         when (event) {
-            is ModulesUiEvent.SelectSourceFilter -> mutableUiState.update { it.copy(sourceFilter = event.filter) }
+            is ModulesUiEvent.SelectSourceFilter -> mutableUiState.update {
+                it.copy(sourceFilter = event.filter, pinnedInCurrentStatusFilter = emptySet())
+            }
 
-            is ModulesUiEvent.UpdateSearchQuery -> mutableUiState.update { it.copy(searchQuery = event.query) }
+            is ModulesUiEvent.SelectStatusFilter -> mutableUiState.update {
+                it.copy(statusFilter = event.filter, pinnedInCurrentStatusFilter = emptySet())
+            }
+
+            is ModulesUiEvent.UpdateSearchQuery -> mutableUiState.update {
+                it.copy(searchQuery = event.query, pinnedInCurrentStatusFilter = emptySet())
+            }
 
             is ModulesUiEvent.ShowInfoMessage -> showInfo(event.message)
 
@@ -172,8 +180,8 @@ class ModulesViewModel private constructor(
                 }
                 .collect { modules ->
                     val sorted = modules.sortedWith(
-                        compareByDescending<XposedModule> { it.isEnabled }
-                            .thenBy { it.name.lowercase() },
+                        compareBy<XposedModule> { it.name.lowercase() }
+                            .thenBy { it.packageName },
                     )
                     mutableUiState.update { state ->
                         state.copy(isLoading = false, modules = sorted)
@@ -222,7 +230,12 @@ class ModulesViewModel private constructor(
     private fun refreshHostModules(silent: Boolean) {
         if (mutableUiState.value.isRefreshingHost) return
         viewModelScope.launch(dispatchers.main) {
-            mutableUiState.update { it.copy(isRefreshingHost = true) }
+            mutableUiState.update {
+                it.copy(
+                    isRefreshingHost = true,
+                    pinnedInCurrentStatusFilter = if (silent) it.pinnedInCurrentStatusFilter else emptySet(),
+                )
+            }
             val result = withContext(dispatchers.io) { moduleController.refreshHostModules() }
             mutableUiState.update { it.copy(isRefreshingHost = false) }
             when (result) {
@@ -270,12 +283,28 @@ class ModulesViewModel private constructor(
 
     private fun toggleModuleEnabled(packageName: String, enabled: Boolean) {
         if (packageName in mutableUiState.value.busyModules) return
+        val wasPinned = packageName in mutableUiState.value.pinnedInCurrentStatusFilter
         viewModelScope.launch(dispatchers.main) {
-            mutableUiState.update { it.copy(busyModules = it.busyModules + packageName) }
+            mutableUiState.update {
+                it.copy(
+                    busyModules = it.busyModules + packageName,
+                    pinnedInCurrentStatusFilter = it.pinnedInCurrentStatusFilter + packageName,
+                )
+            }
             val result = withContext(dispatchers.io) {
                 moduleController.setModuleEnabled(packageName, enabled)
             }
-            mutableUiState.update { it.copy(busyModules = it.busyModules - packageName) }
+            mutableUiState.update { state ->
+                val nextPinned = if (result is AppResult.Failure && !wasPinned) {
+                    state.pinnedInCurrentStatusFilter - packageName
+                } else {
+                    state.pinnedInCurrentStatusFilter
+                }
+                state.copy(
+                    busyModules = state.busyModules - packageName,
+                    pinnedInCurrentStatusFilter = nextPinned,
+                )
+            }
             when (result) {
                 is AppResult.Success -> showInfo(if (enabled) "已启用模块" else "已停用模块")
                 is AppResult.Failure -> recordError(result.error)

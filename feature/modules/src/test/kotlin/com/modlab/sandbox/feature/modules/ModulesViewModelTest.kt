@@ -67,7 +67,7 @@ class ModulesViewModelTest {
     }
 
     @Test
-    fun `separates host and local modules and filters by source`() = runTest(testDispatcher) {
+    fun `separates host and local modules and filters by source and status`() = runTest(testDispatcher) {
         val hostMod = TestFixtures.xposedModule(
             packageName = "com.xp.host",
             name = "Host Logger",
@@ -86,17 +86,84 @@ class ModulesViewModelTest {
         val viewModel = ModulesViewModel(moduleController, appController, repository, dispatchers)
         advanceUntilIdle()
 
+        assertEquals(ModuleStatusFilter.ENABLED, viewModel.uiState.value.statusFilter)
+        assertEquals(1, viewModel.uiState.value.sourceEnabledCount)
+        assertEquals(1, viewModel.uiState.value.sourceDisabledCount)
         assertEquals(listOf("com.xp.host"), viewModel.uiState.value.visibleHostModules.map { it.packageName })
-        assertEquals(listOf("com.xp.local"), viewModel.uiState.value.visibleLocalModules.map { it.packageName })
+        assertTrue(viewModel.uiState.value.visibleLocalModules.isEmpty())
         assertEquals(1, viewModel.uiState.value.enabledCount)
 
+        viewModel.onEvent(ModulesUiEvent.SelectStatusFilter(ModuleStatusFilter.DISABLED))
+        assertTrue(viewModel.uiState.value.visibleHostModules.isEmpty())
+        assertEquals(listOf("com.xp.local"), viewModel.uiState.value.visibleLocalModules.map { it.packageName })
+
         viewModel.onEvent(ModulesUiEvent.SelectSourceFilter(ModuleSourceFilter.HOST_INSTALLED))
-        assertEquals(1, viewModel.uiState.value.visibleHostModules.size)
-        assertTrue(viewModel.uiState.value.visibleLocalModules.isEmpty())
+        assertEquals(1, viewModel.uiState.value.sourceEnabledCount)
+        assertEquals(0, viewModel.uiState.value.sourceDisabledCount)
+        assertTrue(viewModel.uiState.value.visibleModules.isEmpty())
 
         viewModel.onEvent(ModulesUiEvent.SelectSourceFilter(ModuleSourceFilter.LOCAL_IMPORTED))
-        assertTrue(viewModel.uiState.value.visibleHostModules.isEmpty())
+        assertEquals(0, viewModel.uiState.value.sourceEnabledCount)
+        assertEquals(1, viewModel.uiState.value.sourceDisabledCount)
         assertEquals(1, viewModel.uiState.value.visibleLocalModules.size)
+    }
+
+    @Test
+    fun `keeps toggled module pinned in place until filter search or refresh`() = runTest(testDispatcher) {
+        val alpha = TestFixtures.xposedModule("com.xp.alpha", "Alpha", isEnabled = false)
+        val beta = TestFixtures.xposedModule("com.xp.beta", "Beta", isEnabled = false)
+        val gamma = TestFixtures.xposedModule("com.xp.gamma", "Gamma", isEnabled = true)
+        val moduleController = FakeXposedModuleController(initialModules = listOf(gamma, beta, alpha))
+        val viewModel = ModulesViewModel(
+            moduleController,
+            FakeSandboxAppController(),
+            FakeScopeRepository(moduleController),
+            dispatchers,
+        )
+        advanceUntilIdle()
+
+        // Default ENABLED tab shows only Gamma; disable Gamma and confirm it stays pinned
+        assertEquals(listOf("com.xp.gamma"), viewModel.uiState.value.visibleModules.map { it.packageName })
+        viewModel.onEvent(ModulesUiEvent.ToggleModuleEnabled("com.xp.gamma", enabled = false))
+        advanceUntilIdle()
+        assertEquals(0, viewModel.uiState.value.sourceEnabledCount)
+        assertEquals(3, viewModel.uiState.value.sourceDisabledCount)
+        assertEquals(listOf("com.xp.gamma"), viewModel.uiState.value.visibleModules.map { it.packageName })
+
+        // Switch to DISABLED -> pinned set clears; all 3 appear in stable alphabetical order
+        viewModel.onEvent(ModulesUiEvent.SelectStatusFilter(ModuleStatusFilter.DISABLED))
+        assertEquals(
+            listOf("com.xp.alpha", "com.xp.beta", "com.xp.gamma"),
+            viewModel.uiState.value.visibleModules.map { it.packageName },
+        )
+
+        // Enable Alpha -> stays in exact alphabetical position (no jump!) while counts update
+        viewModel.onEvent(ModulesUiEvent.ToggleModuleEnabled("com.xp.alpha", enabled = true))
+        advanceUntilIdle()
+        assertEquals(1, viewModel.uiState.value.sourceEnabledCount)
+        assertEquals(2, viewModel.uiState.value.sourceDisabledCount)
+        assertEquals(
+            listOf("com.xp.alpha", "com.xp.beta", "com.xp.gamma"),
+            viewModel.uiState.value.visibleModules.map { it.packageName },
+        )
+        assertTrue(viewModel.uiState.value.visibleModules.first().isEnabled)
+
+        // Manual refresh clears pinned set so Alpha moves out of DISABLED
+        viewModel.onEvent(ModulesUiEvent.RefreshHostModules)
+        advanceUntilIdle()
+        assertEquals(
+            listOf("com.xp.beta", "com.xp.gamma"),
+            viewModel.uiState.value.visibleModules.map { it.packageName },
+        )
+        assertTrue(viewModel.uiState.value.pinnedInCurrentStatusFilter.isEmpty())
+
+        // Pin Beta, then verify search query also clears pinned set
+        viewModel.onEvent(ModulesUiEvent.ToggleModuleEnabled("com.xp.beta", enabled = true))
+        advanceUntilIdle()
+        assertTrue("com.xp.beta" in viewModel.uiState.value.pinnedInCurrentStatusFilter)
+        viewModel.onEvent(ModulesUiEvent.UpdateSearchQuery("beta"))
+        assertTrue(viewModel.uiState.value.pinnedInCurrentStatusFilter.isEmpty())
+        assertTrue(viewModel.uiState.value.visibleModules.isEmpty())
     }
 
     @Test

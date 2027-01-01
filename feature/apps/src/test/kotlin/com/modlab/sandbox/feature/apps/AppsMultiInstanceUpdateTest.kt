@@ -1,5 +1,6 @@
 package com.modlab.sandbox.feature.apps
 
+import com.modlab.sandbox.core.model.ApkSignatureStatus
 import com.modlab.sandbox.core.model.HostInstalledApp
 import com.modlab.sandbox.core.model.VirtualApp
 import com.modlab.sandbox.core.testing.FakeSandboxAppController
@@ -169,5 +170,71 @@ class AppsMultiInstanceUpdateTest {
             it.operation == SandboxAppOperation.INSTALL_HOST_PACKAGE
         }
         assertEquals(listOf(0, 1), hostInstallCalls.map { it.userId })
+    }
+
+    @Test
+    fun `changeKindFor classifies upgrade same-version and downgrade accurately`() {
+        val older = TestFixtures.virtualApp("com.example.app", "App", userId = 0)
+            .copy(versionName = "1.0.0", versionCode = 10L)
+        val same = TestFixtures.virtualApp("com.example.app", "App", userId = 1)
+            .copy(versionName = "2.0.0", versionCode = 20L)
+        val newer = TestFixtures.virtualApp("com.example.app", "App", userId = 2)
+            .copy(versionName = "3.0.0", versionCode = 30L)
+        val pending = PendingManualUpdateState(
+            source = ManualUpdateSource.ApkFile("/cache/app-v2.apk"),
+            packageName = "com.example.app",
+            label = "App",
+            targetVersionName = "2.0.0",
+            targetVersionCode = 20L,
+            instances = listOf(older, same, newer),
+            signatureStatus = ApkSignatureStatus.MATCHED,
+        )
+
+        assertEquals(ManualUpdateChangeKind.UPGRADE, pending.changeKindFor(older))
+        assertEquals(ManualUpdateChangeKind.SAME_VERSION, pending.changeKindFor(same))
+        assertEquals(ManualUpdateChangeKind.DOWNGRADE, pending.changeKindFor(newer))
+    }
+
+    @Test
+    fun `propagates APK signatureStatus while keeping host package update null`() = runTest(testDispatcher) {
+        val installed = TestFixtures.virtualApp("com.example.sig", "SigApp", userId = 0)
+            .copy(versionName = "1.0.0", versionCode = 10L)
+        val hostApp = HostInstalledApp(
+            packageName = "com.example.sig",
+            label = "SigApp",
+            versionName = "2.0.0",
+            versionCode = 20L,
+            sourceApkPath = "/data/app/sig/base.apk",
+        )
+        val controller = FakeSandboxAppController(
+            initialApps = listOf(installed),
+            initialHostApps = listOf(hostApp),
+            apkInstaller = { _, uid ->
+                VirtualApp(
+                    packageName = "com.example.sig",
+                    label = "SigApp",
+                    versionName = "2.0.0",
+                    versionCode = 20L,
+                    userId = uid,
+                )
+            },
+        )
+        val viewModel = AppsViewModel(controller, preferencesRepository, dispatchers)
+        advanceUntilIdle()
+
+        viewModel.onEvent(AppsUiEvent.ImportApkPath("/cache/sig-v2.apk"))
+        advanceUntilIdle()
+        val apkPending = viewModel.uiState.value.pendingManualUpdate!!
+        assertEquals(ApkSignatureStatus.MATCHED, apkPending.signatureStatus)
+        assertFalse(apkPending.isSignatureMismatched)
+        viewModel.onEvent(AppsUiEvent.DismissManualUpdate)
+
+        viewModel.onEvent(AppsUiEvent.OpenHostAppPicker)
+        advanceUntilIdle()
+        viewModel.onEvent(AppsUiEvent.ImportHostPackage("com.example.sig"))
+        advanceUntilIdle()
+        val hostPending = viewModel.uiState.value.pendingManualUpdate!!
+        assertNull(hostPending.signatureStatus)
+        assertFalse(hostPending.isSignatureMismatched)
     }
 }
