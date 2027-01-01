@@ -4,6 +4,7 @@ import android.content.AttributionSource
 import android.content.ComponentName
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 
 /**
  * Flags controlling which argument categories [TypeBasedArgRewriter] rewrites for a Binder call.
@@ -70,9 +71,26 @@ internal object DefaultAndroidArgFactory : AndroidArgFactory {
         .setPid(source.pid)
         .setPackageName(newPackageName)
         .setAttributionTag(source.attributionTag)
-        .setDeviceId(source.deviceId)
+        .apply { applyDeviceIdIfSupported(this, source) }
         .setNext(newNext)
         .build()
+
+    internal fun applyDeviceIdIfSupported(
+        builder: AttributionSource.Builder,
+        source: AttributionSource,
+        sdkInt: Int = Build.VERSION.SDK_INT,
+        onCopyDeviceId: (AttributionSource.Builder, AttributionSource) -> Unit = ::copyDeviceIdOnApi35,
+    ): Boolean {
+        if (sdkInt < Build.VERSION_CODES.VANILLA_ICE_CREAM) return false
+        onCopyDeviceId(builder, source)
+        return true
+    }
+
+    private fun copyDeviceIdOnApi35(builder: AttributionSource.Builder, source: AttributionSource) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+            builder.setDeviceId(source.deviceId)
+        }
+    }
 
     override fun replaceUriAuthority(uri: Uri, newAuthority: String): Uri =
         uri.buildUpon().authority(newAuthority).build()

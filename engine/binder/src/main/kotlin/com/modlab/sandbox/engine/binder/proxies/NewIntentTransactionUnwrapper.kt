@@ -76,9 +76,10 @@ internal object NewIntentTransactionUnwrapper {
         }.getOrElse { unwrapped }
     }
 
-    private fun readTransactionItems(clientTransaction: Any): List<*>? {
+    internal fun readTransactionItems(clientTransaction: Any): List<*>? {
         val txClass = clientTransaction.javaClass
-        val android15Items = readFieldOrNull(clientTransaction, txClass, "mTransactionItems") as? List<*>
+        val android15Items = (readFieldOrNull(clientTransaction, txClass, "mTransactionItems") as? List<*>)
+            ?.takeIf { it.isNotEmpty() }
         return android15Items ?: readFieldOrNull(clientTransaction, txClass, "mActivityCallbacks") as? List<*>
     }
 

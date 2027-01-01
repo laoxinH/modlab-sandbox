@@ -334,6 +334,54 @@ class ActivityThreadHandlerProxyTest {
         )
     }
 
+    @Test
+    fun `ClientTransaction item readers support Android 14 mActivityCallbacks and empty mTransactionItems`() {
+        val callbackItem = Any()
+        val api34Tx = object {
+            @Suppress("unused")
+            val mActivityCallbacks = listOf(callbackItem)
+        }
+        val api34QprHybridTx = object {
+            @Suppress("unused")
+            val mTransactionItems = emptyList<Any>()
+
+            @Suppress("unused")
+            val mActivityCallbacks = listOf(callbackItem)
+        }
+        val permissionRewriter = PermissionResultTransactionRewriter(LegacyStoragePermissionBridge(context))
+
+        assertEquals(listOf(callbackItem), DefaultActivityThreadHandlerAdapter.readTransactionItems(api34Tx))
+        assertEquals(listOf(callbackItem), DefaultActivityThreadHandlerAdapter.readTransactionItems(api34QprHybridTx))
+        assertEquals(listOf(callbackItem), NewIntentTransactionUnwrapper.readTransactionItems(api34Tx))
+        assertEquals(listOf(callbackItem), NewIntentTransactionUnwrapper.readTransactionItems(api34QprHybridTx))
+        assertEquals(listOf(callbackItem), permissionRewriter.readTransactionItems(api34Tx))
+        assertEquals(listOf(callbackItem), permissionRewriter.readTransactionItems(api34QprHybridTx))
+    }
+
+    @Test
+    fun `DefaultActivityThreadHandlerAdapter reads mActivityToken from ClientTransaction on API 34`() {
+        val intent = mockk<Intent>()
+        val info = mockk<ActivityInfo>()
+        val token = mockk<IBinder>()
+        val api34LaunchItem = object {
+            @Suppress("unused")
+            val mIntent = intent
+
+            @Suppress("unused")
+            val mInfo = info
+        }
+        val api34Tx = object {
+            @Suppress("unused")
+            val mActivityToken = token
+        }
+
+        val event = DefaultActivityThreadHandlerAdapter.readLaunchEvent(api34Tx, api34LaunchItem)
+
+        assertSame(intent, event.intent)
+        assertSame(info, event.activityInfo)
+        assertSame(token, event.activityToken)
+    }
+
     private fun mockMessage(what: Int, obj: Any?): Message {
         val msg = mockk<Message>(relaxed = true)
         msg.what = what
