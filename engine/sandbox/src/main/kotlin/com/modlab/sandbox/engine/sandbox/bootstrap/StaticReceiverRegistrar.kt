@@ -47,6 +47,7 @@ internal object StaticReceiverRegistrar {
         val normalizedTarget = ProcessSlotPool.normalizeProcessName(packageName, resolvedProcessName)
         return components.filter { component ->
             component.kind == VirtualComponentKind.RECEIVER &&
+                component.enabled &&
                 component.intentFilters.any { it.actions.isNotEmpty() } &&
                 ProcessSlotPool.normalizeProcessName(packageName, component.processName) == normalizedTarget
         }

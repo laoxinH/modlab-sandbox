@@ -340,11 +340,12 @@ class ModLabXposedModuleController @Inject constructor(
         internal fun resolveLocalSettingsActivity(record: VirtualPackageRecord): String? {
             val activities = record.components.filter { it.kind == VirtualComponentKind.ACTIVITY }
             for (category in AndroidHostPackageProvider.SETTINGS_CATEGORIES_PRIORITY) {
-                val match = activities.firstOrNull { comp ->
+                val matching = activities.filter { comp ->
                     comp.intentFilters.any { filter ->
                         ACTION_MAIN in filter.actions && category in filter.categories
                     }
                 }
+                val match = matching.firstOrNull { it.enabled } ?: matching.firstOrNull()
                 if (match != null) return match.className
             }
             return null

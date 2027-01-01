@@ -131,8 +131,7 @@ class PackageManagerProxy(
     }
 
     private fun interceptComponentEnabledSetting(invocation: InvocationContext): Any? {
-        val component = invocation.firstArgOfType(ComponentName::class.java)
-        val isGuestComponent = component?.packageName == binderContext.guestPackageName
+        val isGuestComponent = isGuestComponentEnabledTarget(invocation)
         return if (isGuestComponent) {
             if (invocation.method.name == "getComponentEnabledSetting") {
                 COMPONENT_ENABLED_STATE_DEFAULT
@@ -143,6 +142,29 @@ class PackageManagerProxy(
             invocation.rewriteArgs()
             invocation.proceed()
         }
+    }
+
+    private fun isGuestComponentEnabledTarget(invocation: InvocationContext): Boolean {
+        val component = invocation.firstArgOfType(ComponentName::class.java)
+        if (component != null) {
+            return component.packageName == binderContext.guestPackageName
+        }
+        val settings = invocation.firstArgOfType(List::class.java) ?: return false
+        return settings.any { entry ->
+            extractSettingComponentName(entry)?.packageName == binderContext.guestPackageName
+        }
+    }
+
+    private fun extractSettingComponentName(entry: Any?): ComponentName? = when (entry) {
+        is ComponentName -> entry
+
+        is android.content.pm.PackageManager.ComponentEnabledSetting -> entry.componentName
+
+        null -> null
+
+        else -> runCatching {
+            entry.javaClass.getMethod("getComponentName").invoke(entry) as? ComponentName
+        }.getOrNull()
     }
 
     private fun interceptPackageQuery(invocation: InvocationContext): Any? {

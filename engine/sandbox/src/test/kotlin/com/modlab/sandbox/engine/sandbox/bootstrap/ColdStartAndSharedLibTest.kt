@@ -231,6 +231,133 @@ class ColdStartAndSharedLibTest {
         assertEquals(record.nativeLibDir, capturedNativeLibDirs.single())
     }
 
+    @Test
+    fun `defaultFrameworkSharedLibraryJars includes standard optional framework jars only when present`() {
+        val available = setOf(
+            "/system/framework/org.apache.http.legacy.jar",
+            "/system/framework/android.test.base.jar",
+            "/system_ext/framework/androidx.window.extensions.jar",
+        )
+        val resolved = DefaultGuestEnvironmentBuilder.defaultFrameworkSharedLibraryJars { it in available }
+
+        assertEquals(
+            listOf(
+                "/system/framework/org.apache.http.legacy.jar",
+                "/system/framework/android.test.base.jar",
+                "/system_ext/framework/androidx.window.extensions.jar",
+            ),
+            resolved,
+        )
+
+        val allPresent = DefaultGuestEnvironmentBuilder.defaultFrameworkSharedLibraryJars { true }
+        assertTrue("/system/framework/android.test.base.jar" in allPresent)
+        assertTrue("/system/framework/android.test.mock.jar" in allPresent)
+        assertTrue("/system/framework/android.test.runner.jar" in allPresent)
+        assertTrue("/system_ext/framework/androidx.window.extensions.jar" in allPresent)
+        assertTrue("/system_ext/framework/androidx.window.sidecar.jar" in allPresent)
+        assertTrue(DefaultGuestEnvironmentBuilder.defaultFrameworkSharedLibraryJars { false }.isEmpty())
+    }
+
+    @Test
+    fun `fallback PathClassLoader receives android test and host shared library jars without duplicates`() {
+        val store = VirtualPackageStore()
+        val hostAppInfo = ApplicationInfo().apply {
+            sharedLibraryFiles = arrayOf(
+                "/system/framework/android.test.base.jar",
+                "/product/framework/androidx.window.extensions.jar",
+                "/vendor/app/ignored.apk",
+            )
+        }
+        val hostContext = mockk<Context>(relaxed = true) {
+            every { packageName } returns "com.modlab.sandbox"
+            every { classLoader } returns javaClass.classLoader
+            every { applicationInfo } returns hostAppInfo
+        }
+        val capturedDexPaths = mutableListOf<String>()
+        val capturedAppInfos = mutableListOf<ApplicationInfo>()
+        val builder = DefaultGuestEnvironmentBuilder(
+            hostContext = hostContext,
+            packageStore = store,
+            componentResolver = VirtualComponentResolver(store),
+            frameworkBridge = capturingFallbackBridge(capturedDexPaths, capturedAppInfos),
+            stateBinder = relaxedStateBinder(),
+            sharedLibraryJarProvider = {
+                listOf(
+                    "/system/framework/org.apache.http.legacy.jar",
+                    "/system/framework/android.test.base.jar",
+                    "/system/framework/android.test.runner.jar",
+                )
+            },
+        )
+
+        val result = builder.buildEnvironment(sampleBootstrapRequest(flags = 0))
+
+        assertTrue(result is AppResult.Success)
+        val dexEntries = capturedDexPaths.single().split(File.pathSeparator)
+        assertTrue("/system/framework/android.test.base.jar" in dexEntries)
+        assertTrue("/system/framework/android.test.runner.jar" in dexEntries)
+        assertTrue("/product/framework/androidx.window.extensions.jar" in dexEntries)
+        assertFalse("/vendor/app/ignored.apk" in dexEntries)
+        assertEquals(1, dexEntries.count { it == "/system/framework/android.test.base.jar" })
+
+        val sharedFiles = capturedAppInfos.single().sharedLibraryFiles?.toList().orEmpty()
+        assertTrue("/system/framework/android.test.base.jar" in sharedFiles)
+        assertTrue("/system/framework/android.test.runner.jar" in sharedFiles)
+        assertTrue("/product/framework/androidx.window.extensions.jar" in sharedFiles)
+        assertFalse("/vendor/app/ignored.apk" in sharedFiles)
+    }
+
+    @Test
+    fun `AndroidGuestFrameworkBridge treats system_ext product vendor and apex shared jars as read-only`() {
+        assertTrue(AndroidGuestFrameworkBridge.isReadOnlySystemPartitionPath("/system/framework/android.test.base.jar"))
+        assertTrue(
+            AndroidGuestFrameworkBridge.isReadOnlySystemPartitionPath(
+                "/system_ext/framework/androidx.window.extensions.jar",
+            ),
+        )
+        assertTrue(AndroidGuestFrameworkBridge.isReadOnlySystemPartitionPath("/product/framework/lib.jar"))
+        assertTrue(AndroidGuestFrameworkBridge.isReadOnlySystemPartitionPath("/vendor/framework/lib.jar"))
+        assertTrue(AndroidGuestFrameworkBridge.isReadOnlySystemPartitionPath("/apex/com.android.ipsec/javalib/ike.jar"))
+        assertFalse(
+            AndroidGuestFrameworkBridge.isReadOnlySystemPartitionPath(
+                "/data/user/0/com.modlab.sandbox/files/modlab_sandbox/users/0/app/com.example/base.apk",
+            ),
+        )
+    }
+
+    private fun capturingFallbackBridge(
+        capturedDexPaths: MutableList<String>,
+        capturedAppInfos: MutableList<ApplicationInfo>,
+    ): GuestFrameworkBridge = object : GuestFrameworkBridge {
+        override fun createClassLoader(dexPath: String, nativeLibDir: String, parent: ClassLoader): ClassLoader {
+            capturedDexPaths.add(dexPath)
+            return parent
+        }
+
+        override fun createLoadedApk(applicationInfo: ApplicationInfo, classLoader: ClassLoader): AppResult<Any?> {
+            capturedAppInfos.add(applicationInfo)
+            return AppResult.Success(null)
+        }
+
+        override fun createIsolatedContext(loadedApk: Any?, hostContext: Context): AppResult<Context> =
+            AppResult.Success(hostContext)
+    }
+
+    private fun relaxedStateBinder(): ActivityThreadStateBinder = mockk(relaxed = true) {
+        every { clearHostApplicationState() } returns AppResult.Success(Unit)
+        every { bindLoadedApkState(any(), any(), any(), any(), any()) } returns AppResult.Success(Unit)
+    }
+
+    private fun sampleBootstrapRequest(flags: Int): GuestBootstrapRequest = GuestBootstrapRequest(
+        slotIndex = 0,
+        sandboxRoot = tempDir.absolutePath,
+        hostPackageName = "com.modlab.sandbox",
+        hostUid = 10426,
+        hostPid = 1000,
+        packageRecord = sampleRecord(flags = flags),
+        stealthPolicy = StealthPolicy(),
+    )
+
     private fun sampleRecord(flags: Int): VirtualPackageRecord = VirtualPackageRecord(
         packageName = "com.example.guest",
         label = "Guest",

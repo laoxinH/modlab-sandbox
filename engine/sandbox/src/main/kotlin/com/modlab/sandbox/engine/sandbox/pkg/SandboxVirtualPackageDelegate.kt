@@ -299,7 +299,7 @@ class SandboxVirtualPackageDelegate(
         labelRes = component.labelRes
         metaData = if (includeMetaData) component.metaData.toAndroidBundle() else null
         applicationInfo = appInfo
-        enabled = true
+        enabled = component.enabled
     }
 
     fun toServiceInfo(
@@ -317,7 +317,7 @@ class SandboxVirtualPackageDelegate(
         labelRes = component.labelRes
         metaData = if (includeMetaData) component.metaData.toAndroidBundle() else null
         applicationInfo = appInfo
-        enabled = true
+        enabled = component.enabled
     }
 
     fun toProviderInfo(
@@ -338,7 +338,7 @@ class SandboxVirtualPackageDelegate(
         multiprocess = component.multiprocess
         metaData = if (includeMetaData) component.metaData.toAndroidBundle() else null
         applicationInfo = appInfo
-        enabled = true
+        enabled = component.enabled
     }
 
     private fun hasMetaDataFlag(args: Array<Any?>): Boolean =

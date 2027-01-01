@@ -88,9 +88,9 @@ class AndroidApkPackageParser(private val context: Context, private val pathLayo
         }
         val pkgName = pkgInfo.packageName
         val label = appInfo.loadLabel(pm).toString().ifBlank { pkgName }
-        val intentFiltersByClass = ManifestIntentFilterParser.parseFromArchive(pm, appInfo, pkgName)
+        val manifestData = ManifestIntentFilterParser.parseDetailsFromArchive(pm, appInfo, pkgName)
         val appResources = runCatching { pm.getResourcesForApplication(appInfo) }.getOrNull()
-        val components = collectComponents(pkgInfo, pkgName, appInfo.theme, appResources, intentFiltersByClass)
+        val components = collectComponents(pkgInfo, pkgName, appInfo.theme, appResources, manifestData)
 
         return VirtualPackageRecord(
             packageName = pkgName,
@@ -126,18 +126,18 @@ class AndroidApkPackageParser(private val context: Context, private val pathLayo
         pkgName: String,
         appTheme: Int,
         appResources: Resources?,
-        intentFiltersByClass: Map<String, List<VirtualIntentFilter>>,
+        manifestData: ParsedManifestIntentData,
     ): List<VirtualComponentRecord> = buildList {
-        pkgInfo.activities?.forEach { info ->
-            add(
-                info.toActivityRecord(
-                    pkgName = pkgName,
-                    kind = VirtualComponentKind.ACTIVITY,
-                    intentFiltersByClass = intentFiltersByClass,
-                    isTranslucent = resolveActivityTranslucent(info.theme, appTheme, appResources),
-                ),
+        val intentFiltersByClass = manifestData.intentFiltersByClass
+        val rawActivities = pkgInfo.activities?.map { info ->
+            info.toActivityRecord(
+                pkgName = pkgName,
+                kind = VirtualComponentKind.ACTIVITY,
+                intentFiltersByClass = intentFiltersByClass,
+                isTranslucent = resolveActivityTranslucent(info.theme, appTheme, appResources),
             )
-        }
+        }.orEmpty()
+        addAll(mergeManifestActivityAliases(rawActivities, manifestData.activityAliases))
         pkgInfo.services?.forEach { info ->
             add(info.toServiceRecord(pkgName, intentFiltersByClass))
         }
@@ -301,6 +301,66 @@ class AndroidApkPackageParser(private val context: Context, private val pathLayo
             '.' !in rawClassName -> "$packageName.$rawClassName"
             else -> rawClassName
         }
+
+        /**
+         * Reconciles parsed `<activity-alias>` declarations against `PackageInfo.activities`:
+         * enriches existing alias records with missing target/filter metadata and synthesizes
+         * enabled aliases omitted by `PackageManager.getPackageArchiveInfo()` by inheriting the
+         * concrete target `<activity>` properties (mirroring AOSP `ParsedActivityUtils`).
+         */
+        internal fun mergeManifestActivityAliases(
+            activities: List<VirtualComponentRecord>,
+            aliases: List<ParsedActivityAlias>,
+        ): List<VirtualComponentRecord> {
+            if (aliases.isEmpty()) return activities
+            val aliasByName = aliases.associateBy { it.aliasName }
+            val byClass = activities.associateBy { it.className }
+            val merged = activities.map { existing ->
+                val alias = aliasByName[existing.className] ?: return@map existing
+                enrichExistingAlias(existing, alias, byClass[alias.targetActivity])
+            }
+            val synthesized = aliases
+                .filter { it.enabled && it.aliasName !in byClass }
+                .mapNotNull { alias -> byClass[alias.targetActivity]?.let { synthesizeAliasRecord(alias, it) } }
+            return merged + synthesized
+        }
+
+        private fun enrichExistingAlias(
+            existing: VirtualComponentRecord,
+            alias: ParsedActivityAlias,
+            target: VirtualComponentRecord?,
+        ): VirtualComponentRecord {
+            val orientation = existing.screenOrientation.takeIf {
+                it != VirtualComponentRecord.SCREEN_ORIENTATION_UNSPECIFIED
+            } ?: target?.screenOrientation ?: VirtualComponentRecord.SCREEN_ORIENTATION_UNSPECIFIED
+            return existing.copy(
+                targetActivity = existing.targetActivity ?: alias.targetActivity,
+                intentFilters = existing.intentFilters.ifEmpty { alias.intentFilters },
+                theme = firstNonZero(existing.theme, target?.theme ?: 0),
+                screenOrientation = orientation,
+                isTranslucent = existing.isTranslucent || (existing.theme == 0 && target?.isTranslucent == true),
+                icon = firstNonZero(existing.icon, alias.icon, target?.icon ?: 0),
+                labelRes = firstNonZero(existing.labelRes, alias.labelRes, target?.labelRes ?: 0),
+                metaData = existing.metaData.ifEmpty { alias.metaData },
+            )
+        }
+
+        private fun firstNonZero(vararg values: Int): Int = values.firstOrNull { it != 0 } ?: 0
+
+        private fun synthesizeAliasRecord(
+            alias: ParsedActivityAlias,
+            target: VirtualComponentRecord,
+        ): VirtualComponentRecord = target.copy(
+            className = alias.aliasName,
+            targetActivity = alias.targetActivity,
+            exported = alias.exported ?: alias.intentFilters.isNotEmpty(),
+            permission = alias.permission,
+            enabled = alias.enabled,
+            icon = alias.icon.takeIf { it != 0 } ?: target.icon,
+            labelRes = alias.labelRes.takeIf { it != 0 } ?: target.labelRes,
+            intentFilters = alias.intentFilters,
+            metaData = alias.metaData,
+        )
 
         /** Discovers sibling split APKs (`split_*.apk`) when [baseApkPath] resides in a split bundle directory. */
         fun discoverSplitApks(baseApkPath: String): List<String> {
