@@ -25,6 +25,8 @@ class UriGrantsAndPackageComponentProxyTest {
             callingPackage: String,
         )
 
+        fun setComponentEnabledSettings(settings: List<Any>, userId: Int, callingPackage: String)
+
         fun getComponentEnabledSetting(componentName: ComponentName, userId: Int): Int
     }
 
@@ -87,6 +89,10 @@ class UriGrantsAndPackageComponentProxyTest {
                 forwardedToSystem = true
             }
 
+            override fun setComponentEnabledSettings(settings: List<Any>, userId: Int, callingPackage: String) {
+                forwardedToSystem = true
+            }
+
             override fun getComponentEnabledSetting(componentName: ComponentName, userId: Int): Int {
                 forwardedToSystem = true
                 return 2
@@ -102,8 +108,13 @@ class UriGrantsAndPackageComponentProxyTest {
 
         val guestComponent = mockk<ComponentName>(relaxed = true)
         io.mockk.every { guestComponent.packageName } returns "ru.zdevs.zarchiver.pro"
+        val guestSetting = object {
+            @Suppress("unused")
+            fun getComponentName(): ComponentName = guestComponent
+        }
 
         rawProxy.setComponentEnabledSetting(guestComponent, 1, 0, 0, "ru.zdevs.zarchiver.pro")
+        rawProxy.setComponentEnabledSettings(listOf(guestSetting), 0, "ru.zdevs.zarchiver.pro")
         val state = rawProxy.getComponentEnabledSetting(guestComponent, 0)
 
         assertFalse(forwardedToSystem)

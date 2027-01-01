@@ -329,19 +329,23 @@ class AndroidApkPackageParser(private val context: Context, private val pathLayo
             existing: VirtualComponentRecord,
             alias: ParsedActivityAlias,
             target: VirtualComponentRecord?,
-        ): VirtualComponentRecord = existing.copy(
-            targetActivity = existing.targetActivity ?: alias.targetActivity,
-            intentFilters = existing.intentFilters.ifEmpty { alias.intentFilters },
-            theme = if (existing.theme != 0) existing.theme else (target?.theme ?: 0),
-            screenOrientation = if (existing.screenOrientation !=
-                VirtualComponentRecord.SCREEN_ORIENTATION_UNSPECIFIED
-            ) {
-                existing.screenOrientation
-            } else {
-                target?.screenOrientation ?: VirtualComponentRecord.SCREEN_ORIENTATION_UNSPECIFIED
-            },
-            isTranslucent = existing.isTranslucent || (existing.theme == 0 && target?.isTranslucent == true),
-        )
+        ): VirtualComponentRecord {
+            val orientation = existing.screenOrientation.takeIf {
+                it != VirtualComponentRecord.SCREEN_ORIENTATION_UNSPECIFIED
+            } ?: target?.screenOrientation ?: VirtualComponentRecord.SCREEN_ORIENTATION_UNSPECIFIED
+            return existing.copy(
+                targetActivity = existing.targetActivity ?: alias.targetActivity,
+                intentFilters = existing.intentFilters.ifEmpty { alias.intentFilters },
+                theme = firstNonZero(existing.theme, target?.theme ?: 0),
+                screenOrientation = orientation,
+                isTranslucent = existing.isTranslucent || (existing.theme == 0 && target?.isTranslucent == true),
+                icon = firstNonZero(existing.icon, alias.icon, target?.icon ?: 0),
+                labelRes = firstNonZero(existing.labelRes, alias.labelRes, target?.labelRes ?: 0),
+                metaData = existing.metaData.ifEmpty { alias.metaData },
+            )
+        }
+
+        private fun firstNonZero(vararg values: Int): Int = values.firstOrNull { it != 0 } ?: 0
 
         private fun synthesizeAliasRecord(
             alias: ParsedActivityAlias,
@@ -350,9 +354,12 @@ class AndroidApkPackageParser(private val context: Context, private val pathLayo
             className = alias.aliasName,
             targetActivity = alias.targetActivity,
             exported = alias.exported ?: alias.intentFilters.isNotEmpty(),
+            permission = alias.permission,
             enabled = alias.enabled,
+            icon = alias.icon.takeIf { it != 0 } ?: target.icon,
+            labelRes = alias.labelRes.takeIf { it != 0 } ?: target.labelRes,
             intentFilters = alias.intentFilters,
-            metaData = emptyList(),
+            metaData = alias.metaData,
         )
 
         /** Discovers sibling split APKs (`split_*.apk`) when [baseApkPath] resides in a split bundle directory. */

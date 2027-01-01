@@ -15,7 +15,7 @@ class AndroidGuestFrameworkBridge(private val reflector: HiddenApiReflector = Hi
     GuestFrameworkBridge {
     override fun createClassLoader(dexPath: String, nativeLibDir: String, parent: ClassLoader): ClassLoader {
         dexPath.split(File.pathSeparatorChar)
-            .filter { it.isNotBlank() && !it.startsWith("/system/") }
+            .filter { it.isNotBlank() && !isReadOnlySystemPartitionPath(it) }
             .forEach { path -> File(path).takeIf(File::isFile)?.setReadOnly() }
         return PathClassLoader(dexPath, nativeLibDir, parent)
     }
@@ -236,5 +236,15 @@ class AndroidGuestFrameworkBridge(private val reflector: HiddenApiReflector = Hi
         private const val ACTIVITY_THREAD_CLASS = "android.app.ActivityThread"
         private const val COMPAT_INFO_CLASS = "android.content.res.CompatibilityInfo"
         private const val CONTEXT_IMPL_CLASS = "android.app.ContextImpl"
+        private val READ_ONLY_SYSTEM_PREFIXES = listOf(
+            "/system/",
+            "/system_ext/",
+            "/product/",
+            "/vendor/",
+            "/apex/",
+        )
+
+        internal fun isReadOnlySystemPartitionPath(path: String): Boolean =
+            READ_ONLY_SYSTEM_PREFIXES.any { prefix -> path.startsWith(prefix) }
     }
 }

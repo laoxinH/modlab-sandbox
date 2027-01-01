@@ -307,6 +307,24 @@ class ColdStartAndSharedLibTest {
         assertFalse("/vendor/app/ignored.apk" in sharedFiles)
     }
 
+    @Test
+    fun `AndroidGuestFrameworkBridge treats system_ext product vendor and apex shared jars as read-only`() {
+        assertTrue(AndroidGuestFrameworkBridge.isReadOnlySystemPartitionPath("/system/framework/android.test.base.jar"))
+        assertTrue(
+            AndroidGuestFrameworkBridge.isReadOnlySystemPartitionPath(
+                "/system_ext/framework/androidx.window.extensions.jar",
+            ),
+        )
+        assertTrue(AndroidGuestFrameworkBridge.isReadOnlySystemPartitionPath("/product/framework/lib.jar"))
+        assertTrue(AndroidGuestFrameworkBridge.isReadOnlySystemPartitionPath("/vendor/framework/lib.jar"))
+        assertTrue(AndroidGuestFrameworkBridge.isReadOnlySystemPartitionPath("/apex/com.android.ipsec/javalib/ike.jar"))
+        assertFalse(
+            AndroidGuestFrameworkBridge.isReadOnlySystemPartitionPath(
+                "/data/user/0/com.modlab.sandbox/files/modlab_sandbox/users/0/app/com.example/base.apk",
+            ),
+        )
+    }
+
     private fun capturingFallbackBridge(
         capturedDexPaths: MutableList<String>,
         capturedAppInfos: MutableList<ApplicationInfo>,

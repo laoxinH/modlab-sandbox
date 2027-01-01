@@ -415,7 +415,7 @@ internal class GuestSlotProcessRouter(
             authority = intent.data?.host,
         )
         return componentResolver.resolveByQuery(query, kind, userId)
-            .firstOrNull { !isPassThroughHostModule(it.packageName) }
+            .firstOrNull { it.enabled && !isPassThroughHostModule(it.packageName) }
     }
 
     internal fun isExternalSystemIntent(intent: Intent): Boolean = GuestSlotRoutingRules.isExternalSystemIntent(intent)

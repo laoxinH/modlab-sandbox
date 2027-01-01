@@ -4,6 +4,7 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.content.res.Resources
 import android.util.AttributeSet
+import android.util.TypedValue
 import org.xmlpull.v1.XmlPullParser
 
 /**
@@ -14,7 +15,11 @@ data class ParsedActivityAlias(
     val targetActivity: String,
     val enabled: Boolean = true,
     val exported: Boolean? = null,
+    val permission: String? = null,
+    val icon: Int = 0,
+    val labelRes: Int = 0,
     val intentFilters: List<VirtualIntentFilter> = emptyList(),
+    val metaData: List<VirtualMetaEntry> = emptyList(),
 )
 
 /**
@@ -40,6 +45,7 @@ object ManifestIntentFilterParser {
     private const val TAG_SERVICE = "service"
     private const val TAG_RECEIVER = "receiver"
     private const val TAG_INTENT_FILTER = "intent-filter"
+    private const val TAG_META_DATA = "meta-data"
     private const val TAG_ACTION = "action"
     private const val TAG_CATEGORY = "category"
     private const val TAG_DATA = "data"
@@ -163,6 +169,12 @@ object ManifestIntentFilterParser {
                 state.openFilter = MutableIntentFilter()
             }
 
+            TAG_META_DATA -> if (state.openFilter == null) {
+                state.openAlias?.let { alias ->
+                    parseMetaDataTag(parser, resources)?.let(alias.metaData::add)
+                }
+            }
+
             else -> state.openFilter?.let { filter -> parseFilterChildTag(parser, filter) }
         }
     }
@@ -177,13 +189,20 @@ object ManifestIntentFilterParser {
         val targetActivity = resolveTargetClass(packageName, parser.getAndroidAttr("targetActivity"))
         val enabled = parser.resolveBooleanAttr("enabled", resources) ?: true
         val exported = parser.resolveBooleanAttr("exported", resources)
-        state.currentTargetClass = aliasName ?: targetActivity
-        state.openAlias = if (aliasName != null && targetActivity != null) {
+        val permission = parser.getAndroidAttr("permission")?.takeIf { it.isNotBlank() }
+        val icon = parser.resolveResourceIdAttr("icon")
+        val labelRes = parser.resolveResourceIdAttr("label")
+        val validAlias = aliasName != null && targetActivity != null
+        state.currentTargetClass = if (validAlias) aliasName else null
+        state.openAlias = if (validAlias) {
             MutableActivityAlias(
                 aliasName = aliasName,
                 targetActivity = targetActivity,
                 enabled = enabled,
                 exported = exported,
+                permission = permission,
+                icon = icon,
+                labelRes = labelRes,
             )
         } else {
             null
@@ -251,9 +270,9 @@ object ManifestIntentFilterParser {
         return when {
             raw == null -> null
 
-            raw.equals("true", ignoreCase = true) -> true
+            raw.equals("true", ignoreCase = true) || raw == "1" || raw == "-1" -> true
 
-            raw.equals("false", ignoreCase = true) -> false
+            raw.equals("false", ignoreCase = true) || raw == "0" -> false
 
             this is AttributeSet && resources != null -> {
                 val resId = getAttributeResourceValue(ANDROID_NS, attrName, 0)
@@ -262,6 +281,67 @@ object ManifestIntentFilterParser {
 
             else -> null
         }
+    }
+
+    private fun XmlPullParser.resolveResourceIdAttr(attrName: String): Int {
+        if (this is AttributeSet) {
+            val fromAttrSet = getAttributeResourceValue(ANDROID_NS, attrName, 0)
+            if (fromAttrSet != 0) return fromAttrSet
+        }
+        val raw = getAndroidAttr(attrName)?.removePrefix("@")?.trim() ?: return 0
+        return runCatching { Integer.decode(raw) }.getOrDefault(0)
+    }
+
+    private fun parseMetaDataTag(parser: XmlPullParser, resources: Resources?): VirtualMetaEntry? {
+        val key = parser.getAndroidAttr("name")?.takeIf { it.isNotBlank() } ?: return null
+        val resourceId = parser.resolveResourceIdAttr("resource")
+        val valueResId = if (parser is AttributeSet) {
+            parser.getAttributeResourceValue(ANDROID_NS, "value", 0)
+        } else {
+            0
+        }
+        return when {
+            resourceId != 0 -> VirtualMetaEntry(key, VirtualMetaEntry.TYPE_INT, resourceId.toString())
+
+            valueResId != 0 && resources != null ->
+                resolveTypedMetaValue(key, valueResId, resources)
+                    ?: parser.getAndroidAttr("value")?.let { parseLiteralMetaValue(key, it) }
+
+            else -> parser.getAndroidAttr("value")?.let { parseLiteralMetaValue(key, it) }
+        }
+    }
+
+    private fun resolveTypedMetaValue(key: String, resId: Int, resources: Resources): VirtualMetaEntry? = runCatching {
+        val out = TypedValue()
+        resources.getValue(resId, out, true)
+        when (out.type) {
+            TypedValue.TYPE_INT_BOOLEAN ->
+                VirtualMetaEntry(key, VirtualMetaEntry.TYPE_BOOLEAN, (out.data != 0).toString())
+
+            TypedValue.TYPE_FLOAT ->
+                VirtualMetaEntry(key, VirtualMetaEntry.TYPE_FLOAT, out.float.toString())
+
+            in TypedValue.TYPE_FIRST_INT..TypedValue.TYPE_LAST_INT ->
+                VirtualMetaEntry(key, VirtualMetaEntry.TYPE_INT, out.data.toString())
+
+            TypedValue.TYPE_STRING ->
+                out.string?.toString()?.let { VirtualMetaEntry(key, VirtualMetaEntry.TYPE_STRING, it) }
+
+            else -> null
+        }
+    }.getOrNull()
+
+    private fun parseLiteralMetaValue(key: String, rawValue: String): VirtualMetaEntry = when {
+        rawValue.equals("true", ignoreCase = true) || rawValue.equals("false", ignoreCase = true) ->
+            VirtualMetaEntry(key, VirtualMetaEntry.TYPE_BOOLEAN, rawValue.lowercase())
+
+        rawValue.toIntOrNull() != null ->
+            VirtualMetaEntry(key, VirtualMetaEntry.TYPE_INT, rawValue)
+
+        rawValue.toFloatOrNull() != null && ('.' in rawValue || 'e' in rawValue || 'E' in rawValue) ->
+            VirtualMetaEntry(key, VirtualMetaEntry.TYPE_FLOAT, rawValue)
+
+        else -> VirtualMetaEntry(key, VirtualMetaEntry.TYPE_STRING, rawValue)
     }
 
     private class ParseState {
@@ -275,15 +355,23 @@ object ManifestIntentFilterParser {
         val targetActivity: String,
         val enabled: Boolean,
         val exported: Boolean?,
+        val permission: String?,
+        val icon: Int,
+        val labelRes: Int,
     ) {
         val filters = mutableListOf<VirtualIntentFilter>()
+        val metaData = mutableListOf<VirtualMetaEntry>()
 
         fun toImmutable(): ParsedActivityAlias = ParsedActivityAlias(
             aliasName = aliasName,
             targetActivity = targetActivity,
             enabled = enabled,
             exported = exported,
+            permission = permission,
+            icon = icon,
+            labelRes = labelRes,
             intentFilters = filters.toList(),
+            metaData = metaData.toList(),
         )
     }
 
