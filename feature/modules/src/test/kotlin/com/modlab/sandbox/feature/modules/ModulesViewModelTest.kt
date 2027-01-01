@@ -109,62 +109,48 @@ class ModulesViewModelTest {
     }
 
     @Test
-    fun `keeps toggled module pinned in place until filter search or refresh`() = runTest(testDispatcher) {
-        val alpha = TestFixtures.xposedModule("com.xp.alpha", "Alpha", isEnabled = false)
-        val beta = TestFixtures.xposedModule("com.xp.beta", "Beta", isEnabled = false)
-        val gamma = TestFixtures.xposedModule("com.xp.gamma", "Gamma", isEnabled = true)
-        val moduleController = FakeXposedModuleController(initialModules = listOf(gamma, beta, alpha))
-        val viewModel = ModulesViewModel(
-            moduleController,
-            FakeSandboxAppController(),
-            FakeScopeRepository(moduleController),
-            dispatchers,
-        )
-        advanceUntilIdle()
+    fun `moves toggled module immediately between enabled and disabled lists in stable order`() =
+        runTest(testDispatcher) {
+            val alpha = TestFixtures.xposedModule("com.xp.alpha", "Alpha", isEnabled = false)
+            val beta = TestFixtures.xposedModule("com.xp.beta", "Beta", isEnabled = false)
+            val gamma = TestFixtures.xposedModule("com.xp.gamma", "Gamma", isEnabled = true)
+            val moduleController = FakeXposedModuleController(initialModules = listOf(gamma, beta, alpha))
+            val viewModel = ModulesViewModel(
+                moduleController,
+                FakeSandboxAppController(),
+                FakeScopeRepository(moduleController),
+                dispatchers,
+            )
+            advanceUntilIdle()
 
-        // Default ENABLED tab shows only Gamma; disable Gamma and confirm it stays pinned
-        assertEquals(listOf("com.xp.gamma"), viewModel.uiState.value.visibleModules.map { it.packageName })
-        viewModel.onEvent(ModulesUiEvent.ToggleModuleEnabled("com.xp.gamma", enabled = false))
-        advanceUntilIdle()
-        assertEquals(0, viewModel.uiState.value.sourceEnabledCount)
-        assertEquals(3, viewModel.uiState.value.sourceDisabledCount)
-        assertEquals(listOf("com.xp.gamma"), viewModel.uiState.value.visibleModules.map { it.packageName })
+            // Default ENABLED tab shows only Gamma; disabling immediately removes it and syncs counts
+            assertEquals(listOf("com.xp.gamma"), viewModel.uiState.value.visibleModules.map { it.packageName })
+            viewModel.onEvent(ModulesUiEvent.ToggleModuleEnabled("com.xp.gamma", enabled = false))
+            advanceUntilIdle()
+            assertEquals(0, viewModel.uiState.value.sourceEnabledCount)
+            assertEquals(3, viewModel.uiState.value.sourceDisabledCount)
+            assertTrue(viewModel.uiState.value.visibleModules.isEmpty())
 
-        // Switch to DISABLED -> pinned set clears; all 3 appear in stable alphabetical order
-        viewModel.onEvent(ModulesUiEvent.SelectStatusFilter(ModuleStatusFilter.DISABLED))
-        assertEquals(
-            listOf("com.xp.alpha", "com.xp.beta", "com.xp.gamma"),
-            viewModel.uiState.value.visibleModules.map { it.packageName },
-        )
+            // Switch to DISABLED -> all 3 appear in stable alphabetical order
+            viewModel.onEvent(ModulesUiEvent.SelectStatusFilter(ModuleStatusFilter.DISABLED))
+            assertEquals(
+                listOf("com.xp.alpha", "com.xp.beta", "com.xp.gamma"),
+                viewModel.uiState.value.visibleModules.map { it.packageName },
+            )
 
-        // Enable Alpha -> stays in exact alphabetical position (no jump!) while counts update
-        viewModel.onEvent(ModulesUiEvent.ToggleModuleEnabled("com.xp.alpha", enabled = true))
-        advanceUntilIdle()
-        assertEquals(1, viewModel.uiState.value.sourceEnabledCount)
-        assertEquals(2, viewModel.uiState.value.sourceDisabledCount)
-        assertEquals(
-            listOf("com.xp.alpha", "com.xp.beta", "com.xp.gamma"),
-            viewModel.uiState.value.visibleModules.map { it.packageName },
-        )
-        assertTrue(viewModel.uiState.value.visibleModules.first().isEnabled)
+            // Enable Alpha -> immediately removed from DISABLED and appears in ENABLED
+            viewModel.onEvent(ModulesUiEvent.ToggleModuleEnabled("com.xp.alpha", enabled = true))
+            advanceUntilIdle()
+            assertEquals(1, viewModel.uiState.value.sourceEnabledCount)
+            assertEquals(2, viewModel.uiState.value.sourceDisabledCount)
+            assertEquals(
+                listOf("com.xp.beta", "com.xp.gamma"),
+                viewModel.uiState.value.visibleModules.map { it.packageName },
+            )
 
-        // Manual refresh clears pinned set so Alpha moves out of DISABLED
-        viewModel.onEvent(ModulesUiEvent.RefreshHostModules)
-        advanceUntilIdle()
-        assertEquals(
-            listOf("com.xp.beta", "com.xp.gamma"),
-            viewModel.uiState.value.visibleModules.map { it.packageName },
-        )
-        assertTrue(viewModel.uiState.value.pinnedInCurrentStatusFilter.isEmpty())
-
-        // Pin Beta, then verify search query also clears pinned set
-        viewModel.onEvent(ModulesUiEvent.ToggleModuleEnabled("com.xp.beta", enabled = true))
-        advanceUntilIdle()
-        assertTrue("com.xp.beta" in viewModel.uiState.value.pinnedInCurrentStatusFilter)
-        viewModel.onEvent(ModulesUiEvent.UpdateSearchQuery("beta"))
-        assertTrue(viewModel.uiState.value.pinnedInCurrentStatusFilter.isEmpty())
-        assertTrue(viewModel.uiState.value.visibleModules.isEmpty())
-    }
+            viewModel.onEvent(ModulesUiEvent.SelectStatusFilter(ModuleStatusFilter.ENABLED))
+            assertEquals(listOf("com.xp.alpha"), viewModel.uiState.value.visibleModules.map { it.packageName })
+        }
 
     @Test
     fun `refreshes host modules and imports local module APK`() = runTest(testDispatcher) {

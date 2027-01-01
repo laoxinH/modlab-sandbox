@@ -78,7 +78,6 @@ data class ModulesUiState(
     val installedApps: List<VirtualApp> = emptyList(),
     val sourceFilter: ModuleSourceFilter = ModuleSourceFilter.ALL,
     val statusFilter: ModuleStatusFilter = ModuleStatusFilter.ENABLED,
-    val pinnedInCurrentStatusFilter: Set<String> = emptySet(),
     val searchQuery: String = "",
     val iconBadgePolicy: IconBadgePolicy = IconBadgePolicy(),
     val busyModules: Set<String> = emptySet(),
@@ -116,7 +115,7 @@ data class ModulesUiState(
 
     val visibleModules: List<XposedModule>
         get() = sourceFilteredModules
-            .filter { it.matchesStatusFilter(statusFilter, pinnedInCurrentStatusFilter) }
+            .filter { it.matchesStatusFilter(statusFilter) }
             .filterMatchesQuery(searchQuery)
 
     val visibleHostModules: List<XposedModule>
@@ -145,12 +144,9 @@ data class ModulesUiState(
             ?: installedApps.firstOrNull { it.packageName == packageName }
 }
 
-private fun XposedModule.matchesStatusFilter(statusFilter: ModuleStatusFilter, pinnedPackages: Set<String>): Boolean {
-    if (packageName in pinnedPackages) return true
-    return when (statusFilter) {
-        ModuleStatusFilter.ENABLED -> isEnabled
-        ModuleStatusFilter.DISABLED -> !isEnabled
-    }
+private fun XposedModule.matchesStatusFilter(statusFilter: ModuleStatusFilter): Boolean = when (statusFilter) {
+    ModuleStatusFilter.ENABLED -> isEnabled
+    ModuleStatusFilter.DISABLED -> !isEnabled
 }
 
 private fun List<XposedModule>.filterMatchesQuery(query: String): List<XposedModule> {
