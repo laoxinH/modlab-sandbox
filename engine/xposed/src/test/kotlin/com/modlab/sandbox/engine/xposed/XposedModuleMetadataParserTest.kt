@@ -103,6 +103,23 @@ class XposedModuleMetadataParserTest {
     }
 
     @Test
+    fun `accepts libxposed API range overlapping 101-102 such as 100-102 and 101-103`() {
+        for ((minApi, targetApi) in listOf(100 to 102, 100 to 101, 101 to 103)) {
+            val result = parser.parseRawContent(
+                modulePropText = "minApiVersion=$minApi\ntargetApiVersion=$targetApi\nstaticScope=true",
+                javaInitText = "com.example.mod.Entry",
+                scopeListText = "com.target.app",
+                packageNameHint = "com.example.range.$minApi.$targetApi",
+            )
+            val metadata = assertInstanceOf(AppResult.Success::class.java, result).data as XposedModuleMetadata
+            assertEquals(minApi, metadata.minApiVersion)
+            assertEquals(targetApi, metadata.targetApiVersion)
+            assertTrue(metadata.staticScope)
+            assertFalse(metadata.isLegacy)
+        }
+    }
+
+    @Test
     fun `rejects unsupported api versions including api 82 api 100 and api 103`(@TempDir tempDir: Path) {
         for (badApi in listOf(82, 100, 103)) {
             val result = parser.parseRawContent(
@@ -114,6 +131,32 @@ class XposedModuleMetadataParserTest {
             val failure = assertInstanceOf(AppResult.Failure::class.java, result)
             val error = assertInstanceOf(EngineError.Xposed::class.java, failure.error)
             assertEquals("ENG_XP_UNSUPPORTED_API", error.code)
+        }
+
+        for ((minApi, targetApi) in listOf("100" to "100", "82" to "102")) {
+            val result = parser.parseRawContent(
+                modulePropText = "minApiVersion=$minApi\ntargetApiVersion=$targetApi",
+                javaInitText = "com.example.Mod",
+                scopeListText = null,
+                packageNameHint = "com.bad.range.$minApi.$targetApi",
+            )
+            assertEquals(
+                XposedModuleMetadataParser.CODE_UNSUPPORTED_API,
+                assertInstanceOf(AppResult.Failure::class.java, result).error.code,
+            )
+        }
+
+        for ((minApi, targetApi) in listOf("102" to "100", "100" to "notANumber")) {
+            val result = parser.parseRawContent(
+                modulePropText = "minApiVersion=$minApi\ntargetApiVersion=$targetApi",
+                javaInitText = "com.example.Mod",
+                scopeListText = null,
+                packageNameHint = "com.invalid.range.$minApi.$targetApi",
+            )
+            assertEquals(
+                XposedModuleMetadataParser.CODE_INVALID_API_VERSION,
+                assertInstanceOf(AppResult.Failure::class.java, result).error.code,
+            )
         }
 
         // Even if assets/xposed_init exists, an explicit module.prop with minApiVersion=100 is still rejected.
