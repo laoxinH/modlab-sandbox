@@ -17,6 +17,8 @@ data class XposedModuleMetadata(
     val entryClasses: List<String>,
     val defaultScopes: List<String>,
     val properties: Map<String, String> = emptyMap(),
+    /** True when parsed from legacy Xposed `assets/xposed_init` (API 82-93) instead of `META-INF/xposed`. */
+    val isLegacy: Boolean = false,
 )
 
 data class DiscoveredXposedModule(
@@ -41,6 +43,23 @@ class XposedModuleMetadataParser {
         return try {
             ZipFile(apkFile).use { zip ->
                 val propText = readZipEntryText(zip, ENTRY_MODULE_PROP)
+                if (propText == null) {
+                    val legacyInitText = readZipEntryText(zip, ENTRY_LEGACY_XPOSED_INIT)
+                    val legacyEntrances = parseLineList(legacyInitText)
+                    if (legacyEntrances.isNotEmpty()) {
+                        return AppResult.Success(
+                            XposedModuleMetadata(
+                                minApiVersion = LEGACY_MIN_API_VERSION,
+                                targetApiVersion = LEGACY_API_VERSION,
+                                staticScope = false,
+                                entryClasses = legacyEntrances,
+                                defaultScopes = emptyList(),
+                                properties = emptyMap(),
+                                isLegacy = true,
+                            ),
+                        )
+                    }
+                }
                 val initText = readZipEntryText(zip, ENTRY_JAVA_INIT)
                 val scopeText = readZipEntryText(zip, ENTRY_SCOPE_LIST)
                 parseRawContent(propText, initText, scopeText, packageNameHint)
@@ -172,6 +191,7 @@ class XposedModuleMetadataParser {
         const val CODE_UNSUPPORTED_API = "ENG_XP_UNSUPPORTED_API"
         const val CODE_MISSING_ENTRY_CLASS = "ENG_XP_MISSING_ENTRY_CLASS"
 
+        const val ENTRY_LEGACY_XPOSED_INIT = "assets/xposed_init"
         const val ENTRY_MODULE_PROP = "META-INF/xposed/module.prop"
         const val ENTRY_JAVA_INIT = "META-INF/xposed/java_init.list"
         const val ENTRY_SCOPE_LIST = "META-INF/xposed/scope.list"
@@ -182,7 +202,11 @@ class XposedModuleMetadataParser {
         const val KEY_NAME = "name"
         const val KEY_VERSION = "version"
 
-        const val MIN_SUPPORTED_API = XposedInterface.API_101
+        // libxposed API 100 is the baseline modern API and is fully forward-compatible with the
+        // API 102 runtime implemented here, so accept minApiVersion 100..102 modules.
+        const val MIN_SUPPORTED_API = 100
         const val MAX_SUPPORTED_API = XposedInterface.API_102
+        const val LEGACY_MIN_API_VERSION = 82
+        const val LEGACY_API_VERSION = 93
     }
 }

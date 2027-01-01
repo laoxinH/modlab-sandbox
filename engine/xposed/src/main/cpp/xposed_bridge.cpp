@@ -286,3 +286,156 @@ Java_com_modlab_sandbox_engine_xposed_XposedNativeBridge_nativeMakeClassInherita
         return status::kErrInternal;
     }
 }
+
+// Runs the ORIGINAL native implementation of a hooked native method directly through the
+// function pointer registered in its backup ArtMethod (LSPlant copies the target ArtMethod into
+// the backup before patching the entry point; the native function pointer lives in its data
+// field). Used for java.lang.reflect.Method#invoke: legacy Xposed modules routinely hook
+// Method.invoke itself, so proceeding must not go back through reflection or through a virtual
+// MethodHandle (both end up re-entering the generated hook stub and recurse until stack overflow).
+// `method_object` is the receiver of the original Method.invoke call (the Method to invoke),
+// `receiver` / `args` are the arguments of that reflective call.
+extern "C" JNIEXPORT jobject JNICALL
+Java_com_modlab_sandbox_engine_xposed_XposedNativeBridge_nativeInvokeOriginalNativeMethod(
+    JNIEnv* env, jobject /*thiz*/, jobject backup_method, jobject method_object,
+    jobject receiver, jobjectArray args, jintArray out_status) noexcept {
+    if (env == nullptr || backup_method == nullptr || method_object == nullptr) {
+        WriteStatus(env, out_status, status::kErrInvalidArgument);
+        return nullptr;
+    }
+    try {
+        auto& state = GetEngineState();
+        if (!state.initialized.load(std::memory_order_acquire)) {
+            WriteStatus(env, out_status, status::kErrNotInitialized);
+            return nullptr;
+        }
+        modlab::xposed::ScopedLocalRef<jobject> backup_ref(env, env->NewLocalRef(backup_method));
+        modlab::xposed::ScopedLocalRef<jobject> method_ref(env, env->NewLocalRef(method_object));
+        if (!backup_ref || !method_ref) {
+            ClearPendingJniException(env);
+            WriteStatus(env, out_status, status::kErrJniException);
+            return nullptr;
+        }
+        void* fn = lsplant::GetNativeFunction(env, backup_ref.Get());
+        if (ClearPendingJniException(env)) {
+            WriteStatus(env, out_status, status::kErrJniException);
+            return nullptr;
+        }
+        if (fn == nullptr) {
+            WriteStatus(env, out_status, status::kErrHookFailed);
+            return nullptr;
+        }
+        using ReflectInvokeFn = jobject (*)(JNIEnv*, jobject, jobject, jobjectArray);
+        WriteStatus(env, out_status, status::kOk);
+        return reinterpret_cast<ReflectInvokeFn>(fn)(env, method_ref.Get(), receiver, args);
+    } catch (...) {
+        ClearPendingJniException(env);
+        WriteStatus(env, out_status, status::kErrInternal);
+        return nullptr;
+    }
+}
+
+
+// Builds a java.lang.invoke.MethodHandleImpl bound DIRECTLY to the ArtMethod pointer stored in
+// an LSPlant backup mirror (no name lookup, no vtable dispatch). `Lookup.unreflect(backup)`
+// cannot be used for backup mirrors: LSPlant creates the backup Method mirror BEFORE copying
+// the target ArtMethod into it, so the mirror's cached Java fields (`declaringClass` = generated
+// hooker class, `accessFlags` = static) are stale and unreflect produces a STATIC handle of the
+// wrong arity for instance methods; invoking a virtual handle would also re-resolve through the
+// vtable back to the hooked entry. A DIRECT handle on the backup ArtMethod executes the original
+// implementation body for both instance and (with STATIC kind) static targets.
+// handle_kind follows java.lang.invoke.MethodHandle constants: INVOKE_DIRECT = 2, INVOKE_STATIC = 3.
+extern "C" JNIEXPORT jobject JNICALL
+Java_com_modlab_sandbox_engine_xposed_XposedNativeBridge_nativeCreateDirectHandle(
+    JNIEnv* env, jobject /*thiz*/, jobject backup_method, jobject method_type, jint handle_kind,
+    jintArray out_status) noexcept {
+    if (env == nullptr || backup_method == nullptr || method_type == nullptr) {
+        WriteStatus(env, out_status, status::kErrInvalidArgument);
+        return nullptr;
+    }
+    try {
+        jclass executable_cls = env->FindClass("java/lang/reflect/Executable");
+        if (executable_cls == nullptr) {
+            ClearPendingJniException(env);
+            WriteStatus(env, out_status, status::kErrHookFailed);
+            return nullptr;
+        }
+        jfieldID art_method_field = env->GetFieldID(executable_cls, "artMethod", "J");
+        if (art_method_field == nullptr) {
+            ClearPendingJniException(env);
+            WriteStatus(env, out_status, status::kErrHookFailed);
+            return nullptr;
+        }
+        jlong art_method = env->GetLongField(backup_method, art_method_field);
+        if (ClearPendingJniException(env) || art_method == 0) {
+            WriteStatus(env, out_status, status::kErrHookFailed);
+            return nullptr;
+        }
+        jclass impl_cls = env->FindClass("java/lang/invoke/MethodHandleImpl");
+        if (impl_cls == nullptr) {
+            ClearPendingJniException(env);
+            WriteStatus(env, out_status, status::kErrHookFailed);
+            return nullptr;
+        }
+        jmethodID ctor = env->GetMethodID(impl_cls, "<init>", "(JILjava/lang/invoke/MethodType;)V");
+        if (ctor == nullptr) {
+            ClearPendingJniException(env);
+            WriteStatus(env, out_status, status::kErrHookFailed);
+            return nullptr;
+        }
+        jobject handle = env->NewObject(impl_cls, ctor, art_method, handle_kind, method_type);
+        if (ClearPendingJniException(env) || handle == nullptr) {
+            WriteStatus(env, out_status, status::kErrHookFailed);
+            return nullptr;
+        }
+        WriteStatus(env, out_status, status::kOk);
+        return handle;
+    } catch (...) {
+        ClearPendingJniException(env);
+        WriteStatus(env, out_status, status::kErrInternal);
+        return nullptr;
+    }
+}
+
+
+// LSPlant builds the backup Method/Constructor mirror BEFORE copying the target ArtMethod into the
+// backup slot, so the mirror's Java-cached fields keep values from the generated hooker class
+// (`declaringClass` = ModLabLspHooker_*, `accessFlags` = static). Sync them back from the
+// original target mirror so any Java-side consumer (Lookup.unreflect, getModifiers,
+// getDeclaringClass, diagnostics) sees consistent metadata for the backup.
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_modlab_sandbox_engine_xposed_XposedNativeBridge_nativeSyncBackupMetadata(
+    JNIEnv* env, jobject /*thiz*/, jobject backup_method, jobject target_method) noexcept {
+    if (env == nullptr || backup_method == nullptr || target_method == nullptr) {
+        return JNI_FALSE;
+    }
+    try {
+        jclass executable_cls = env->FindClass("java/lang/reflect/Executable");
+        if (executable_cls == nullptr) {
+            ClearPendingJniException(env);
+            return JNI_FALSE;
+        }
+        jfieldID flags_field = env->GetFieldID(executable_cls, "accessFlags", "I");
+        jfieldID declaring_field = env->GetFieldID(executable_cls, "declaringClass", "Ljava/lang/Class;");
+        if (flags_field == nullptr || declaring_field == nullptr) {
+            ClearPendingJniException(env);
+            return JNI_FALSE;
+        }
+        jint flags = env->GetIntField(target_method, flags_field);
+        modlab::xposed::ScopedLocalRef<jobject> declaring(env, env->GetObjectField(target_method, declaring_field));
+        if (env->ExceptionCheck() || !declaring) {
+            ClearPendingJniException(env);
+            return JNI_FALSE;
+        }
+        env->SetIntField(backup_method, flags_field, flags);
+        env->SetObjectField(backup_method, declaring_field, declaring.Get());
+        if (env->ExceptionCheck()) {
+            ClearPendingJniException(env);
+            return JNI_FALSE;
+        }
+        return JNI_TRUE;
+    } catch (...) {
+        ClearPendingJniException(env);
+        return JNI_FALSE;
+    }
+}

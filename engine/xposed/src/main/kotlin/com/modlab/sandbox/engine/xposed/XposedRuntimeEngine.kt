@@ -9,6 +9,12 @@ import com.modlab.sandbox.core.error.EngineError
 import com.modlab.sandbox.core.model.ModuleScope
 import com.modlab.sandbox.core.model.VirtualApp
 import dalvik.system.PathClassLoader
+import de.robv.android.xposed.IXposedHookInitPackageResources
+import de.robv.android.xposed.IXposedHookLoadPackage
+import de.robv.android.xposed.IXposedHookZygoteInit
+import de.robv.android.xposed.XposedBridge
+import de.robv.android.xposed.callbacks.XC_InitPackageResources
+import de.robv.android.xposed.callbacks.XC_LoadPackage
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedInterfaceWrapper
 import io.github.libxposed.api.XposedModuleInterface
@@ -35,7 +41,7 @@ class ModuleApiFilterClassLoader(
     bootParent: ClassLoader? = defaultBootClassLoader(),
 ) : ClassLoader(bootParent) {
     override fun loadClass(name: String, resolve: Boolean): Class<*> {
-        if (name.startsWith(LIBXPOSED_API_PREFIX)) {
+        if (name.startsWith(LIBXPOSED_API_PREFIX) || name.startsWith(LEGACY_XPOSED_API_PREFIX)) {
             return apiParent.loadClass(name)
         }
         return super.loadClass(name, resolve)
@@ -43,6 +49,7 @@ class ModuleApiFilterClassLoader(
 
     companion object {
         private const val LIBXPOSED_API_PREFIX = "io.github.libxposed.api."
+        private const val LEGACY_XPOSED_API_PREFIX = "de.robv.android.xposed."
 
         private fun defaultBootClassLoader(): ClassLoader? =
             String::class.java.classLoader ?: getSystemClassLoader()?.parent
@@ -137,6 +144,7 @@ class XposedRuntimeEngine(
 
     private val initialized = AtomicBoolean(false)
     private val loadedModules = ConcurrentHashMap<String, LoadedModuleSession>()
+    private val legacyModules = ConcurrentHashMap<String, LegacyModuleSession>()
     private val moduleLogSinkRef = AtomicReference(moduleLogSink)
     private val delegatingLogSink = ModuleAwareXposedLogSink { modulePackage, priority, tag, message, throwable ->
         moduleLogSinkRef.get()?.log(modulePackage, priority, tag, message, throwable)
@@ -202,6 +210,7 @@ class XposedRuntimeEngine(
             } else {
                 when (val initResult = backend.initialize()) {
                     is AppResult.Success -> {
+                        LegacyXposedRuntime.bind(dispatcher, delegatingLogSink)
                         initialized.set(true)
                         AppResult.Success(Unit)
                     }
@@ -278,18 +287,18 @@ class XposedRuntimeEngine(
     }
 
     fun unloadModule(modulePackageName: String): AppResult<Unit> {
-        val session = loadedModules.remove(modulePackageName)
-            ?: return AppResult.Success(Unit)
-        session.detach()
+        loadedModules.remove(modulePackageName)?.detach()
+        legacyModules.remove(modulePackageName)?.detach()
         return AppResult.Success(Unit)
     }
 
     fun unloadAll() {
         val keys = loadedModules.keys.toList()
         keys.forEach { key -> loadedModules.remove(key)?.detach() }
+        legacyModules.keys.toList().forEach { key -> legacyModules.remove(key)?.detach() }
     }
 
-    fun loadedModulePackages(): Set<String> = loadedModules.keys.toSet()
+    fun loadedModulePackages(): Set<String> = loadedModules.keys.toSet() + legacyModules.keys.toSet()
 
     @Suppress("TooGenericExceptionCaught")
     private fun loadSingleModule(
@@ -299,6 +308,9 @@ class XposedRuntimeEngine(
     ): AppResult<Unit> {
         val modulePkg = candidate.module.packageName
         candidate.metadataError?.let { return AppResult.Failure(it) }
+        if (candidate.metadata.isLegacy) {
+            return loadLegacyModule(candidate, request)
+        }
         if (candidate.metadata.entryClasses.isEmpty()) {
             return AppResult.Failure(
                 EngineError.Xposed(
@@ -338,6 +350,93 @@ class XposedRuntimeEngine(
                     modulePackage = modulePkg,
                     code = "ENG_XP_MODULE_LOAD_FAILED",
                     message = "Failed to load module $modulePkg for ${request.targetPackageName}: ${t.message}",
+                    cause = t,
+                    context = mapOf("targetPackage" to request.targetPackageName),
+                ),
+            )
+        }
+    }
+
+    /**
+     * Loads a legacy Xposed API (82-93) module whose entry classes are listed in
+     * `assets/xposed_init`. Entry classes implement [IXposedHookZygoteInit],
+     * [IXposedHookLoadPackage] and/or [IXposedHookInitPackageResources].
+     */
+    @Suppress("TooGenericExceptionCaught")
+    private fun loadLegacyModule(
+        candidate: DiscoveredXposedModule,
+        request: GuestModuleLoadRequest,
+    ): AppResult<Unit> {
+        val modulePkg = candidate.module.packageName
+        LegacyXposedRuntime.bind(dispatcher, delegatingLogSink)
+        return try {
+            val moduleAppInfo = request.moduleAppInfoFactory(candidate)
+            val parentLoader = XposedModuleInterface::class.java.classLoader ?: request.targetClassLoader
+            val libSearchPath = request.moduleLibrarySearchPathFactory(candidate, moduleAppInfo)
+            val legacyLoader = classLoaderFactory.create(candidate.module.apkPath, libSearchPath, parentLoader)
+            val instances = candidate.metadata.entryClasses.map { className ->
+                val loadedClass = legacyLoader.loadClass(className)
+                val ctor = loadedClass.getDeclaredConstructor()
+                ctor.isAccessible = true
+                ctor.newInstance()
+            }
+            val hookLoadPackage = instances.filterIsInstance<IXposedHookLoadPackage>()
+            val hookZygote = instances.filterIsInstance<IXposedHookZygoteInit>()
+            val hookResources = instances.filterIsInstance<IXposedHookInitPackageResources>()
+            require(hookLoadPackage.isNotEmpty() || hookZygote.isNotEmpty() || hookResources.isNotEmpty()) {
+                "Legacy entry classes do not implement any Xposed hook interface"
+            }
+            LegacyXposedRuntime.runInModuleContext(modulePkg) {
+                if (hookZygote.isNotEmpty()) {
+                    val startupParam = IXposedHookZygoteInit.StartupParam().apply {
+                        modulePath = candidate.module.apkPath
+                        startsSystemServer = false
+                    }
+                    for (instance in hookZygote) {
+                        instance.initZygote(startupParam)
+                    }
+                }
+                if (hookLoadPackage.isNotEmpty()) {
+                    val lpparam = XC_LoadPackage.LoadPackageParam(
+                        XposedBridge.CopyOnWriteSortedSet<XC_LoadPackage>(),
+                    ).apply {
+                        packageName = request.targetPackageName
+                        processName = request.processName
+                        classLoader = request.targetClassLoader
+                        appInfo = request.targetAppInfo
+                        isFirstApplication = request.isFirstPackage
+                    }
+                    for (instance in hookLoadPackage) {
+                        instance.handleLoadPackage(lpparam)
+                    }
+                    XposedBridge.dispatchLoadPackageCallbacks(
+                        request.targetPackageName,
+                        request.processName,
+                        request.targetClassLoader,
+                        request.targetAppInfo,
+                        request.isFirstPackage,
+                    )
+                }
+                if (hookResources.isNotEmpty()) {
+                    val resparam = XC_InitPackageResources.InitPackageResourcesParam(
+                        XposedBridge.CopyOnWriteSortedSet<XC_InitPackageResources>(),
+                    ).apply {
+                        packageName = request.targetPackageName
+                    }
+                    for (instance in hookResources) {
+                        runCatching { instance.handleInitPackageResources(resparam) }
+                    }
+                }
+            }
+            legacyModules.put(modulePkg, LegacyModuleSession(modulePkg))?.detach()
+            AppResult.Success(Unit)
+        } catch (t: Throwable) {
+            LegacyXposedRuntime.detachModule(modulePkg)
+            AppResult.Failure(
+                EngineError.Xposed(
+                    modulePackage = modulePkg,
+                    code = "ENG_XP_LEGACY_LOAD_FAILED",
+                    message = "Failed to load legacy Xposed module $modulePkg: ${t.message}",
                     cause = t,
                     context = mapOf("targetPackage" to request.targetPackageName),
                 ),
@@ -408,6 +507,12 @@ class XposedRuntimeEngine(
         cause = error.cause,
         context = error.context,
     )
+
+    private class LegacyModuleSession(private val modulePackage: String) {
+        fun detach() {
+            LegacyXposedRuntime.detachModule(modulePackage)
+        }
+    }
 
     private class LoadedModuleSession(
         private val xposedInterface: ModLabXposedInterface,

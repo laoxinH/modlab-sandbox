@@ -163,7 +163,7 @@ private fun ModuleMetadataRow(
         )
         MetadataPill(text = sourceLabel, containerColor = sourceBg, contentColor = sourceFg)
         MetadataPill(
-            text = "API ${module.apiVersion}",
+            text = if (module.apiVersion < 100) "Legacy API ${module.apiVersion}" else "API ${module.apiVersion}",
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
         )

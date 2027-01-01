@@ -1,6 +1,5 @@
 package com.modlab.sandbox.core.common.reflection
 
-import org.lsposed.hiddenapibypass.HiddenApiBypass
 import java.lang.reflect.Constructor
 import java.lang.reflect.Field
 import java.lang.reflect.Method
@@ -26,31 +25,23 @@ object HiddenApiBypassAccessor : ReflectionAccessor {
         Class.forName(className)
     }
 
-    override fun getDeclaredMethods(clazz: Class<*>): List<Method> {
-        val nativeMethods = runCatching { clazz.declaredMethods.toList() }.getOrDefault(emptyList())
-        val bypassMethods = runCatching {
-            HiddenApiBypass.getDeclaredMethods(clazz).filterIsInstance<Method>()
-        }.getOrDefault(emptyList())
-        return mergeUnique(nativeMethods, bypassMethods) { "${it.name}:${it.parameterTypes.contentToString()}" }
-    }
+    /*
+     * IMPORTANT (Android 17 / API 37 crash fix):
+     * Never return member mirrors synthesized by HiddenApiBypass (getDeclaredMethods /
+     * getInstanceFields / getStaticFields). Their backing ArtField/ArtMethod may carry a null
+     * declaring class, and touching Field.getName() / Method.getParameterTypes() on such an object
+     * segfaults natively inside libart (art::ArtField::ResolveNameString) instead of throwing.
+     * HiddenApiBridge.exemptAll() already registers addHiddenApiExemptions(""), so the standard
+     * ART reflection lists below are complete and safe to use.
+     */
+    override fun getDeclaredMethods(clazz: Class<*>): List<Method> =
+        runCatching { clazz.declaredMethods.toList() }.getOrDefault(emptyList())
 
-    override fun getDeclaredConstructors(clazz: Class<*>): List<Constructor<*>> {
-        val nativeCtors = runCatching { clazz.declaredConstructors.toList() }.getOrDefault(emptyList())
-        val bypassCtors = runCatching {
-            HiddenApiBypass.getDeclaredMethods(clazz).filterIsInstance<Constructor<*>>()
-        }.getOrDefault(emptyList())
-        return mergeUnique(nativeCtors, bypassCtors) { it.parameterTypes.contentToString() }
-    }
+    override fun getDeclaredConstructors(clazz: Class<*>): List<Constructor<*>> =
+        runCatching { clazz.declaredConstructors.toList() }.getOrDefault(emptyList())
 
-    override fun getDeclaredFields(clazz: Class<*>): List<Field> {
-        // Prefer real ART-initialized Fields once HiddenApiBypass.addHiddenApiExemptions("") is active;
-        // avoids synthetic Field metadata mismatches on Android 16/17+ (API 36-37).
-        val nativeFields = runCatching { clazz.declaredFields.toList() }.getOrDefault(emptyList())
-        val bypassFields = runCatching {
-            HiddenApiBypass.getInstanceFields(clazz) + HiddenApiBypass.getStaticFields(clazz)
-        }.getOrDefault(emptyList())
-        return mergeUnique(nativeFields, bypassFields) { it.name }
-    }
+    override fun getDeclaredFields(clazz: Class<*>): List<Field> =
+        runCatching { clazz.declaredFields.toList() }.getOrDefault(emptyList())
 
     internal inline fun <T> mergeUnique(primary: List<T>, fallback: List<T>, keyOf: (T) -> String): List<T> {
         if (fallback.isEmpty()) return primary

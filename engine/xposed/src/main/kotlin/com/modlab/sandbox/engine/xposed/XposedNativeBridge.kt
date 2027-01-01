@@ -2,6 +2,8 @@ package com.modlab.sandbox.engine.xposed
 
 import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.core.error.EngineError
+import java.lang.invoke.MethodHandle
+import java.lang.invoke.MethodType
 import java.lang.reflect.Executable
 import java.lang.reflect.Method
 
@@ -129,5 +131,65 @@ object XposedNativeBridge : ArtHookBackend {
 
     private external fun nativeIsHooked(targetMethod: Executable): Boolean
 
+    /**
+     * Sentinel returned by [invokeOriginalReflectMethod] when the native original-method call
+     * could not be performed and the caller should fall back to the generic path.
+     */
+    val NOT_HANDLED: Any = Any()
+
+    /**
+     * Invokes the original native implementation of a hooked native method (used for
+     * `java.lang.reflect.Method#invoke`) directly through the function pointer stored in the
+     * backup ArtMethod. Returns [NOT_HANDLED] when unavailable; throws any exception raised by
+     * the invoked method as-is.
+     */
+    fun invokeOriginalReflectMethod(
+        backupMethod: Method,
+        methodObject: Method,
+        receiver: Any?,
+        args: Array<Any?>?,
+    ): Any? {
+        if (!isLoaded) return NOT_HANDLED
+        val statusOut = IntArray(1) { XposedNativeStatus.ERR_INTERNAL }
+        val result = nativeInvokeOriginalNativeMethod(backupMethod, methodObject, receiver, args, statusOut)
+        return if (statusOut[0] == XposedNativeStatus.OK) result else NOT_HANDLED
+    }
+
+    private external fun nativeInvokeOriginalNativeMethod(
+        backupMethod: Method,
+        methodObject: Method,
+        receiver: Any?,
+        args: Array<Any?>?,
+        outStatus: IntArray,
+    ): Any?
+
+    /**
+     * Creates a MethodHandleImpl bound directly to the ArtMethod pointer of an LSPlant backup
+     * mirror (kind: 2 = INVOKE_DIRECT for instance targets, 3 = INVOKE_STATIC for static ones).
+     * Returns null when unavailable.
+     */
+    fun createDirectHandle(backupMethod: Method, methodType: MethodType, handleKind: Int): MethodHandle? {
+        if (!isLoaded) return null
+        val statusOut = IntArray(1) { XposedNativeStatus.ERR_INTERNAL }
+        val handle = nativeCreateDirectHandle(backupMethod, methodType, handleKind, statusOut)
+        return if (statusOut[0] == XposedNativeStatus.OK) handle else null
+    }
+
+    /** Copies declaringClass/accessFlags from the real target mirror onto an LSPlant backup mirror. */
+    fun syncBackupMetadata(backupMethod: Executable, targetMethod: Executable) {
+        if (!isLoaded) return
+        runCatching { nativeSyncBackupMetadata(backupMethod, targetMethod) }
+    }
+
+    private external fun nativeSyncBackupMetadata(backupMethod: Executable, targetMethod: Executable): Boolean
+
+    private external fun nativeCreateDirectHandle(
+        backupMethod: Method,
+        methodType: MethodType,
+        handleKind: Int,
+        outStatus: IntArray,
+    ): MethodHandle?
+
     private external fun nativeMakeClassInheritable(targetClass: Class<*>): Int
+
 }
