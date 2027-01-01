@@ -6,6 +6,30 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [1.5.0] - 2027-01-01
+
+> [!NOTE]
+> **平台与模块说明**：
+> 1. **Android 14（API 34）** 已完成 x86_64 API 34 模拟器框架冒烟、R8 DEX 字节码 API 34 审计、ARM64 ELF / 16KB 页对齐校验及 Android 16/17 真机回归验证；欢迎 Android 14 真机用户反馈实际运行情况。
+> 2. 依赖传统 `XSharedPreferences` 读取本地 XML 配置的旧版 Xposed API 82–93 模块，如遇配置未同步，可在模块卡片开启「沙盒托管 · 同 UID」。
+
+### 新特性与平台扩展
+- **正式支持 Android 14（API 34）**：最低系统基线由 Android 15（API 35）下调至 Android 14（API 34），继续保持纯 `arm64-v8a` 与 100% 16KB 页对齐；为全部 API 35 专属系统接口补充运行时守卫（`SigningInfo` 构造器、`deviceId` 透传），新增 `BinderReflection` 缺失字段负缓存并加固 `binder_runtime_lookup` 边界安全校验。
+- **受控隔离的旧版 Xposed API 82–93 兼容层**（感谢 [@sufa3317](https://github.com/sufa3317) 在 [#3](https://github.com/laoxinH/modlab-sandbox/pull/3) 中的贡献）：在保持 `libxposed API 101–102` 为一等公民的前提下，复用 LSPlant 与 `XposedChainDispatcher` 支持 `assets/xposed_init` 旧版模块，完整实现模块化 `XposedBridge`、`XposedHelpers`、`XResources`、`XModuleResources` 与 `XSharedPreferences` 兼容，并保持无命中模块零 Hook 痕迹懒加载。
+
+### 兼容性与稳定性修复
+- **Android 17 反射段错误修复与 LSPlant Backup 元数据同步**（感谢 [@sufa3317](https://github.com/sufa3317) 在 [#3](https://github.com/laoxinH/modlab-sandbox/pull/3) 中的定位与贡献）：移除 `ReflectionAccessor` 对 `HiddenApiBypass` 合成成员遍历，消除 Android 17 下 `art::ArtField::ResolveNameString` 原生段错误；同步 LSPlant backup mirror 元数据以增强钩子原方法调用稳定性。
+- **补齐常用可选 AOSP 系统共享库**：在宿主声明并合并 `android.test.base`、`android.test.mock`、`android.test.runner`、`androidx.window.extensions`、`androidx.window.sidecar`（均 `required="false"`）并增加只读系统分区守卫，修复微软 365 等应用启动时 `NoClassDefFoundError: junit.framework.Assert` 崩溃。
+- **还原 AOSP `<activity-alias>` 语义与批量组件状态拦截**：在 Manifest 解析与组件路由中分离 `<activity-alias>` 独立标识与 `targetActivity`/元数据、过滤禁用组件并拦截 Android 13–17 批量 `setComponentEnabledSettings`，修复红果短剧等应用 `RpcService.init` 初始化闪退。
+
+### 致谢与社区贡献
+- 特别感谢社区贡献者 **[@sufa3317](https://github.com/sufa3317)**（[PR #3](https://github.com/laoxinH/modlab-sandbox/pull/3)）提出并推动旧版 Xposed API 82–93 兼容层、Android 17 `ReflectionAccessor` 原生崩溃修复及 LSPlant backup 元数据同步方案，相关核心贡献已按仓库架构规范重构并随本版本正式发布（并通过 `Co-authored-by` 完整保留提交署名）。
+
+### 版本与文档同步
+- 同步更新全仓版本号至 `1.5.0`（`versionCode = 150`），涵盖 `ModLabVersion`、`app` 构建配置、`com.modlab.sandbox:hook-dsl:1.5.0`、`README.md`、`docs/MODULE_DEV_GUIDE.md` 与 `samples/module-template`。
+
+---
+
 ## [1.4.0] - 2026-12-30
 
 > [!IMPORTANT]
