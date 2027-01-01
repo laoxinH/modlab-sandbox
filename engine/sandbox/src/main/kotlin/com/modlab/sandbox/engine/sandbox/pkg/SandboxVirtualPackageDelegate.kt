@@ -299,7 +299,7 @@ class SandboxVirtualPackageDelegate(
         labelRes = component.labelRes
         metaData = if (includeMetaData) component.metaData.toAndroidBundle() else null
         applicationInfo = appInfo
-        enabled = true
+        enabled = component.enabled
     }
 
     fun toServiceInfo(

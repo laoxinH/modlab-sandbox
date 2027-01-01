@@ -2,13 +2,35 @@ package com.modlab.sandbox.engine.sandbox.pkg
 
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import android.content.res.Resources
+import android.util.AttributeSet
 import org.xmlpull.v1.XmlPullParser
 
 /**
- * Extracts `<intent-filter>` declarations from an APK's compiled `AndroidManifest.xml`,
- * resolving `<activity-alias android:targetActivity>` entries onto their concrete Activity class
- * so [VirtualComponentResolver.resolveLauncherActivity] picks the real entry Activity instead
- * of falling back to the first declared Activity.
+ * Parsed `<activity-alias>` entry extracted from an APK's compiled `AndroidManifest.xml`.
+ */
+data class ParsedActivityAlias(
+    val aliasName: String,
+    val targetActivity: String,
+    val enabled: Boolean = true,
+    val exported: Boolean? = null,
+    val intentFilters: List<VirtualIntentFilter> = emptyList(),
+)
+
+/**
+ * Full `<intent-filter>` and `<activity-alias>` declarations parsed from `AndroidManifest.xml`,
+ * preserving alias identity so AOSP `<activity-alias>` launch semantics (`Intent.getComponent()`
+ * keeping the alias name while `ActivityInfo.targetActivity` selects the concrete class) remain
+ * intact inside virtualized processes.
+ */
+data class ParsedManifestIntentData(
+    val intentFiltersByClass: Map<String, List<VirtualIntentFilter>> = emptyMap(),
+    val activityAliases: List<ParsedActivityAlias> = emptyList(),
+)
+
+/**
+ * Extracts `<intent-filter>` and `<activity-alias>` declarations from an APK's compiled
+ * `AndroidManifest.xml`.
  */
 object ManifestIntentFilterParser {
     private const val ANDROID_NS = "http://schemas.android.com/apk/res/android"
@@ -26,22 +48,30 @@ object ManifestIntentFilterParser {
     private const val TAG_MANIFEST = "manifest"
     private const val ATTR_PACKAGE = "package"
 
+    fun parseDetailsFromArchive(
+        pm: PackageManager,
+        appInfo: ApplicationInfo,
+        packageName: String,
+    ): ParsedManifestIntentData = runCatching {
+        val resources = pm.getResourcesForApplication(appInfo)
+        val assets = resources.assets
+        val directCookie = findCookieForPath(assets, appInfo.sourceDir)
+        if (directCookie > 0) {
+            parseCookieManifest(assets, directCookie, packageName, resources)?.let { return@runCatching it }
+        }
+        for (cookie in 1..MAX_ASSET_COOKIES) {
+            val parsed = parseCookieManifest(assets, cookie, packageName, resources)
+            if (parsed != null) return@runCatching parsed
+        }
+        ParsedManifestIntentData()
+    }.getOrDefault(ParsedManifestIntentData())
+
     fun parseFromArchive(
         pm: PackageManager,
         appInfo: ApplicationInfo,
         packageName: String,
-    ): Map<String, List<VirtualIntentFilter>> = runCatching {
-        val assets = pm.getResourcesForApplication(appInfo).assets
-        val directCookie = findCookieForPath(assets, appInfo.sourceDir)
-        if (directCookie > 0) {
-            parseCookieManifest(assets, directCookie, packageName)?.let { return@runCatching it }
-        }
-        for (cookie in 1..MAX_ASSET_COOKIES) {
-            val parsed = parseCookieManifest(assets, cookie, packageName)
-            if (parsed != null) return@runCatching parsed
-        }
-        emptyMap()
-    }.getOrDefault(emptyMap())
+    ): Map<String, List<VirtualIntentFilter>> =
+        flattenAliasFiltersOntoTargets(parseDetailsFromArchive(pm, appInfo, packageName))
 
     private fun findCookieForPath(assets: android.content.res.AssetManager, path: String?): Int {
         if (path.isNullOrBlank()) return 0
@@ -55,12 +85,13 @@ object ManifestIntentFilterParser {
         assets: android.content.res.AssetManager,
         cookie: Int,
         expectedPackage: String,
-    ): Map<String, List<VirtualIntentFilter>>? = runCatching {
+        resources: Resources?,
+    ): ParsedManifestIntentData? = runCatching {
         assets.openXmlResourceParser(cookie, MANIFEST_FILE).use { parser ->
             if (!matchesManifestPackage(parser, expectedPackage)) {
                 null
             } else {
-                parseManifestXml(expectedPackage, parser)
+                parseManifestDetails(expectedPackage, parser, resources)
             }
         }
     }.getOrNull()
@@ -76,41 +107,86 @@ object ManifestIntentFilterParser {
         return false
     }
 
-    internal fun parseManifestXml(packageName: String, parser: XmlPullParser): Map<String, List<VirtualIntentFilter>> {
-        val result = LinkedHashMap<String, MutableList<VirtualIntentFilter>>()
+    internal fun parseManifestXml(packageName: String, parser: XmlPullParser): Map<String, List<VirtualIntentFilter>> =
+        flattenAliasFiltersOntoTargets(parseManifestDetails(packageName, parser))
+
+    internal fun parseManifestDetails(
+        packageName: String,
+        parser: XmlPullParser,
+        resources: Resources? = null,
+    ): ParsedManifestIntentData {
+        val filtersByClass = LinkedHashMap<String, MutableList<VirtualIntentFilter>>()
+        val aliases = mutableListOf<ParsedActivityAlias>()
         val state = ParseState()
         var event = parser.eventType
         while (event != XmlPullParser.END_DOCUMENT) {
             when (event) {
-                XmlPullParser.START_TAG -> handleStartTag(packageName, parser, state)
-                XmlPullParser.END_TAG -> handleEndTag(parser.name, state, result)
+                XmlPullParser.START_TAG -> handleStartTag(packageName, parser, resources, state)
+                XmlPullParser.END_TAG -> handleEndTag(parser.name, state, filtersByClass, aliases)
             }
             event = parser.next()
         }
-        return result
+        return ParsedManifestIntentData(
+            intentFiltersByClass = filtersByClass,
+            activityAliases = aliases,
+        )
     }
 
-    private fun handleStartTag(packageName: String, parser: XmlPullParser, state: ParseState) {
+    private fun flattenAliasFiltersOntoTargets(
+        parsed: ParsedManifestIntentData,
+    ): Map<String, List<VirtualIntentFilter>> {
+        val flattened = LinkedHashMap<String, MutableList<VirtualIntentFilter>>()
+        val aliasNames = parsed.activityAliases.mapTo(HashSet()) { it.aliasName }
+        for ((className, filters) in parsed.intentFiltersByClass) {
+            if (className !in aliasNames) {
+                flattened.getOrPut(className) { mutableListOf() }.addAll(filters)
+            }
+        }
+        for (alias in parsed.activityAliases) {
+            if (alias.enabled && alias.intentFilters.isNotEmpty()) {
+                flattened.getOrPut(alias.targetActivity) { mutableListOf() }.addAll(alias.intentFilters)
+            }
+        }
+        return flattened
+    }
+
+    private fun handleStartTag(packageName: String, parser: XmlPullParser, resources: Resources?, state: ParseState) {
         when (parser.name) {
             TAG_ACTIVITY, TAG_SERVICE, TAG_RECEIVER -> {
                 state.currentTargetClass = resolveTargetClass(packageName, parser.getAndroidAttr("name"))
+                state.openAlias = null
             }
 
-            TAG_ACTIVITY_ALIAS -> {
-                val isAliasEnabled = !parser.getAndroidAttr("enabled").equals("false", ignoreCase = true)
-                val target = if (isAliasEnabled) {
-                    parser.getAndroidAttr("targetActivity") ?: parser.getAndroidAttr("name")
-                } else {
-                    null
-                }
-                state.currentTargetClass = resolveTargetClass(packageName, target)
-            }
+            TAG_ACTIVITY_ALIAS -> startActivityAlias(packageName, parser, resources, state)
 
             TAG_INTENT_FILTER -> if (state.currentTargetClass != null) {
                 state.openFilter = MutableIntentFilter()
             }
 
             else -> state.openFilter?.let { filter -> parseFilterChildTag(parser, filter) }
+        }
+    }
+
+    private fun startActivityAlias(
+        packageName: String,
+        parser: XmlPullParser,
+        resources: Resources?,
+        state: ParseState,
+    ) {
+        val aliasName = resolveTargetClass(packageName, parser.getAndroidAttr("name"))
+        val targetActivity = resolveTargetClass(packageName, parser.getAndroidAttr("targetActivity"))
+        val enabled = parser.resolveBooleanAttr("enabled", resources) ?: true
+        val exported = parser.resolveBooleanAttr("exported", resources)
+        state.currentTargetClass = aliasName ?: targetActivity
+        state.openAlias = if (aliasName != null && targetActivity != null) {
+            MutableActivityAlias(
+                aliasName = aliasName,
+                targetActivity = targetActivity,
+                enabled = enabled,
+                exported = exported,
+            )
+        } else {
+            null
         }
     }
 
@@ -139,6 +215,7 @@ object ManifestIntentFilterParser {
         tagName: String,
         state: ParseState,
         result: MutableMap<String, MutableList<VirtualIntentFilter>>,
+        aliases: MutableList<ParsedActivityAlias>,
     ) {
         when (tagName) {
             TAG_INTENT_FILTER -> {
@@ -146,12 +223,21 @@ object ManifestIntentFilterParser {
                 val filter = state.openFilter?.toImmutable()
                 if (target != null && filter != null) {
                     result.getOrPut(target) { mutableListOf() }.add(filter)
+                    state.openAlias?.filters?.add(filter)
                 }
                 state.openFilter = null
             }
 
-            TAG_ACTIVITY, TAG_ACTIVITY_ALIAS, TAG_SERVICE, TAG_RECEIVER -> {
+            TAG_ACTIVITY_ALIAS -> {
+                state.openAlias?.let { aliases.add(it.toImmutable()) }
+                state.openAlias = null
                 state.currentTargetClass = null
+                state.openFilter = null
+            }
+
+            TAG_ACTIVITY, TAG_SERVICE, TAG_RECEIVER -> {
+                state.currentTargetClass = null
+                state.openAlias = null
                 state.openFilter = null
             }
         }
@@ -160,9 +246,45 @@ object ManifestIntentFilterParser {
     private fun XmlPullParser.getAndroidAttr(attrName: String): String? =
         getAttributeValue(ANDROID_NS, attrName) ?: getAttributeValue(null, "android:$attrName")
 
+    private fun XmlPullParser.resolveBooleanAttr(attrName: String, resources: Resources?): Boolean? {
+        val raw = getAndroidAttr(attrName)
+        return when {
+            raw == null -> null
+
+            raw.equals("true", ignoreCase = true) -> true
+
+            raw.equals("false", ignoreCase = true) -> false
+
+            this is AttributeSet && resources != null -> {
+                val resId = getAttributeResourceValue(ANDROID_NS, attrName, 0)
+                if (resId != 0) runCatching { resources.getBoolean(resId) }.getOrNull() else null
+            }
+
+            else -> null
+        }
+    }
+
     private class ParseState {
         var currentTargetClass: String? = null
         var openFilter: MutableIntentFilter? = null
+        var openAlias: MutableActivityAlias? = null
+    }
+
+    private class MutableActivityAlias(
+        val aliasName: String,
+        val targetActivity: String,
+        val enabled: Boolean,
+        val exported: Boolean?,
+    ) {
+        val filters = mutableListOf<VirtualIntentFilter>()
+
+        fun toImmutable(): ParsedActivityAlias = ParsedActivityAlias(
+            aliasName = aliasName,
+            targetActivity = targetActivity,
+            enabled = enabled,
+            exported = exported,
+            intentFilters = filters.toList(),
+        )
     }
 
     private class MutableIntentFilter {
