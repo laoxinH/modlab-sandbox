@@ -315,6 +315,99 @@ class AospLoadedApkBootstrapTest {
         assertEquals(listOf(fakeSharedLibInfo), storedInfos[builtInfo])
     }
 
+    @Test
+    fun `DefaultGuestEnvironmentBuilder merges android test and window optional shared libs without duplicates`() {
+        val store = VirtualPackageStore()
+        val hostAppInfo = ApplicationInfo().apply {
+            sharedLibraryFiles = arrayOf(
+                "/system/framework/org.apache.http.legacy.jar",
+                "/system/framework/android.test.base.jar",
+                "/system_ext/framework/androidx.window.extensions.jar",
+            )
+        }
+        val hostContext = mockk<Context>(relaxed = true) {
+            every { packageName } returns "com.modlab.sandbox"
+            every { classLoader } returns javaClass.classLoader
+            every { applicationInfo } returns hostAppInfo
+        }
+        val hostInfos = listOf(
+            "org.apache.http.legacy",
+            "android.test.base",
+            "android.test.mock",
+            "android.test.runner",
+            "androidx.window.extensions",
+            "androidx.window.sidecar",
+        ).map(::fakeNamedSharedLibInfo)
+        val storedInfos = mutableMapOf<ApplicationInfo, List<Any>>(hostAppInfo to hostInfos)
+        var capturedAppInfo: ApplicationInfo? = null
+        val builder = DefaultGuestEnvironmentBuilder(
+            hostContext = hostContext,
+            packageStore = store,
+            componentResolver = VirtualComponentResolver(store),
+            frameworkBridge = capturingAospBridge { capturedAppInfo = it },
+            stateBinder = ActivityThreadStateBinder(relaxedBindingAdapter()),
+            sharedLibraryJarProvider = { DefaultGuestEnvironmentBuilder.defaultFrameworkSharedLibraryJars { true } },
+            sharedLibraryInfoAccessor = mapBackedSharedLibAccessor(storedInfos),
+        )
+
+        val result = builder.buildEnvironment(sampleRequest())
+
+        assertTrue(result is AppResult.Success)
+        val builtInfo = capturedAppInfo!!
+        val files = builtInfo.sharedLibraryFiles?.toList().orEmpty()
+        assertEquals(files.distinct(), files)
+        assertTrue("/system/framework/android.test.base.jar" in files)
+        assertTrue("/system/framework/android.test.mock.jar" in files)
+        assertTrue("/system/framework/android.test.runner.jar" in files)
+        assertTrue("/system/framework/org.apache.http.legacy.jar" in files)
+        assertTrue("/system_ext/framework/androidx.window.extensions.jar" in files)
+        assertTrue("/system_ext/framework/androidx.window.sidecar.jar" in files)
+        assertEquals(hostInfos, storedInfos[builtInfo])
+    }
+
+    private fun fakeNamedSharedLibInfo(libName: String): Any = object {
+        @Suppress("unused")
+        fun getName(): String = libName
+    }
+
+    private fun mapBackedSharedLibAccessor(
+        storedInfos: MutableMap<ApplicationInfo, List<Any>>,
+    ): SharedLibraryInfoAccessor = object : SharedLibraryInfoAccessor {
+        override fun readSharedLibraryInfos(applicationInfo: ApplicationInfo?): List<Any> =
+            applicationInfo?.let { storedInfos[it].orEmpty() }.orEmpty()
+
+        override fun writeSharedLibraryInfos(applicationInfo: ApplicationInfo, infos: List<Any>) {
+            storedInfos[applicationInfo] = infos
+        }
+    }
+
+    private fun capturingAospBridge(onRawAppInfo: (ApplicationInfo) -> Unit): GuestFrameworkBridge =
+        object : GuestFrameworkBridge {
+            override fun createClassLoader(dexPath: String, nativeLibDir: String, parent: ClassLoader): ClassLoader =
+                parent
+
+            override fun createLoadedApk(applicationInfo: ApplicationInfo, classLoader: ClassLoader): AppResult<Any?> =
+                AppResult.Success(Any())
+
+            override fun createRawLoadedApk(applicationInfo: ApplicationInfo): AppResult<Any?> {
+                onRawAppInfo(applicationInfo)
+                return AppResult.Success(Any())
+            }
+
+            override fun resolveLoadedApkClassLoader(loadedApk: Any, nativeLibDir: String): AppResult<ClassLoader?> =
+                AppResult.Success(object : ClassLoader(javaClass.classLoader) {})
+
+            override fun createIsolatedContext(loadedApk: Any?, hostContext: Context): AppResult<Context> =
+                AppResult.Success(hostContext)
+        }
+
+    private fun relaxedBindingAdapter(): ActivityThreadBindingAdapter = mockk(relaxed = true) {
+        every { clearActivityThreadInitialApplication() } returns AppResult.Success(Unit)
+        every { clearActivityThreadAllApplications() } returns AppResult.Success(Unit)
+        every { registerLoadedApkInPackages(any(), any()) } returns AppResult.Success(Unit)
+        every { updateBoundApplication(any(), any(), any()) } returns AppResult.Success(Unit)
+    }
+
     private fun sampleRequest(): GuestBootstrapRequest = GuestBootstrapRequest(
         slotIndex = 0,
         sandboxRoot = tempDir.absolutePath,

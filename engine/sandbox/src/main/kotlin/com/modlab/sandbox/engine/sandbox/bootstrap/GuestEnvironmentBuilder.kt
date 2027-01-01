@@ -52,7 +52,7 @@ class DefaultGuestEnvironmentBuilder(
     override fun buildEnvironment(request: GuestBootstrapRequest): AppResult<GuestEnvironment> {
         val record = request.packageRecord
         val pathLayout = SandboxPathLayout(request.sandboxRoot)
-        val sharedLibraryJars = sharedLibraryJarProvider().filter { it.isNotBlank() }.distinct()
+        val sharedLibraryJars = resolveEffectiveSharedLibraryJars()
         val appInfo = buildGuestApplicationInfo(request, pathLayout, sharedLibraryJars)
 
         record.allApkPaths()
@@ -71,6 +71,14 @@ class DefaultGuestEnvironmentBuilder(
             stateBinder.restoreInitialApplication(previousInitialApp)
         }
         return envResult
+    }
+
+    private fun resolveEffectiveSharedLibraryJars(): List<String> {
+        val hostSharedJars = hostContext.applicationInfo?.sharedLibraryFiles
+            ?.filter { it.isNotBlank() && it.endsWith(".jar", ignoreCase = true) }
+            .orEmpty()
+        val standardJars = sharedLibraryJarProvider().filter { it.isNotBlank() }
+        return (hostSharedJars + standardJars).distinct()
     }
 
     private fun buildLoadedApkEnvironment(
@@ -379,6 +387,11 @@ class DefaultGuestEnvironmentBuilder(
         private const val TAG = "ModLab:GuestEnvBuilder"
         internal val STANDARD_FRAMEWORK_SHARED_JARS = listOf(
             "/system/framework/org.apache.http.legacy.jar",
+            "/system/framework/android.test.base.jar",
+            "/system/framework/android.test.mock.jar",
+            "/system/framework/android.test.runner.jar",
+            "/system_ext/framework/androidx.window.extensions.jar",
+            "/system_ext/framework/androidx.window.sidecar.jar",
         )
 
         internal fun defaultFrameworkSharedLibraryJars(
