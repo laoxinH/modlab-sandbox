@@ -84,6 +84,12 @@ fun ModuleCompatBottomSheet(
                 )
             }
 
+            if (module.isLegacyApi) {
+                LegacyCompatGuidanceBanner(
+                    onShowInfo = { activeInfoSpec = ModLabStealthOptionSpecs.moduleLegacyApiCompat },
+                )
+            }
+
             CompatToggleCard(
                 title = "沙盒同 UID 托管",
                 description = "将模块管理页放进沙盒内以相同身份运行，解决部分模块提示未授权或同步失败；关闭后自动清理沙盒副本并恢复本机直连。",
@@ -190,6 +196,34 @@ private fun CompatToggleCard(
                 checked = checked,
                 onCheckedChange = onCheckedChange,
                 enabled = enabled,
+            )
+        }
+    }
+}
+
+@Composable
+private fun LegacyCompatGuidanceBanner(onShowInfo: () -> Unit) {
+    Surface(
+        shape = MaterialTheme.shapes.small,
+        color = MaterialTheme.colorScheme.tertiaryContainer,
+        contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(ModLabSpacing.Medium),
+            horizontalArrangement = Arrangement.spacedBy(ModLabSpacing.Small),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "旧版 API 82–93 模块：请先在「作用域」手动勾选目标沙盒应用；如带配置页并依赖配置读取，可按需开启下方「沙盒同 UID 托管」。",
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.weight(1f),
+            )
+            ModLabInfoIconButton(
+                onClick = onShowInfo,
+                contentDescription = "查看旧版 Xposed 模块兼容说明",
             )
         }
     }

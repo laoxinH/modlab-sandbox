@@ -73,7 +73,7 @@ object ModLabStealthOptionSpecs {
         summary = "控制沙盒是否启用 Xposed 模块扩展能力。关闭后所有沙盒应用均不会加载任何 Xposed 模块。",
         recommendation = "推荐开启",
         impact = "修改后需重启沙盒应用生效；搭配「无模块时跳过 Xposed 加载」可在兼容与隐身之间取得平衡。",
-        technicalDetails = "基于 LSPlant ART Hook 与 libxposed API 102，提供模块异常隔离与作用域按需加载。",
+        technicalDetails = "基于 LSPlant ART Hook 与 libxposed API 101–102（内置隔离的旧版 API 82–93 兼容层），提供模块异常隔离与作用域按需加载。",
         recommendationTone = ModLabIconTone.PRIMARY,
     )
 
@@ -97,11 +97,23 @@ object ModLabStealthOptionSpecs {
 
     val moduleSameUidHosting = ModLabOptionInfoSpec(
         title = "沙盒同 UID 托管",
-        summary = "把该模块的管理界面也放进沙盒内运行，让模块和目标沙盒应用拥有相同的系统身份，解决部分模块提示未授权或同步失败的问题。",
+        summary = "把该模块的管理界面也放进沙盒内运行，让模块和目标沙盒应用拥有相同的系统身份，解决部分模块提示未授权、旧版模块读不到配置或同步失败的问题。",
         recommendation = "按需开启",
         impact = "开启后此模块在沙盒内的配置与本机桌面原版相互独立，请直接从模块卡片点击「管理页」修改配置；关闭后会自动清理沙盒副本并恢复本机直连。",
-        technicalDetails = "将模块以轻量非隐身配置宿主模式部署在同 UID 槽位，使跨进程 ContentProvider 与 Binder 调用通过 UID 校验。",
+        technicalDetails = "将模块以轻量非隐身配置宿主模式部署在同 UID 槽位，" +
+            "使跨进程 ContentProvider、Binder 与旧版 XSharedPreferences 读取均可直接命中同 UID 沙盒目录。",
         recommendationTone = ModLabIconTone.SECONDARY,
+    )
+
+    val moduleLegacyApiCompat = ModLabOptionInfoSpec(
+        title = "旧版 Xposed 模块兼容（API 82–93）",
+        summary = "该模块基于早期 Xposed 接口编写，现已通过隔离兼容层运行在沙盒的 LSPlant 引擎之上，未命中作用域时仍会保持零加载无痕迹。",
+        recommendation = "需手动勾选作用域",
+        impact = "旧版模块不包含自动推荐作用域，请先在「作用域」中手动勾选目标沙盒应用；" +
+            "若模块带有独立配置页，可按需开启「沙盒同 UID 托管」并从卡片进入「管理页」保存设置。",
+        technicalDetails = "兼容层解析 assets/xposed_init，桥接 de.robv.android.xposed.* 与 " +
+            "XSharedPreferences（XmlPullParser）；暂不支持全局 XResources 资源替换。",
+        recommendationTone = ModLabIconTone.TERTIARY,
     )
 
     val moduleSystemCapCompat = ModLabOptionInfoSpec(

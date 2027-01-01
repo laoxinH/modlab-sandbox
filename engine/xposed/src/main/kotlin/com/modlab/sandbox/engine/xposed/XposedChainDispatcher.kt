@@ -71,6 +71,7 @@ class XposedChainDispatcher(
             when (val result = backend.hook(target, slot, callback)) {
                 is AppResult.Success -> {
                     slot.backup = result.data
+                    backend.syncBackupMetadata(result.data, target)
                     slots[target] = slot
                     return slot
                 }

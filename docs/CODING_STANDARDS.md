@@ -30,6 +30,7 @@
 2. **Binder 代理拆分**：每个系统服务独占一个文件（如 `ActivityManagerProxy.kt`、`PackageManagerProxy.kt`），公共参数匹配逻辑沉淀在 `TypeBasedArgRewriter.kt`。
 3. **复杂转换抽纯函数**：Entity ↔ Domain ↔ UiModel 映射统一抽为独立 `Mapper.kt` 顶层扩展函数，便于单元测试。
 4. **长流程拆 UseCase**：超过 3 步协调的业务逻辑（如“解析 APK → 复制文件 → 写库 → 注册沙盒”）拆分为独立 `UseCase` 类。
+5. **旧版 Xposed Java 兼容层拆分**：`engine/xposed/src/main/java/` 下的旧版 API 82–93 兼容类（如 `XposedHelpers`）必须按职责拆分为包内私有协作小文件（反射查找、字段读写、方法调用、附加字段/资源辅助等），保持单个 Java 文件 ≤ 450 行、保留标准 Apache-2.0 License Header，且严禁破坏对外公开静态方法签名。
 
 ---
 

@@ -145,7 +145,7 @@ class ModLabXposedModuleController @Inject constructor(
                 val failure = failuresByPkg[existing.packageName] ?: ModuleDiscoveryFailure(
                     packageName = existing.packageName,
                     errorCode = XposedModuleMetadataParser.CODE_MISSING_MODULE_PROP,
-                    reason = "本机已安装该模块，但本次扫描未解析到有效 API 102 元数据；已保留启用状态与配置",
+                    reason = "本机已安装该模块，但本次扫描未解析到有效 Xposed（API 101–102 / 旧版 82–93）元数据；已保留启用状态与配置",
                     apkPath = existing.apkPath,
                 )
                 surfacedFailures[existing.packageName] = failure

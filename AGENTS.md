@@ -9,9 +9,11 @@
 1. **系统与 ABI 红线**：仅支持 **Android 15–17+**（`minSdk = 35`、`compileSdk = 37`、`targetSdk = 35`），仅支持 **`arm64-v8a`**。严禁引入 `Build.VERSION.SDK_INT < 35` 的分支或 `armeabi-v7a` 兼容代码。
 2. **16KB Page Size 红线**：所有 Native `.so` 必须启用 `-Wl,-z,max-page-size=16384` 与 `-fvisibility=hidden`，禁止引入未对齐的预编译二进制库；LSPlant 固定使用 16KB 对齐版本 `org.lsposed.lsplant:lsplant-standalone:6.4-afa9007`，且 C++ STL 统一使用 `c++_static`。
 3. **Hook 技术栈红线**：
-   - **ART Hook / Xposed 层**：统一基于 **LSPlant（`6.4-afa9007`）+ ShadowHook** + `.gnu_debugdata` MiniDebugInfo 符号索引 + **`libxposed API 102`（`102.0.0`）**（外加 `sdk:hook-dsl`），并内置 `hasMatchingModules` 纯 Kotlin 懒加载快速路径（当客体无命中模块且启用 `lazyLoadXposedRuntime` 时，完全跳过加载 `libmodlab_xposed.so` / `liblsplant.so` / `libshadowhook.so`，实现零 Hook 库内存痕迹）。
-     - **严禁引入旧版 Xposed API 82 (`de.robv.android.xposed.*`)、Pine 或 SandHook**；
-     - 开发 `engine:xposed` 与 `sdk:hook-dsl` 时，**必须严格遵循 `libxposed API 102` 的拦截器链（`Chain`）签名**（如 `Hooker.intercept(chain: Chain)` / `chain.proceed(...)`），**禁止误用 API 100 的旧式分离 `before`/`after` 接口签名**。
+   - **ART Hook / Xposed 层**：统一基于 **LSPlant（`6.4-afa9007`）+ ShadowHook** + `.gnu_debugdata` MiniDebugInfo 符号索引，以 **`libxposed API 101–102`（`102.0.0`）** 为一等公民与推荐开发标准（外加 `sdk:hook-dsl`），同时正式支持**受控、隔离的旧版 Xposed API 82–93 兼容层**（复用现有 LSPlant + `XposedChainDispatcher` + `XposedInternalBypass`）；并内置 `hasMatchingModules` 纯 Kotlin 懒加载快速路径（当客体无命中任何现代或旧版模块且启用 `lazyLoadXposedRuntime` 时，100% 跳过加载 `libmodlab_xposed.so` / `liblsplant.so` / `libshadowhook.so`，实现零 Hook 库内存痕迹）。
+     - **严禁引入 Pine 或 SandHook**；
+     - **严禁放宽不兼容的 `libxposed API 100`**（现代元数据解析必须坚守 `MIN_SUPPORTED_API = XposedInterface.API_101`）；
+     - 开发 `engine:xposed` 与 `sdk:hook-dsl` 时，**必须严格遵循 `libxposed API 102` 的拦截器链（`Chain`）签名**（如 `Hooker.intercept(chain: Chain)` / `chain.proceed(...)`），**禁止误用 API 100 的旧式分离 `before`/`after` 接口签名**；
+     - 旧版 Java 兼容桩类（`de.robv.android.xposed.*`、`android.content.res.XResources` / `XModuleResources` / `XResForwarder`、`android.app.AndroidAppHelper`、`external.org.apache.commons.lang3.*` 最小子集）必须严格隔离在 `engine/xposed/src/main/java/` 下、保留标准 Apache-2.0 License Header，并按职责模块化拆分（单文件 ≤ 450 行，严禁堆砌上千行单体 Java 文件），对外通过 `ModuleApiFilterClassLoader` 白名单暴露且不得污染宿主或现代 API 102 路径。
    - **Native IO 拦截**：统一通过 `engine/native-io/src/main/cpp/plt_hook_backend.h` 定义的 **`PltHookBackend`** 抽象接口访问。默认编译期后端为 **`MODLAB_PLT_BACKEND=LSPLT`**（`gradle.properties` 中 `modlab.pltBackend=LSPLT`）：纯 C++20 `ElfGotPatcher` + `ProcMapsProtector`（精确按 `/proc/self/maps` 原权限恢复 RELRO/可写段，避免 `rw-` 被误降为 `r--`）+ `DlopenPltMonitor`（仅监听 `libnativeloader.so` 与非系统/客体库的公开 C ABI `dlopen`/`android_dlopen_ext`/`__loader_*`，并使用 ARM64 `xpaclri` (`hint #7`) 剥离返回地址 PAC 位），**默认 APK 中彻底移除 `libbytehook.so`**；同时保留 `-Pmodlab.pltBackend=BYTEHOOK` 一键回退对比能力。**严禁在 POSIX IO 路径重定向规则、`/proc` 虚拟化与回调代码中直接 `#include <bytehook.h>` 或调用 ByteHook 宏**，也严禁手写 `ArtMethod` 偏移修改或引入预编译 Dobby 静态库。
    - **冲突 Native Hook 库防护**：
      - **严禁客体自带真实 `libshadowhook.so` / `libshadowhook_nothing.so`**：`NativeLibExtractor` 100% 禁止提取客体 APK 内自带的真实 `libshadowhook*.so`，且 `isSafeRealNativeLibDir` 拒绝复用含真实 `libshadowhook*.so` 的宿主机 `nativeLibraryDir`（防双份 ShadowHook 同进程改写 `linker64` 触发 `SIGTRAP`）。
@@ -20,7 +22,7 @@
    - **隐藏 API 绕过**：统一使用 **`AndroidHiddenApiBypass`**（`6.2`）+ 轻量 Kotlin 反射封装；**严禁引入 APT 反射代码生成器**。
 4. **Binder 回环与零框架 ART Hook / 零 `InMemoryDexClassLoader` 红线**：
    - 沙盒引擎自身统一采用 **`RegisterNatives(BinderProxy.transactNative)` + 系统 `IXxx$Stub` 本地回环反序列化**（含 23 个专属服务代理 + 动态 Stub 生成写入只读磁盘 DEX 并经标准 `PathClassLoader` 加载），**严禁修改 `ServiceManager.sCache`、`sServiceManager` 或各 Manager 挂载 JDK 动态代理**，**严禁用 LSPlant Hook 任何 Android 系统框架类**，**严禁使用 `InMemoryDexClassLoader`**。
-   - LSPlant + `libxposed API 102` 仅服务于用户启用的 Xposed 模块；无命中模块且启用 `lazyLoadXposedRuntime` 时严禁强拉 LSPlant；回环内部转发必须经过 `XposedInternalBypass` 防止模块递归。
+   - LSPlant + `libxposed API 101–102`（及受控旧版 API 82–93 兼容层）仅服务于用户启用的 Xposed 模块；无命中模块且启用 `lazyLoadXposedRuntime` 时严禁强拉 LSPlant；回环内部转发必须经过 `XposedInternalBypass` 防止现代或旧版模块递归。
    - 参数改写必须使用 `TypeBasedArgRewriter` 按**参数类型或语义特征**匹配，**严禁硬编码参数下标**（如 `args[2] = hostPkg`）。
    - 客体 `ContextImpl` 归属身份统一由 `GuestContextIdentityPatcher` 对齐宿主 `mOpPackageName`/`mAttributionSource`（保留 `mBasePackageName` 为客体包名），覆盖 `AudioTrack`/`AudioFlinger`/`ClipboardManager` 等原生与框架调用。
 5. **`seccomp` / `SIGSYS` 异步信号安全与栈预算红线**：
@@ -67,7 +69,7 @@
 | `engine/binder/` | `RegisterNatives(BinderProxy.transactNative)` + `IXxx$Stub` 本地回环引擎（只读磁盘 DEX + `PathClassLoader`）、23 个核心系统服务代理、`GenericPackageRewriteProxy`、`ActivityThreadHandlerProxy` 链式共存与 `StubService$P*` 消息隔离 | `core:common`, `core:error` |
 | `engine/native-io/` | C++20 + `PltHookBackend`（默认静态 `LSPLT` 零宿主 `libbytehook.so` / `-Pmodlab.pltBackend=BYTEHOOK` 回退）、`seccomp`/`SIGSYS` 低栈帧过滤、共享无锁 `(fd, kind, tid)` `proc_vfd_table`、零页洞 `/proc` 虚拟化、Native 崩溃信号落盘、隔离打包的 16KB 空壳 `assets/modlab_guest_shadowhook_shim.arm64.so` | `core:error` |
 | `engine/stealth/` | 纯 Kotlin/Android 可插拔隐蔽扩展（零 `.so`）：原包签名提取/缓存、`SigningInfo` 构建、`/proc` 过滤规则、`StealthVirtualCodePath.resolveVisiblePaths` 单一真源可见代码路径与可疑包过滤 | `core:model`, `core:error`, `core:common` |
-| `engine/xposed/` | C++20 + LSPlant (`6.4-afa9007`) + ShadowHook + `.gnu_debugdata` 解析 + `libxposed API 102` 运行时（按需懒加载 + `XposedInternalBypass` + `ModuleAwareXposedLogSink` 日志回流）与双来源加载器 | `core:model`, `core:error`, `core:common` |
+| `engine/xposed/` | C++20 + LSPlant (`6.4-afa9007`) + ShadowHook + `.gnu_debugdata` 解析 + `libxposed API 101–102` 主运行时 + 受控隔离的旧版 Xposed API 82–93 兼容层（按需懒加载 + `XposedInternalBypass` + `ModuleAwareXposedLogSink` 日志回流）与双来源加载器 | `core:model`, `core:error`, `core:common` |
 | `engine/sandbox/` | 16 槽多进程池 + 4 个真内核 `StubIsolatedService` 隔离槽位、`GuestHookLibShimDeployer` 按需空壳 Shim 部署、`HostModulePathReconciler` 路径实时对账、`GuestAbnormalExitRecorder` 精准死因归档、两段式预热与死槽重试、无损跨槽 `StubContentProvider`、离线真图标水合、`SandboxTaskWatcherService` + `SlotDeathMonitor` 与 6 步启动管线 | `engine:api`, `engine:binder`, `engine:native-io`, `engine:xposed`, `engine:stealth`, `core:common` |
 | `feature/apps/` | 沙盒应用与分身列表（离线真图标 + 角标、实时搜索、`ModLabSearchBar`）、宿主应用克隆选择器、SAF APK 导入、添加到桌面快捷方式、SAF 数据备份/恢复 | `core:designsystem`, `core:data`, `core:model`, `core:error`, `engine:api` |
 | `feature/modules/` | Xposed 模块列表（真实应用图标 + Shape-morphing 容器 + 实时搜索）、一键直达模块日志、按 `(packageName, userId)` 粒度可搜索作用域绑定（展示沙盒应用真图标） | 同上 |

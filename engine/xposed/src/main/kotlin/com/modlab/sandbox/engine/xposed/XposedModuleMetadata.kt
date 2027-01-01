@@ -17,6 +17,8 @@ data class XposedModuleMetadata(
     val entryClasses: List<String>,
     val defaultScopes: List<String>,
     val properties: Map<String, String> = emptyMap(),
+    /** True when parsed from legacy Xposed `assets/xposed_init` (API 82–93) instead of `META-INF/xposed`. */
+    val isLegacy: Boolean = false,
 )
 
 data class DiscoveredXposedModule(
@@ -26,8 +28,9 @@ data class DiscoveredXposedModule(
 )
 
 /**
- * Pure JVM parser for libxposed API 102 module metadata (`META-INF/xposed/module.prop`,
- * `java_init.list`, and `scope.list`). Decoupled from Android Framework classes for unit testing.
+ * Pure JVM parser for libxposed API 101–102 module metadata (`META-INF/xposed/module.prop`,
+ * `java_init.list`, and `scope.list`) and legacy Xposed API 82–93 modules (`assets/xposed_init`).
+ * Decoupled from Android Framework classes for unit testing.
  */
 class XposedModuleMetadataParser {
     fun parseApk(apkFile: File, packageNameHint: String = apkFile.name): AppResult<XposedModuleMetadata> {
@@ -43,7 +46,8 @@ class XposedModuleMetadataParser {
                 val propText = readZipEntryText(zip, ENTRY_MODULE_PROP)
                 val initText = readZipEntryText(zip, ENTRY_JAVA_INIT)
                 val scopeText = readZipEntryText(zip, ENTRY_SCOPE_LIST)
-                parseRawContent(propText, initText, scopeText, packageNameHint)
+                val legacyInitText = if (propText == null) readZipEntryText(zip, ENTRY_LEGACY_XPOSED_INIT) else null
+                parseRawContent(propText, initText, scopeText, packageNameHint, legacyInitText)
             }
         } catch (ex: IOException) {
             failure(
@@ -60,12 +64,27 @@ class XposedModuleMetadataParser {
         javaInitText: String?,
         scopeListText: String?,
         packageNameHint: String,
+        legacyXposedInitText: String? = null,
     ): AppResult<XposedModuleMetadata> {
         if (modulePropText == null) {
+            val legacyEntries = parseLineList(legacyXposedInitText)
+            if (legacyEntries.isNotEmpty()) {
+                return AppResult.Success(
+                    XposedModuleMetadata(
+                        minApiVersion = LEGACY_MIN_API_VERSION,
+                        targetApiVersion = LEGACY_API_VERSION,
+                        staticScope = false,
+                        entryClasses = legacyEntries,
+                        defaultScopes = emptyList(),
+                        properties = emptyMap(),
+                        isLegacy = true,
+                    ),
+                )
+            }
             return failure(
                 modulePackage = packageNameHint,
                 code = CODE_MISSING_MODULE_PROP,
-                message = "Missing $ENTRY_MODULE_PROP; legacy Xposed API 82 modules are not supported",
+                message = "Missing $ENTRY_MODULE_PROP and non-empty $ENTRY_LEGACY_XPOSED_INIT",
             )
         }
         val props = parseProperties(modulePropText)
@@ -172,6 +191,7 @@ class XposedModuleMetadataParser {
         const val CODE_UNSUPPORTED_API = "ENG_XP_UNSUPPORTED_API"
         const val CODE_MISSING_ENTRY_CLASS = "ENG_XP_MISSING_ENTRY_CLASS"
 
+        const val ENTRY_LEGACY_XPOSED_INIT = "assets/xposed_init"
         const val ENTRY_MODULE_PROP = "META-INF/xposed/module.prop"
         const val ENTRY_JAVA_INIT = "META-INF/xposed/java_init.list"
         const val ENTRY_SCOPE_LIST = "META-INF/xposed/scope.list"
@@ -184,5 +204,7 @@ class XposedModuleMetadataParser {
 
         const val MIN_SUPPORTED_API = XposedInterface.API_101
         const val MAX_SUPPORTED_API = XposedInterface.API_102
+        const val LEGACY_MIN_API_VERSION = XposedModule.LEGACY_MIN_API_VERSION
+        const val LEGACY_API_VERSION = XposedModule.LEGACY_MAX_API_VERSION
     }
 }

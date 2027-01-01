@@ -1,13 +1,12 @@
 package com.modlab.sandbox.core.common.reflection
 
-import org.lsposed.hiddenapibypass.HiddenApiBypass
 import java.lang.reflect.Constructor
 import java.lang.reflect.Field
 import java.lang.reflect.Method
 
 /**
- * Low-level reflection backend abstracting Android [HiddenApiBypass] from standard JVM reflection
- * so [HiddenApiReflector] remains 100% unit-testable on the JVM while using ART hidden-API bypass on Android 15+.
+ * Low-level reflection backend abstracting Android runtime reflection from standard JVM reflection
+ * so [HiddenApiReflector] remains 100% unit-testable on the JVM while running safely on Android 15–17+.
  */
 interface ReflectionAccessor {
     fun loadClass(className: String, classLoader: ClassLoader?): Class<*>
@@ -19,6 +18,19 @@ interface ReflectionAccessor {
     fun getDeclaredFields(clazz: Class<*>): List<Field>
 }
 
+/**
+ * Android runtime [ReflectionAccessor] backed exclusively by real ART reflection mirrors.
+ *
+ * IMPORTANT (Android 17 / API 37 native crash fix):
+ * Never traverse or merge synthetic member mirrors produced by `HiddenApiBypass.getDeclaredMethods` /
+ * `getInstanceFields` / `getStaticFields`. On Android 17+, those synthetic mirrors may carry a null
+ * `ArtField`/`ArtMethod` declaring class, causing a native SIGSEGV inside
+ * `art::ArtField::ResolveNameString` rather than a catchable Java exception.
+ *
+ * Runtime hidden-API access is already enabled via `HiddenApiBridge.exemptAll()` in `:p0..:p15`
+ * guest processes and via targeted `ISOLATED_HIDDEN_API_PREFIXES` exemptions in `:iso0..:iso3`
+ * isolated processes, so standard ART `declared*` lists are both complete and crash-free.
+ */
 object HiddenApiBypassAccessor : ReflectionAccessor {
     override fun loadClass(className: String, classLoader: ClassLoader?): Class<*> = if (classLoader != null) {
         Class.forName(className, false, classLoader)
@@ -26,44 +38,14 @@ object HiddenApiBypassAccessor : ReflectionAccessor {
         Class.forName(className)
     }
 
-    override fun getDeclaredMethods(clazz: Class<*>): List<Method> {
-        val nativeMethods = runCatching { clazz.declaredMethods.toList() }.getOrDefault(emptyList())
-        val bypassMethods = runCatching {
-            HiddenApiBypass.getDeclaredMethods(clazz).filterIsInstance<Method>()
-        }.getOrDefault(emptyList())
-        return mergeUnique(nativeMethods, bypassMethods) { "${it.name}:${it.parameterTypes.contentToString()}" }
-    }
+    override fun getDeclaredMethods(clazz: Class<*>): List<Method> =
+        runCatching { clazz.declaredMethods.toList() }.getOrDefault(emptyList())
 
-    override fun getDeclaredConstructors(clazz: Class<*>): List<Constructor<*>> {
-        val nativeCtors = runCatching { clazz.declaredConstructors.toList() }.getOrDefault(emptyList())
-        val bypassCtors = runCatching {
-            HiddenApiBypass.getDeclaredMethods(clazz).filterIsInstance<Constructor<*>>()
-        }.getOrDefault(emptyList())
-        return mergeUnique(nativeCtors, bypassCtors) { it.parameterTypes.contentToString() }
-    }
+    override fun getDeclaredConstructors(clazz: Class<*>): List<Constructor<*>> =
+        runCatching { clazz.declaredConstructors.toList() }.getOrDefault(emptyList())
 
-    override fun getDeclaredFields(clazz: Class<*>): List<Field> {
-        // Prefer real ART-initialized Fields once HiddenApiBypass.addHiddenApiExemptions("") is active;
-        // avoids synthetic Field metadata mismatches on Android 16/17+ (API 36-37).
-        val nativeFields = runCatching { clazz.declaredFields.toList() }.getOrDefault(emptyList())
-        val bypassFields = runCatching {
-            HiddenApiBypass.getInstanceFields(clazz) + HiddenApiBypass.getStaticFields(clazz)
-        }.getOrDefault(emptyList())
-        return mergeUnique(nativeFields, bypassFields) { it.name }
-    }
-
-    internal inline fun <T> mergeUnique(primary: List<T>, fallback: List<T>, keyOf: (T) -> String): List<T> {
-        if (fallback.isEmpty()) return primary
-        val seen = HashSet<String>(primary.size + fallback.size)
-        val merged = ArrayList<T>(primary.size + fallback.size)
-        for (item in primary) {
-            if (seen.add(keyOf(item))) merged.add(item)
-        }
-        for (item in fallback) {
-            if (seen.add(keyOf(item))) merged.add(item)
-        }
-        return merged
-    }
+    override fun getDeclaredFields(clazz: Class<*>): List<Field> =
+        runCatching { clazz.declaredFields.toList() }.getOrDefault(emptyList())
 }
 
 object JvmReflectionAccessor : ReflectionAccessor {

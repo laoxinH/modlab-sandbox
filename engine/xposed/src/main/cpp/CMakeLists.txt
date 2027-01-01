@@ -12,6 +12,7 @@ add_library(modlab_xposed SHARED
     elf_symbol_resolver.cpp
     lzma2_decoder.cpp
     shadowhook_adapter.cpp
+    xposed_backup_helpers.cpp
     xposed_bridge.cpp
     xz_minidebug_decoder.cpp
 )

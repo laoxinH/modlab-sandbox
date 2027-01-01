@@ -13,7 +13,39 @@ import java.nio.file.Path
 
 class DualSourceModuleLoaderTest {
     @Test
-    fun `discovers only valid API 102 host modules and skips regular or legacy apks`(@TempDir tempDir: Path) {
+    fun `discovers modern API 102 and legacy API 82-93 host modules and rejects API 100`(@TempDir tempDir: Path) {
+        val hostProvider = mockk<HostPackageProvider>()
+        every { hostProvider.listInstalledPackages() } returns AppResult.Success(buildMixedHostRecords(tempDir))
+
+        val report = assertInstanceOf(
+            AppResult.Success::class.java,
+            DualSourceModuleLoader(hostProvider).discoverHostModules(),
+        ).data as HostModuleDiscoveryReport
+
+        assertEquals(2, report.discovered.size)
+        assertEquals(
+            setOf("com.host.mod", "com.legacy.mod", "com.regular.app", "com.old.mod"),
+            report.installedHostPackages,
+        )
+        assertEquals(1, report.parseFailures.size)
+        assertEquals("com.old.mod", report.parseFailures.single().packageName)
+        assertEquals(XposedModuleMetadataParser.CODE_UNSUPPORTED_API, report.parseFailures.single().errorCode)
+
+        val modern = report.discovered.first { it.module.packageName == "com.host.mod" }
+        assertEquals("Host Mod", modern.module.name)
+        assertEquals(ModuleSource.HOST_INSTALLED, modern.module.source)
+        assertEquals(102, modern.module.apiVersion)
+        assertEquals(false, modern.metadata.isLegacy)
+
+        val legacy = report.discovered.first { it.module.packageName == "com.legacy.mod" }
+        assertEquals("Legacy Label", legacy.module.name)
+        assertEquals(ModuleSource.HOST_INSTALLED, legacy.module.source)
+        assertEquals(93, legacy.module.apiVersion)
+        assertEquals(true, legacy.module.isLegacyApi)
+        assertEquals(true, legacy.metadata.isLegacy)
+    }
+
+    private fun buildMixedHostRecords(tempDir: Path): List<InstalledPackageRecord> {
         val validApk = XposedModuleMetadataParserTest.writeZip(
             tempDir.resolve("host-valid.apk").toFile(),
             mapOf(
@@ -22,41 +54,27 @@ class DualSourceModuleLoaderTest {
                 XposedModuleMetadataParser.ENTRY_SCOPE_LIST to "com.guest.app",
             ),
         )
+        val legacyInitApk = XposedModuleMetadataParserTest.writeZip(
+            tempDir.resolve("host-legacy-82.apk").toFile(),
+            mapOf(XposedModuleMetadataParser.ENTRY_LEGACY_XPOSED_INIT to "com.legacy.mod.MainHook"),
+        )
         val regularApk = XposedModuleMetadataParserTest.writeZip(
             tempDir.resolve("regular.apk").toFile(),
             mapOf("AndroidManifest.xml" to "stub"),
         )
-        val legacyApk = XposedModuleMetadataParserTest.writeZip(
-            tempDir.resolve("legacy.apk").toFile(),
+        val api100Apk = XposedModuleMetadataParserTest.writeZip(
+            tempDir.resolve("api100.apk").toFile(),
             mapOf(
                 XposedModuleMetadataParser.ENTRY_MODULE_PROP to "minApiVersion=100",
                 XposedModuleMetadataParser.ENTRY_JAVA_INIT to "com.old.Entry",
             ),
         )
-
-        val hostProvider = mockk<HostPackageProvider>()
-        every { hostProvider.listInstalledPackages() } returns AppResult.Success(
-            listOf(
-                InstalledPackageRecord("com.host.mod", "Host Label", "1.2.0", validApk.absolutePath),
-                InstalledPackageRecord("com.regular.app", "Regular", "1.0.0", regularApk.absolutePath),
-                InstalledPackageRecord("com.old.mod", "Legacy", "0.9.0", legacyApk.absolutePath),
-            ),
+        return listOf(
+            InstalledPackageRecord("com.host.mod", "Host Label", "1.2.0", validApk.absolutePath),
+            InstalledPackageRecord("com.legacy.mod", "Legacy Label", "2.0.0", legacyInitApk.absolutePath),
+            InstalledPackageRecord("com.regular.app", "Regular", "1.0.0", regularApk.absolutePath),
+            InstalledPackageRecord("com.old.mod", "Unsupported 100", "0.9.0", api100Apk.absolutePath),
         )
-
-        val loader = DualSourceModuleLoader(hostProvider)
-        val result = loader.discoverHostModules()
-
-        val report = assertInstanceOf(AppResult.Success::class.java, result).data as HostModuleDiscoveryReport
-        assertEquals(1, report.discovered.size)
-        assertEquals(setOf("com.host.mod", "com.regular.app", "com.old.mod"), report.installedHostPackages)
-        assertEquals(1, report.parseFailures.size)
-        assertEquals("com.old.mod", report.parseFailures.single().packageName)
-        assertEquals(XposedModuleMetadataParser.CODE_UNSUPPORTED_API, report.parseFailures.single().errorCode)
-        val discovered = report.discovered.single()
-        assertEquals("com.host.mod", discovered.module.packageName)
-        assertEquals("Host Mod", discovered.module.name)
-        assertEquals(ModuleSource.HOST_INSTALLED, discovered.module.source)
-        assertEquals(102, discovered.module.apiVersion)
     }
 
     @Test
