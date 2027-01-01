@@ -58,6 +58,20 @@ final class XposedClassLookupHelper {
 
     static XC_MethodHook.Unhook findAndHookMethod(
             Class<?> clazz, String methodName, Object... parameterTypesAndCallback) {
+        return findAndHookMethodInternal(clazz, clazz.getClassLoader(), methodName, parameterTypesAndCallback);
+    }
+
+    static XC_MethodHook.Unhook findAndHookMethod(
+            String className, ClassLoader classLoader, String methodName,
+            Object... parameterTypesAndCallback) {
+        Class<?> clazz = findClass(className, classLoader);
+        ClassLoader paramLoader = classLoader != null ? classLoader : clazz.getClassLoader();
+        return findAndHookMethodInternal(clazz, paramLoader, methodName, parameterTypesAndCallback);
+    }
+
+    private static XC_MethodHook.Unhook findAndHookMethodInternal(
+            Class<?> clazz, ClassLoader paramClassLoader, String methodName,
+            Object... parameterTypesAndCallback) {
         if (parameterTypesAndCallback.length == 0
                 || !(parameterTypesAndCallback[parameterTypesAndCallback.length - 1]
                         instanceof XC_MethodHook)) {
@@ -66,14 +80,8 @@ final class XposedClassLookupHelper {
         XC_MethodHook callback =
                 (XC_MethodHook) parameterTypesAndCallback[parameterTypesAndCallback.length - 1];
         Method m = findMethodExact(
-                clazz, methodName, getParameterClasses(clazz.getClassLoader(), parameterTypesAndCallback));
+                clazz, methodName, getParameterClasses(paramClassLoader, parameterTypesAndCallback));
         return XposedBridge.hookMethod(m, callback);
-    }
-
-    static XC_MethodHook.Unhook findAndHookMethod(
-            String className, ClassLoader classLoader, String methodName,
-            Object... parameterTypesAndCallback) {
-        return findAndHookMethod(findClass(className, classLoader), methodName, parameterTypesAndCallback);
     }
 
     static Method findMethodExact(Class<?> clazz, String methodName, Object... parameterTypes) {
@@ -106,7 +114,8 @@ final class XposedClassLookupHelper {
 
     static Method findMethodExact(Class<?> clazz, String methodName, Class<?>... parameterTypes) {
         String display = clazz.getName() + '#' + methodName + getParametersString(parameterTypes) + "#exact";
-        String cacheKey = loaderKey(clazz) + ':' + display;
+        String cacheKey =
+                loaderKey(clazz) + ':' + clazz.getName() + '#' + methodName + getParameterCacheKey(parameterTypes) + "#exact";
         Optional<Method> cached = METHOD_CACHE.get(cacheKey);
         if (cached != null) {
             if (!cached.isPresent()) {
@@ -154,7 +163,8 @@ final class XposedClassLookupHelper {
 
     static Method findMethodBestMatch(Class<?> clazz, String methodName, Class<?>... parameterTypes) {
         String display = clazz.getName() + '#' + methodName + getParametersString(parameterTypes) + "#bestmatch";
-        String cacheKey = loaderKey(clazz) + ':' + display;
+        String cacheKey =
+                loaderKey(clazz) + ':' + clazz.getName() + '#' + methodName + getParameterCacheKey(parameterTypes) + "#bestmatch";
         Optional<Method> cached = METHOD_CACHE.get(cacheKey);
         if (cached != null) {
             if (!cached.isPresent()) {
@@ -334,7 +344,28 @@ final class XposedClassLookupHelper {
             if (i > 0) {
                 sb.append(',');
             }
-            sb.append(clazzes[i] != null ? clazzes[i].getCanonicalName() : "null");
+            if (clazzes[i] == null) {
+                sb.append("null");
+            } else {
+                String canonical = clazzes[i].getCanonicalName();
+                sb.append(canonical != null ? canonical : clazzes[i].getName());
+            }
+        }
+        sb.append(')');
+        return sb.toString();
+    }
+
+    static String getParameterCacheKey(Class<?>... clazzes) {
+        StringBuilder sb = new StringBuilder("(");
+        for (int i = 0; i < clazzes.length; i++) {
+            if (i > 0) {
+                sb.append(',');
+            }
+            if (clazzes[i] == null) {
+                sb.append("<null>");
+            } else {
+                sb.append(loaderKey(clazzes[i])).append(':').append(clazzes[i].getName());
+            }
         }
         sb.append(')');
         return sb.toString();

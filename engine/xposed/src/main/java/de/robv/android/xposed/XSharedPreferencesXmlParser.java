@@ -56,7 +56,7 @@ final class XSharedPreferencesXmlParser {
         parser.setInput(input, StandardCharsets.UTF_8.name());
         int eventType = parser.getEventType();
         while (eventType != XmlPullParser.END_DOCUMENT) {
-            if (eventType == XmlPullParser.START_TAG) {
+            if (eventType == XmlPullParser.START_TAG && parser.getDepth() == 2) {
                 String tag = parser.getName();
                 if (!"map".equals(tag)) {
                     readEntryFromPullParser(parser, tag, result);

@@ -72,8 +72,19 @@ public class XSharedPreferences implements SharedPreferences {
         return mFile;
     }
 
-    public boolean makeWorldReadable() {
-        return false;
+    public synchronized boolean makeWorldReadable() {
+        File target = resolveCurrentFile();
+        if (target == null || !target.isFile()) {
+            return false;
+        }
+        if (target.canRead()) {
+            return true;
+        }
+        try {
+            return target.setReadable(true, false) && target.canRead();
+        } catch (Throwable ignored) {
+            return false;
+        }
     }
 
     public synchronized boolean hasFileChanged() {
@@ -101,7 +112,7 @@ public class XSharedPreferences implements SharedPreferences {
 
     private File resolveCurrentFile() {
         if (mExplicitFile != null) {
-            return mExplicitFile;
+            return LegacyXposedRuntime.INSTANCE.resolveExplicitSharedPrefsFile(mExplicitFile);
         }
         return LegacyXposedRuntime.INSTANCE.resolveSharedPrefsFile(mPackageName, mPrefFileName);
     }
@@ -126,9 +137,9 @@ public class XSharedPreferences implements SharedPreferences {
             mFileLoaded = true;
         } catch (Throwable ignored) {
             mMap = new HashMap<>();
-            mLastModified = modified;
-            mFileSize = size;
-            mFileLoaded = true;
+            mLastModified = -1L;
+            mFileSize = -1L;
+            mFileLoaded = false;
         }
     }
 

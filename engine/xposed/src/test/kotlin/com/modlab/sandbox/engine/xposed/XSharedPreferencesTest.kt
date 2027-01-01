@@ -44,25 +44,30 @@ class XSharedPreferencesTest {
         LegacyXposedRuntime.detachAll()
     }
 
+    private fun samplePrefsXml(): String = """
+        <?xml version='1.0' encoding='utf-8' standalone='yes' ?>
+        <map>
+            <string name="greeting">hello &amp; world</string>
+            <string name="empty_str" />
+            <int name="count" value="42" />
+            <long name="ts" value="9876543210123" />
+            <float name="ratio" value="3.25" />
+            <boolean name="enabled" value="true" />
+            <set name="tags">
+                <string>alpha</string>
+                <string>beta</string>
+            </set>
+            <extra name="ignored_nested">
+                <string name="nested_leak">must_not_appear</string>
+            </extra>
+            <int name="bad_int" value="not_numeric" />
+            <null name="removed" />
+        </map>
+    """.trimIndent()
+
     @Test
     fun `parses all SharedPreferences XML types via XmlPullParser and XSharedPreferences`(@TempDir tempDir: Path) {
-        val xml = """
-            <?xml version='1.0' encoding='utf-8' standalone='yes' ?>
-            <map>
-                <string name="greeting">hello &amp; world</string>
-                <string name="empty_str" />
-                <int name="count" value="42" />
-                <long name="ts" value="9876543210123" />
-                <float name="ratio" value="3.25" />
-                <boolean name="enabled" value="true" />
-                <set name="tags">
-                    <string>alpha</string>
-                    <string>beta</string>
-                </set>
-                <int name="bad_int" value="not_numeric" />
-                <null name="removed" />
-            </map>
-        """.trimIndent()
+        val xml = samplePrefsXml()
 
         // 1. Directly exercise the Android XmlPullParser state machine using a JDK StAX adapter.
         val parseMethod = Class.forName("de.robv.android.xposed.XSharedPreferencesXmlParser")
@@ -83,6 +88,7 @@ class XSharedPreferencesTest {
         assertEquals(true, pullMap["enabled"])
         assertEquals(setOf("alpha", "beta"), pullMap["tags"])
         assertFalse(pullMap.containsKey("bad_int"))
+        assertFalse(pullMap.containsKey("nested_leak"))
 
         // 2. Exercise public XSharedPreferences implementing android.content.SharedPreferences.
         val prefFile = tempDir.resolve("prefs.xml").toFile().apply { writeText(xml) }
@@ -139,10 +145,19 @@ class XSharedPreferencesTest {
         // Even when guest runs in clone userId=2, SANDBOX_SAME_UID module prefs under user 0 are resolved.
         val prefs = XSharedPreferences("com.legacy.cfg")
         assertEquals(modulePrefs, prefs.file)
+        assertTrue(prefs.makeWorldReadable())
         assertTrue(prefs.getBoolean("ad_block", false))
+
+        // Explicit /data/data/<pkg>/shared_prefs/<name>.xml File also resolves to SANDBOX_SAME_UID copy.
+        val explicitAndroidPath = File("/data/data/com.legacy.cfg/shared_prefs/com.legacy.cfg_preferences.xml")
+        val explicitPrefs = XSharedPreferences(explicitAndroidPath)
+        assertEquals(modulePrefs, explicitPrefs.file)
+        assertTrue(explicitPrefs.makeWorldReadable())
+        assertTrue(explicitPrefs.getBoolean("ad_block", false))
 
         // Missing or malformed XML safely returns default values without throwing.
         val missingPrefs = XSharedPreferences(tempDir.resolve("does_not_exist.xml").toFile())
+        assertFalse(missingPrefs.makeWorldReadable())
         assertEquals("default", missingPrefs.getString("any", "default"))
         assertEquals(123, missingPrefs.getInt("any", 123))
 
@@ -150,6 +165,11 @@ class XSharedPreferencesTest {
         val corruptPrefs = XSharedPreferences(corruptFile)
         assertEquals("safe", corruptPrefs.getString("any", "safe"))
         assertTrue(corruptPrefs.all.isEmpty())
+        // Once rewritten with valid XML, reload() recovers without requiring a timestamp bump.
+        corruptFile.writeText("""<map><string name="any">recovered</string></map>""")
+        assertTrue(corruptPrefs.hasFileChanged())
+        corruptPrefs.reload()
+        assertEquals("recovered", corruptPrefs.getString("any", "safe"))
 
         @Suppress("DEPRECATION")
         val helperPrefs = AndroidAppHelper.getDefaultSharedPreferencesForPackage("com.legacy.cfg")

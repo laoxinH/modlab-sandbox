@@ -16,25 +16,22 @@
  */
 package external.org.apache.commons.lang3.reflect;
 
-import java.util.HashMap;
-import java.util.Map;
+import external.org.apache.commons.lang3.ClassUtils;
 
 /**
  * Minimal subset of Apache Commons Lang {@code MemberUtils} required by legacy
  * {@code de.robv.android.xposed.XposedHelpers}.
  */
 public final class MemberUtils {
-    private static final Map<Class<?>, Integer> PRIMITIVE_DISTANCE = new HashMap<>();
-
-    static {
-        PRIMITIVE_DISTANCE.put(Byte.TYPE, 1);
-        PRIMITIVE_DISTANCE.put(Short.TYPE, 2);
-        PRIMITIVE_DISTANCE.put(Character.TYPE, 2);
-        PRIMITIVE_DISTANCE.put(Integer.TYPE, 3);
-        PRIMITIVE_DISTANCE.put(Long.TYPE, 4);
-        PRIMITIVE_DISTANCE.put(Float.TYPE, 5);
-        PRIMITIVE_DISTANCE.put(Double.TYPE, 6);
-    }
+    private static final Class<?>[] ORDERED_PRIMITIVE_TYPES = {
+        Byte.TYPE,
+        Short.TYPE,
+        Character.TYPE,
+        Integer.TYPE,
+        Long.TYPE,
+        Float.TYPE,
+        Double.TYPE,
+    };
 
     private MemberUtils() {}
 
@@ -45,7 +42,7 @@ public final class MemberUtils {
     }
 
     private static float getTotalTransformationCost(Class<?>[] srcArgs, Class<?>[] destArgs) {
-        float total = 0f;
+        float total = 0.0f;
         for (int i = 0; i < srcArgs.length; i++) {
             total += getObjectTransformationCost(srcArgs[i], destArgs[i]);
         }
@@ -54,40 +51,46 @@ public final class MemberUtils {
 
     private static float getObjectTransformationCost(Class<?> srcClass, Class<?> destClass) {
         if (destClass.isPrimitive()) {
-            if (srcClass == destClass) {
-                return 0f;
-            }
-            Integer destRank = PRIMITIVE_DISTANCE.get(destClass);
-            if (destRank != null && srcClass != null && srcClass.isPrimitive()) {
-                Integer srcRank = PRIMITIVE_DISTANCE.get(srcClass);
-                if (srcRank != null) {
-                    return Math.max(0, destRank - srcRank) * 0.1f;
-                }
-            }
-            return 1f;
+            return getPrimitivePromotionCost(srcClass, destClass);
         }
+        float cost = 0.0f;
+        Class<?> curr = srcClass;
+        if (curr != null && curr.isPrimitive()) {
+            curr = ClassUtils.primitiveToWrapper(curr);
+            cost += 0.5f;
+        }
+        while (curr != null && !destClass.equals(curr)) {
+            if (destClass.isInterface() && ClassUtils.isAssignable(curr, destClass, true)) {
+                cost += 0.25f;
+                break;
+            }
+            cost += 1.0f;
+            curr = curr.getSuperclass();
+        }
+        if (curr == null) {
+            cost += 1.5f;
+        }
+        return cost;
+    }
+
+    private static float getPrimitivePromotionCost(Class<?> srcClass, Class<?> destClass) {
         if (srcClass == null) {
-            return 1f;
+            return 1.5f;
         }
-        if (destClass.isAssignableFrom(srcClass)) {
-            if (destClass == srcClass) {
-                return 0f;
-            }
-            if (destClass == Object.class) {
-                return 0.5f;
-            }
-            float steps = 0f;
-            Class<?> curr = srcClass;
-            while (curr != null && destClass != curr) {
-                steps += 0.1f;
-                curr = curr.getSuperclass();
-                if (curr == null) {
-                    steps += 0.1f;
-                    break;
+        float cost = 0.0f;
+        Class<?> cls = srcClass;
+        if (!cls.isPrimitive()) {
+            cost += 0.1f;
+            cls = ClassUtils.wrapperToPrimitive(cls);
+        }
+        for (int i = 0; cls != destClass && i < ORDERED_PRIMITIVE_TYPES.length; i++) {
+            if (cls == ORDERED_PRIMITIVE_TYPES[i]) {
+                cost += 0.1f;
+                if (i < ORDERED_PRIMITIVE_TYPES.length - 1) {
+                    cls = ORDERED_PRIMITIVE_TYPES[i + 1];
                 }
             }
-            return steps;
         }
-        return 2f;
+        return cost;
     }
 }

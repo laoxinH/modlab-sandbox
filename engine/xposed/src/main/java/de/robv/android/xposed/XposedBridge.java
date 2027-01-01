@@ -73,7 +73,7 @@ public final class XposedBridge {
     private XposedBridge() {}
 
     public static int getXposedVersion() {
-        return 102;
+        return XPOSED_BRIDGE_VERSION;
     }
 
     public static int getSdkVersion() {

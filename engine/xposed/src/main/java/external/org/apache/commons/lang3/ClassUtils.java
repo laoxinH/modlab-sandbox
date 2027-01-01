@@ -55,16 +55,41 @@ public final class ClassUtils {
         if (className == null) {
             throw new ClassNotFoundException("className must not be null");
         }
+        String trimmed = className.trim();
         try {
-            if (className.endsWith("[]")) {
-                return resolveArrayClass(classLoader, className, initialize);
+            if (trimmed.endsWith("[]")) {
+                return resolveArrayClass(classLoader, trimmed, initialize);
             }
-            Class<?> prim = primitiveClass(className);
-            return prim != null ? prim : Class.forName(className, initialize, classLoader);
+            Class<?> prim = primitiveClass(trimmed);
+            if (prim != null) {
+                return prim;
+            }
+            return loadClassWithInnerFallback(classLoader, trimmed, initialize);
         } catch (ClassNotFoundException e) {
             throw e;
         } catch (Throwable t) {
             throw new ClassNotFoundException(className, t);
+        }
+    }
+
+    private static Class<?> loadClassWithInnerFallback(
+            ClassLoader classLoader, String className, boolean initialize)
+            throws ClassNotFoundException {
+        try {
+            return Class.forName(className, initialize, classLoader);
+        } catch (ClassNotFoundException initial) {
+            int lastDotIndex = className.lastIndexOf('.');
+            if (lastDotIndex != -1) {
+                String innerCandidate = className.substring(0, lastDotIndex)
+                        + '$'
+                        + className.substring(lastDotIndex + 1);
+                try {
+                    return loadClassWithInnerFallback(classLoader, innerCandidate, initialize);
+                } catch (ClassNotFoundException ignored) {
+                    // Rethrow the original ClassNotFoundException with the caller's class name.
+                }
+            }
+            throw initial;
         }
     }
 
@@ -74,11 +99,11 @@ public final class ClassUtils {
         String base = className;
         while (base.endsWith("[]")) {
             dims++;
-            base = base.substring(0, base.length() - 2);
+            base = base.substring(0, base.length() - 2).trim();
         }
         Class<?> component = primitiveClass(base);
         if (component == null) {
-            component = Class.forName(base, initialize, classLoader);
+            component = loadClassWithInnerFallback(classLoader, base, initialize);
         }
         for (int i = 0; i < dims; i++) {
             component = Array.newInstance(component, 0).getClass();
@@ -86,11 +111,24 @@ public final class ClassUtils {
         return component;
     }
 
+    public static Class<?> primitiveToWrapper(Class<?> cls) {
+        if (cls != null && cls.isPrimitive()) {
+            return PRIMITIVE_WRAPPER_MAP.get(cls);
+        }
+        return cls;
+    }
+
+    public static Class<?> wrapperToPrimitive(Class<?> cls) {
+        return WRAPPER_PRIMITIVE_MAP.get(cls);
+    }
+
     public static boolean isAssignable(Class<?>[] classArray, Class<?>[] toClassArray, boolean autoboxing) {
-        if (classArray == null || toClassArray == null || classArray.length != toClassArray.length) {
+        int leftLen = classArray == null ? 0 : classArray.length;
+        int rightLen = toClassArray == null ? 0 : toClassArray.length;
+        if (leftLen != rightLen) {
             return false;
         }
-        for (int i = 0; i < classArray.length; i++) {
+        for (int i = 0; i < leftLen; i++) {
             if (!isAssignable(classArray[i], toClassArray[i], autoboxing)) {
                 return false;
             }

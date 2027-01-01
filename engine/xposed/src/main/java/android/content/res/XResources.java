@@ -16,21 +16,66 @@
  */
 package android.content.res;
 
+import android.util.DisplayMetrics;
+
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import de.robv.android.xposed.XposedBridge;
 
 /**
- * Lightweight stub of the legacy Xposed {@code XResources} API.
+ * Lightweight stub of the legacy Xposed {@code XResources} API extending {@link Resources}.
  *
  * <p>ModLab Sandbox intentionally limits legacy API 82-93 compatibility to ART method and
- * constructor hooks ({@code XposedBridge.disableResources == true}). Global and per-package
- * resource replacement APIs are provided solely as safe no-op stubs so modules referencing
- * {@code XResources} load cleanly without {@link ClassNotFoundException} or
+ * constructor hooks ({@code XposedBridge.disableResources == true}). Extending {@link Resources}
+ * preserves bytecode type compatibility with modules compiled against {@code api-82.jar}, while
+ * global and per-package resource replacement APIs remain safe no-op stubs so modules referencing
+ * {@code XResources} load cleanly without {@link ClassNotFoundException}, {@link VerifyError}, or
  * {@link NoSuchMethodError}.
  */
-public class XResources {
+@SuppressWarnings("deprecation")
+public class XResources extends Resources {
     private static final AtomicBoolean LOGGED_UNSUPPORTED = new AtomicBoolean(false);
+    private final String mPackageName;
+
+    public XResources() {
+        this(null);
+    }
+
+    public XResources(String packageName) {
+        super(resolveSystemAssets(), resolveSystemMetrics(), resolveSystemConfiguration());
+        this.mPackageName = packageName;
+    }
+
+    public String getPackageName() {
+        return mPackageName;
+    }
+
+    private static AssetManager resolveSystemAssets() {
+        try {
+            Resources system = Resources.getSystem();
+            return system != null ? system.getAssets() : null;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static DisplayMetrics resolveSystemMetrics() {
+        try {
+            Resources system = Resources.getSystem();
+            return system != null ? system.getDisplayMetrics() : null;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static Configuration resolveSystemConfiguration() {
+        try {
+            Resources system = Resources.getSystem();
+            return system != null ? system.getConfiguration() : null;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
 
     public static class ResourceNames {
         public final int id;

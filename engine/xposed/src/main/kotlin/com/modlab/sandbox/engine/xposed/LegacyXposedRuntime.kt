@@ -52,6 +52,8 @@ internal class LegacyCallbackRegistry {
         val removedResources = resourceByModule.remove(modulePkg).orEmpty()
         return removedLoadPkg to removedResources
     }
+
+    fun allModulePackages(): Set<String> = loadPackageByModule.keys.toSet() + resourceByModule.keys.toSet()
 }
 
 /**
@@ -79,7 +81,11 @@ object LegacyXposedRuntime {
     private val moduleHooks = ConcurrentHashMap<String, CopyOnWriteArrayList<XposedInterface.HookHandle>>()
     internal val callbackRegistry = LegacyCallbackRegistry()
 
-    private data class HookRecord(val callback: XC_MethodHook, val handle: XposedInterface.HookHandle)
+    private data class HookRecord(
+        val modulePkg: String,
+        val callback: XC_MethodHook,
+        val handle: XposedInterface.HookHandle,
+    )
 
     fun bind(
         dispatcher: XposedChainDispatcher,
@@ -106,6 +112,8 @@ object LegacyXposedRuntime {
     }
 
     fun currentModulePackage(): String = currentModule.get() ?: DEFAULT_MODULE_PACKAGE
+
+    internal fun trackedHookHandleCount(modulePkg: String): Int = moduleHooks[modulePkg]?.size ?: 0
 
     fun log(message: String?) {
         logSinkRef.log(currentModulePackage(), Log.INFO, "Xposed", message ?: "null", null)
@@ -141,6 +149,13 @@ object LegacyXposedRuntime {
         for (record in targets) {
             runCatching { record.handle.unhook() }
             records.remove(record)
+            moduleHooks[record.modulePkg]?.let { handles ->
+                handles.removeIf { it === record.handle }
+                if (handles.isEmpty()) moduleHooks.remove(record.modulePkg, handles)
+            }
+        }
+        if (records.isEmpty()) {
+            registeredHooks.remove(member, records)
         }
     }
 
@@ -181,6 +196,20 @@ object LegacyXposedRuntime {
         return readable ?: resolvePreferredFallbackFile(safePkg, safePref)
     }
 
+    /**
+     * Resolves an explicit [File] passed to `XSharedPreferences(File)`. If it is already readable,
+     * returns it directly; otherwise, if it targets a standard Android `/data/.../shared_prefs/`
+     * location, falls back to the sandbox `SANDBOX_SAME_UID` path when available.
+     */
+    fun resolveExplicitSharedPrefsFile(explicitFile: File?): File? {
+        if (explicitFile == null || (explicitFile.isFile && explicitFile.canRead())) {
+            return explicitFile
+        }
+        val match = ANDROID_PREFS_PATH_REGEX.matchEntire(explicitFile.path.replace('\\', '/')) ?: return explicitFile
+        val resolved = resolveSharedPrefsFile(match.groupValues[1], match.groupValues[2])
+        return if (resolved.isFile && resolved.canRead()) resolved else explicitFile
+    }
+
     fun detachModule(modulePkg: String) {
         val handles = moduleHooks.remove(modulePkg).orEmpty()
         for (handle in handles) {
@@ -197,7 +226,7 @@ object LegacyXposedRuntime {
     }
 
     fun detachAll() {
-        val allModules = (moduleHooks.keys + DEFAULT_MODULE_PACKAGE).distinct()
+        val allModules = (moduleHooks.keys + callbackRegistry.allModulePackages() + DEFAULT_MODULE_PACKAGE).distinct()
         allModules.forEach { detachModule(it) }
         activeSandboxRoot = ""
         activeUserId = VirtualApp.DEFAULT_USER_ID
@@ -219,7 +248,9 @@ object LegacyXposedRuntime {
         )
         return try {
             val handle = dispatcher.registerHook(executable, spec, hooker)
-            registeredHooks.computeIfAbsent(executable) { CopyOnWriteArrayList() }.add(HookRecord(callback, handle))
+            registeredHooks
+                .computeIfAbsent(executable) { CopyOnWriteArrayList() }
+                .add(HookRecord(modulePkg, callback, handle))
             moduleHooks.computeIfAbsent(modulePkg) { CopyOnWriteArrayList() }.add(handle)
             true
         } catch (t: Throwable) {
@@ -254,13 +285,23 @@ object LegacyXposedRuntime {
     private fun resolvePreferredFallbackFile(packageName: String, prefFileName: String): File {
         val root = activeSandboxRoot.trimEnd('/', '\\')
         if (root.isNotEmpty() && packageName.isNotEmpty() && prefFileName.isNotEmpty()) {
-            val sandboxDataDir = File("$root/users/${VirtualApp.DEFAULT_USER_ID}/data/$packageName")
-            if (sandboxDataDir.isDirectory) {
-                return File(sandboxDataDir, "shared_prefs/$prefFileName.xml")
+            val userIds = if (activeUserId != VirtualApp.DEFAULT_USER_ID) {
+                listOf(activeUserId, VirtualApp.DEFAULT_USER_ID)
+            } else {
+                listOf(VirtualApp.DEFAULT_USER_ID)
+            }
+            for (uid in userIds) {
+                val sandboxDataDir = File("$root/users/$uid/data/$packageName")
+                if (sandboxDataDir.isDirectory) {
+                    return File(sandboxDataDir, "shared_prefs/$prefFileName.xml")
+                }
             }
         }
         return File("/data/data/$packageName/shared_prefs/$prefFileName.xml")
     }
+
+    private val ANDROID_PREFS_PATH_REGEX =
+        Regex("""^/data/(?:data|user/\d+|user_de/\d+)/([^/]+)/shared_prefs/(.+)\.xml$""")
 
     private class LegacyHooker(
         private val target: Executable,

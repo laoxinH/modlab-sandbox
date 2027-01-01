@@ -251,15 +251,19 @@ class XposedRuntimeEngine(
         else -> loadModernModule(candidate, request, dispatchPackageReady)
     }
 
-    private fun loadLegacyModule(candidate: DiscoveredXposedModule, request: GuestModuleLoadRequest): AppResult<Unit> =
-        when (val loaded = legacyModuleLoader.load(candidate, request)) {
+    private fun loadLegacyModule(candidate: DiscoveredXposedModule, request: GuestModuleLoadRequest): AppResult<Unit> {
+        // Detach any prior session for this package BEFORE loading so its hooks/callbacks are not
+        // mixed with (or wiped out after) the freshly registered session.
+        legacyModules.remove(candidate.module.packageName)?.detach()
+        return when (val loaded = legacyModuleLoader.load(candidate, request)) {
             is AppResult.Failure -> loaded
 
             is AppResult.Success -> {
-                legacyModules.put(candidate.module.packageName, loaded.data)?.detach()
+                legacyModules[candidate.module.packageName] = loaded.data
                 AppResult.Success(Unit)
             }
         }
+    }
 
     @Suppress("TooGenericExceptionCaught")
     private fun loadModernModule(

@@ -148,7 +148,7 @@ internal class LegacyXposedModuleLoader(
             XposedBridge.CopyOnWriteSortedSet(),
         ).apply {
             packageName = request.targetPackageName
-            res = XResources()
+            res = XResources(request.targetPackageName)
         }
         entryHooks.forEach { hook ->
             runCatching { hook.handleInitPackageResources(param) }

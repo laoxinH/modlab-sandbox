@@ -64,7 +64,10 @@ final class XposedConstructorLookupHelper {
     static Constructor<?> findConstructorExact(Class<?> clazz, Class<?>... parameterTypes) {
         String display =
                 clazz.getName() + XposedClassLookupHelper.getParametersString(parameterTypes) + "#exact";
-        String cacheKey = XposedClassLookupHelper.loaderKey(clazz) + ':' + display;
+        String cacheKey = XposedClassLookupHelper.loaderKey(clazz)
+                + ':' + clazz.getName()
+                + XposedClassLookupHelper.getParameterCacheKey(parameterTypes)
+                + "#exact";
         Optional<Constructor<?>> cached = CONSTRUCTOR_CACHE.get(cacheKey);
         if (cached != null) {
             if (!cached.isPresent()) {
@@ -85,6 +88,18 @@ final class XposedConstructorLookupHelper {
 
     static XC_MethodHook.Unhook findAndHookConstructor(
             Class<?> clazz, Object... parameterTypesAndCallback) {
+        return findAndHookConstructorInternal(clazz, clazz.getClassLoader(), parameterTypesAndCallback);
+    }
+
+    static XC_MethodHook.Unhook findAndHookConstructor(
+            String className, ClassLoader classLoader, Object... parameterTypesAndCallback) {
+        Class<?> clazz = XposedClassLookupHelper.findClass(className, classLoader);
+        ClassLoader paramLoader = classLoader != null ? classLoader : clazz.getClassLoader();
+        return findAndHookConstructorInternal(clazz, paramLoader, parameterTypesAndCallback);
+    }
+
+    private static XC_MethodHook.Unhook findAndHookConstructorInternal(
+            Class<?> clazz, ClassLoader paramClassLoader, Object... parameterTypesAndCallback) {
         if (parameterTypesAndCallback.length == 0
                 || !(parameterTypesAndCallback[parameterTypesAndCallback.length - 1]
                         instanceof XC_MethodHook)) {
@@ -94,20 +109,17 @@ final class XposedConstructorLookupHelper {
                 (XC_MethodHook) parameterTypesAndCallback[parameterTypesAndCallback.length - 1];
         Constructor<?> ctor = findConstructorExact(
                 clazz,
-                XposedClassLookupHelper.getParameterClasses(clazz.getClassLoader(), parameterTypesAndCallback));
+                XposedClassLookupHelper.getParameterClasses(paramClassLoader, parameterTypesAndCallback));
         return XposedBridge.hookMethod(ctor, callback);
-    }
-
-    static XC_MethodHook.Unhook findAndHookConstructor(
-            String className, ClassLoader classLoader, Object... parameterTypesAndCallback) {
-        return findAndHookConstructor(
-                XposedClassLookupHelper.findClass(className, classLoader), parameterTypesAndCallback);
     }
 
     static Constructor<?> findConstructorBestMatch(Class<?> clazz, Class<?>... parameterTypes) {
         String display =
                 clazz.getName() + XposedClassLookupHelper.getParametersString(parameterTypes) + "#bestmatch";
-        String cacheKey = XposedClassLookupHelper.loaderKey(clazz) + ':' + display;
+        String cacheKey = XposedClassLookupHelper.loaderKey(clazz)
+                + ':' + clazz.getName()
+                + XposedClassLookupHelper.getParameterCacheKey(parameterTypes)
+                + "#bestmatch";
         Optional<Constructor<?>> cached = CONSTRUCTOR_CACHE.get(cacheKey);
         if (cached != null) {
             if (!cached.isPresent()) {
