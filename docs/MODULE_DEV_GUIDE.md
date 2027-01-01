@@ -9,7 +9,12 @@
 
 ## 1. 协议与依赖基线
 
-ModLab Sandbox 原生支持 **`libxposed API 102`** 与 **`libxposed-service` (`IXposedService` API 102)**，不支持历史 Xposed API 82。
+ModLab Sandbox 以 **`libxposed API 101–102`** 与 **`libxposed-service` (`IXposedService` API 102)** 作为一等公民与新模块强烈推荐标准（不兼容二进制接口不同的 `libxposed API 100`）。
+
+> **旧版 Xposed API 82–93 兼容说明**：对于历史上基于 `assets/xposed_init` 与 `de.robv.android.xposed.*` 编写的存量旧版模块，ModLab 提供受控、隔离的兼容层（复用同一 LSPlant + `XposedChainDispatcher` 与零模块懒加载机制）：
+> - 模块页将其标记为「旧版 API 82–93」，由于旧版模块不携带 `META-INF/xposed/scope.list`，需在模块「作用域」中手动勾选目标沙盒应用；
+> - 若旧版模块包含配置管理页并通过 `XSharedPreferences` 读取配置，可在模块「兼容」面板按需开启「沙盒同 UID 托管」，从模块卡片点击「管理页」保存设置后即可被沙盒目标应用直接读取；
+> - `android.content.res.XResources` 仅提供轻量占位桩以防类加载崩溃，不提供全局资源替换能力；新开发模块请始终选用下方 `libxposed API 102`。
 
 在模块的 `build.gradle.kts` 中引入依赖（支持本地 `./gradlew :sdk:hook-dsl:publishToMavenLocal` 或 JitPack）：
 

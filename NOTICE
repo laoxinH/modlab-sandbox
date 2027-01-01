@@ -34,10 +34,25 @@ This product includes or dynamically links the following third-party open-source
    - License: MIT License
    - Upstream: https://github.com/hexhacking/xDL
 
-7. AndroidX, Jetpack Compose, Material 3, Hilt, Room, DataStore, Kotlin & Kotlinx
+7. XposedBridge API (82–93) Compatibility Layer (`de.robv.android.xposed.*`, `android.content.res.XResources`, `android.content.res.XModuleResources`, `android.app.AndroidAppHelper`)
+   - License: Apache License 2.0
+   - Copyright: Xposed Framework Contributors (rovo89 et al.)
+   - Upstream: https://github.com/rovo89/XposedBridge
+   - Note: ModLab Sandbox includes a modularized, clean-room adapted compatibility
+     subset under `engine/xposed/src/main/java/` backed by LSPlant and
+     `XposedChainDispatcher` so legacy API 82–93 modules can run in isolation.
+
+8. Apache Commons Lang3 Compatibility Subset (`external.org.apache.commons.lang3.*`)
+   - License: Apache License 2.0
+   - Copyright: The Apache Software Foundation
+   - Upstream: https://commons.apache.org/proper/commons-lang/
+   - Note: Minimal `ClassUtils` and `MemberUtils` compatibility subset required
+     by `de.robv.android.xposed.XposedHelpers`.
+
+9. AndroidX, Jetpack Compose, Material 3, Hilt, Room, DataStore, Kotlin & Kotlinx
    - License: Apache License 2.0
 
-8. Architectural Inspiration
+10. Architectural Inspiration
    - Virtual container component-stub & process-slot concepts were studied from
      BlackBox / NewBlackbox (Apache License 2.0) and clean-room re-engineered
      for Android 15–17+ (minSdk 35, arm64-v8a, 16KB Page Size).
