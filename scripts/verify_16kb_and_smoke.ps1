@@ -11,7 +11,7 @@ if ([string]::IsNullOrWhiteSpace($ApkPath)) {
     $ApkPath = Join-Path $RepoRoot "app\build\outputs\apk\debug\app-debug.apk"
 }
 
-Write-Host "=== ModLab Sandbox 16KB ELF Alignment & API 35+ Smoke Verification ===" -ForegroundColor Cyan
+Write-Host "=== ModLab Sandbox 16KB ELF Alignment & API 34+ Smoke Verification ===" -ForegroundColor Cyan
 Write-Host "APK: $ApkPath"
 
 if (-not (Test-Path $ApkPath)) {
@@ -136,8 +136,8 @@ if ($ThirdPartyUnaligned.Count -gt 0) {
 }
 
 $AdbArgs = if ([string]::IsNullOrWhiteSpace($DeviceSerial)) { "" } else { "-s $DeviceSerial " }
-Write-Host "`n=== API 35+ Device / Emulator ADB Smoke Checklist ===" -ForegroundColor Cyan
-Write-Host "1. Check device API level (>= 35) & page size:"
+Write-Host "`n=== API 34+ Device / Emulator ADB Smoke Checklist ===" -ForegroundColor Cyan
+Write-Host "1. Check device API level (>= 34) & page size:"
 Write-Host "   adb ${AdbArgs}shell getprop ro.build.version.sdk && adb ${AdbArgs}shell getconf PAGE_SIZE"
 Write-Host "2. Install debug APK:"
 Write-Host "   adb ${AdbArgs}install -r `"$ApkPath`""
@@ -150,8 +150,8 @@ if ($RunAdbSmoke) {
     Write-Host "`nRunning automated ADB smoke install & launch..." -ForegroundColor Cyan
     $SdkVer = (& adb $AdbArgs.Split(" ", [StringSplitOptions]::RemoveEmptyEntries) shell getprop ro.build.version.sdk).Trim()
     Write-Host "Connected device API level: $SdkVer"
-    if ([int]$SdkVer -lt 35) {
-        throw "Connected device API level ($SdkVer) is below minSdk=35."
+    if ([int]$SdkVer -lt 34) {
+        throw "Connected device API level ($SdkVer) is below minSdk=34."
     }
     & adb $AdbArgs.Split(" ", [StringSplitOptions]::RemoveEmptyEntries) install -r $ApkPath
     & adb $AdbArgs.Split(" ", [StringSplitOptions]::RemoveEmptyEntries) logcat -c

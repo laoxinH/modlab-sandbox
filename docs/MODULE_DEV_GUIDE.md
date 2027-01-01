@@ -169,9 +169,9 @@ class MyXposedProvider : ContentProvider() {
 
 ---
 
-## 6. Android 15+ 原生库（`.so`）与 16KB 页对齐打包最佳实践
+## 6. Android 14+ 原生库（`.so`）与 16KB 页对齐打包最佳实践
 
-若模块包含原生 C/C++ `.so` 库，在 Android 15–17（含 16KB 内存页设备）上运行必须遵守以下配置：
+若模块包含原生 C/C++ `.so` 库，在 Android 14–17（含 16KB 内存页设备）上运行必须遵守以下配置：
 
 1. **关闭旧式压缩打包（推荐 AGP `useLegacyPackaging = false`）**：
    在模块 `build.gradle.kts` 中确保 `.so` 以未压缩、页对齐方式直接封装进 APK，允许 `PathClassLoader` / `dlopen` 直接通过 `base.apk!/lib/arm64-v8a` 内存映射加载，避免额外解压与只读权限冲突：

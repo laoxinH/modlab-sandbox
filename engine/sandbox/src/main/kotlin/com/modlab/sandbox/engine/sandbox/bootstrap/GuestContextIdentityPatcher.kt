@@ -5,12 +5,13 @@ import android.app.Application
 import android.content.AttributionSource
 import android.content.Context
 import android.content.ContextWrapper
+import android.os.Build
 import android.os.Bundle
 import com.modlab.sandbox.core.common.reflection.HiddenApiReflector
 import com.modlab.sandbox.core.error.AppResult
 
 /**
- * Aligns Android 15-17 `ContextImpl.mOpPackageName` and `ContextImpl.mAttributionSource` with the
+ * Aligns Android 14-17+ `ContextImpl.mOpPackageName` and `ContextImpl.mAttributionSource` with the
  * host package/UID while keeping `mBasePackageName` equal to the guest package name.
  *
  * This lets `Context.getPackageName()` remain the guest package while native/framework callers
@@ -109,11 +110,28 @@ object GuestContextIdentityPatcher {
             .apply {
                 if (current != null) {
                     setPid(current.pid)
-                    setDeviceId(current.deviceId)
+                    applyDeviceIdIfSupported(this, current)
                     setNext(current.next)
                 }
             }
             .build()
+    }
+
+    internal fun applyDeviceIdIfSupported(
+        builder: AttributionSource.Builder,
+        source: AttributionSource,
+        sdkInt: Int = Build.VERSION.SDK_INT,
+        onCopyDeviceId: (AttributionSource.Builder, AttributionSource) -> Unit = ::copyDeviceIdOnApi35,
+    ): Boolean {
+        if (sdkInt < Build.VERSION_CODES.VANILLA_ICE_CREAM) return false
+        onCopyDeviceId(builder, source)
+        return true
+    }
+
+    private fun copyDeviceIdOnApi35(builder: AttributionSource.Builder, source: AttributionSource) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+            builder.setDeviceId(source.deviceId)
+        }
     }
 
     private const val MAX_UNWRAP_DEPTH = 8

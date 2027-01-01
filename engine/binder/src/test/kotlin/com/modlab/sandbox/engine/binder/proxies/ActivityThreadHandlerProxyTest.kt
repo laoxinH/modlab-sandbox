@@ -14,6 +14,7 @@ import com.modlab.sandbox.engine.binder.BinderHookResult
 import com.modlab.sandbox.engine.binder.BinderProxyDelegates
 import com.modlab.sandbox.engine.binder.BinderProxyRegistry
 import com.modlab.sandbox.engine.binder.BinderProxyState
+import com.modlab.sandbox.engine.binder.BinderReflection
 import com.modlab.sandbox.engine.binder.LaunchActivityEvent
 import com.modlab.sandbox.engine.binder.LaunchActivityResolution
 import io.mockk.mockk
@@ -332,6 +333,71 @@ class ActivityThreadHandlerProxyTest {
                 "com.example.guest.BackgroundSyncService",
             ),
         )
+    }
+
+    @Test
+    fun `ClientTransaction item readers support Android 14 mActivityCallbacks and empty mTransactionItems`() {
+        val callbackItem = Any()
+        val api34Tx = object {
+            @Suppress("unused")
+            val mActivityCallbacks = listOf(callbackItem)
+        }
+        val api34QprHybridTx = object {
+            @Suppress("unused")
+            val mTransactionItems = emptyList<Any>()
+
+            @Suppress("unused")
+            val mActivityCallbacks = listOf(callbackItem)
+        }
+        val permissionRewriter = PermissionResultTransactionRewriter(LegacyStoragePermissionBridge(context))
+
+        assertEquals(listOf(callbackItem), DefaultActivityThreadHandlerAdapter.readTransactionItems(api34Tx))
+        assertEquals(listOf(callbackItem), DefaultActivityThreadHandlerAdapter.readTransactionItems(api34QprHybridTx))
+        assertEquals(listOf(callbackItem), NewIntentTransactionUnwrapper.readTransactionItems(api34Tx))
+        assertEquals(listOf(callbackItem), NewIntentTransactionUnwrapper.readTransactionItems(api34QprHybridTx))
+        assertEquals(listOf(callbackItem), permissionRewriter.readTransactionItems(api34Tx))
+        assertEquals(listOf(callbackItem), permissionRewriter.readTransactionItems(api34QprHybridTx))
+    }
+
+    @Test
+    fun `DefaultActivityThreadHandlerAdapter reads mActivityToken from ClientTransaction on API 34`() {
+        val intent = mockk<Intent>()
+        val info = mockk<ActivityInfo>()
+        val token = mockk<IBinder>()
+        val api34LaunchItem = object {
+            @Suppress("unused")
+            val mIntent = intent
+
+            @Suppress("unused")
+            val mInfo = info
+        }
+        val api34Tx = object {
+            @Suppress("unused")
+            val mActivityToken = token
+        }
+
+        val event = DefaultActivityThreadHandlerAdapter.readLaunchEvent(api34Tx, api34LaunchItem)
+
+        assertSame(intent, event.intent)
+        assertSame(info, event.activityInfo)
+        assertSame(token, event.activityToken)
+        assertTrue(BinderReflection.isFieldCachedMissing(api34LaunchItem.javaClass, "mActivityToken"))
+        assertFalse(BinderReflection.isFieldCachedMissing(api34Tx.javaClass, "mActivityToken"))
+    }
+
+    @Test
+    fun `BinderReflection caches missing API 35 ClientTransaction fields on API 34`() {
+        val item = Any()
+        val api34Tx = object {
+            @Suppress("unused")
+            val mActivityCallbacks = listOf(item)
+        }
+
+        assertFalse(BinderReflection.isFieldCachedMissing(api34Tx.javaClass, "mTransactionItems"))
+        assertEquals(listOf(item), DefaultActivityThreadHandlerAdapter.readTransactionItems(api34Tx))
+        assertTrue(BinderReflection.isFieldCachedMissing(api34Tx.javaClass, "mTransactionItems"))
+        assertFalse(BinderReflection.isFieldCachedMissing(api34Tx.javaClass, "mActivityCallbacks"))
+        assertEquals(listOf(item), NewIntentTransactionUnwrapper.readTransactionItems(api34Tx))
     }
 
     private fun mockMessage(what: Int, obj: Any?): Message {

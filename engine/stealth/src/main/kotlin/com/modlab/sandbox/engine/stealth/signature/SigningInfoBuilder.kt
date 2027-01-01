@@ -3,25 +3,47 @@ package com.modlab.sandbox.engine.stealth.signature
 import android.annotation.SuppressLint
 import android.content.pm.Signature
 import android.content.pm.SigningInfo
+import android.os.Build
 import com.modlab.sandbox.core.common.reflection.HiddenApiReflector
 import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.core.error.EngineError
 import com.modlab.sandbox.core.error.runCatchingResult
 import com.modlab.sandbox.core.model.PackageSignatureSnapshot
 import java.io.ByteArrayInputStream
+import java.lang.reflect.Constructor
 import java.security.PublicKey
 import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
 import java.util.Base64
 
 /**
- * Reconstructs Android [Signature] arrays and Android 15–17 [SigningInfo] instances from a
+ * Reconstructs Android [Signature] arrays and Android 14–17+ [SigningInfo] instances from a
  * pure-JVM [PackageSignatureSnapshot].
  *
  * Uses [HiddenApiReflector] to instantiate internal `android.content.pm.SigningDetails` when
- * available on device, with a graceful `null` fallback in pure-JVM unit test environments.
+ * available on device, with an API 35+ public constructor fallback and a graceful `null` fallback
+ * in pure-JVM unit test environments.
  */
-class SigningInfoBuilder(private val reflector: HiddenApiReflector = HiddenApiReflector()) {
+class SigningInfoBuilder internal constructor(
+    private val reflector: HiddenApiReflector,
+    private val sdkIntProvider: () -> Int,
+    private val signatureFactory: (ByteArray) -> Signature,
+    private val signingInfoFromDetailsCreator: (Constructor<*>, Any) -> SigningInfo?,
+    private val api35SigningInfoCreator: (
+        Int,
+        List<Signature>,
+        List<PublicKey>,
+        List<Signature>,
+    ) -> SigningInfo?,
+) {
+    constructor(reflector: HiddenApiReflector = HiddenApiReflector()) : this(
+        reflector = reflector,
+        sdkIntProvider = { Build.VERSION.SDK_INT },
+        signatureFactory = ::Signature,
+        signingInfoFromDetailsCreator = { ctor, details -> ctor.newInstance(details) as? SigningInfo },
+        api35SigningInfoCreator = ::defaultApi35SigningInfoCreator,
+    )
+
     fun buildSignatures(snapshot: PackageSignatureSnapshot): AppResult<Array<Signature>> = runCatchingResult(
         errorMapper = { cause ->
             EngineError.Package(
@@ -32,7 +54,7 @@ class SigningInfoBuilder(private val reflector: HiddenApiReflector = HiddenApiRe
             )
         },
     ) {
-        decodeSigners(snapshot.signerCertsBase64).map(::Signature).toTypedArray()
+        decodeSigners(snapshot.signerCertsBase64).map(signatureFactory).toTypedArray()
     }
 
     fun buildSigningInfo(snapshot: PackageSignatureSnapshot): AppResult<SigningInfo?> {
@@ -55,7 +77,7 @@ class SigningInfoBuilder(private val reflector: HiddenApiReflector = HiddenApiRe
         if (snapshot.pastSignerCertsBase64.isEmpty()) return null
         val decoded = decodeSigners(snapshot.pastSignerCertsBase64)
         if (decoded.isEmpty()) return null
-        val result = runCatchingResult { decoded.map(::Signature).toTypedArray() }
+        val result = runCatchingResult { decoded.map(signatureFactory).toTypedArray() }
         return (result as? AppResult.Success)?.data
     }
 
@@ -70,8 +92,10 @@ class SigningInfoBuilder(private val reflector: HiddenApiReflector = HiddenApiRe
         } else {
             null
         }
-        return infoCtor?.let { ctor ->
-            (runCatchingResult { ctor.newInstance(details) as? SigningInfo } as? AppResult.Success)?.data
+        return if (infoCtor != null && details != null) {
+            (runCatchingResult { signingInfoFromDetailsCreator(infoCtor, details) } as? AppResult.Success)?.data
+        } else {
+            null
         }
     }
 
@@ -105,21 +129,21 @@ class SigningInfoBuilder(private val reflector: HiddenApiReflector = HiddenApiRe
         return (fallback as? AppResult.Success)?.data
     }
 
-    @SuppressLint("WrongConstant")
     private fun tryBuildViaPublicApi35Ctor(
         snapshot: PackageSignatureSnapshot,
         currentSigners: Array<Signature>,
         pastSigners: Array<Signature>?,
     ): SigningInfo? {
+        if (sdkIntProvider() < Build.VERSION_CODES.VANILLA_ICE_CREAM) return null
         val publicKeys = extractPublicKeys(snapshot.signerCertsBase64)
         val schemeVersion = if (pastSigners != null) SCHEME_VERSION_V3 else SCHEME_VERSION_V2
         val created = runCatchingResult {
-            SigningInfo(
+            api35SigningInfoCreator(
                 schemeVersion,
                 currentSigners.toList(),
                 publicKeys,
                 pastSigners?.toList().orEmpty(),
-            ).takeIf { info -> info.apkContentsSigners?.isNotEmpty() == true }
+            )?.takeIf { info -> info.apkContentsSigners?.isNotEmpty() == true }
         }
         return (created as? AppResult.Success)?.data
     }
@@ -151,5 +175,16 @@ class SigningInfoBuilder(private val reflector: HiddenApiReflector = HiddenApiRe
         private const val CERT_TYPE_X509 = "X.509"
         private const val SCHEME_VERSION_V2 = 2
         private const val SCHEME_VERSION_V3 = 3
+
+        @SuppressLint("WrongConstant")
+        private fun defaultApi35SigningInfoCreator(
+            schemeVersion: Int,
+            signers: List<Signature>,
+            publicKeys: List<PublicKey>,
+            pastSigners: List<Signature>,
+        ): SigningInfo? {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) return null
+            return SigningInfo(schemeVersion, signers, publicKeys, pastSigners)
+        }
     }
 }

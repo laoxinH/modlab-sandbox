@@ -9,7 +9,7 @@ import org.gradle.kotlin.dsl.getByType
 internal object ProjectConfig {
     const val COMPILE_SDK = 37
     const val COMPILE_SDK_MINOR = 1
-    const val MIN_SDK = 35
+    const val MIN_SDK = 34
     const val TARGET_SDK = 35
     const val NDK_VERSION = "26.1.10909125"
     const val CMAKE_VERSION = "3.22.1"

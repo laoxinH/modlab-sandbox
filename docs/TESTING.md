@@ -6,7 +6,7 @@
 | :--- | :--- | :--- | :--- |
 | **L1：纯 JVM 单元测试** | JUnit 5 + MockK + Coroutines Test + Turbine | `core:error`、`core:model`、路径重定向规则、Binder `TypeBasedArgRewriter`、模块元数据解析器、所有 `ViewModel` UDF 状态机（核心逻辑覆盖率目标 ≥ 85%） | `./gradlew testDebugUnitTest`（聚合在 `verifyAll`） |
 | **L2：Compose UI 测试** | `androidx.compose.ui:ui-test-junit4` | `core:designsystem` 核心组件（SegmentedListItem / ErrorBanner / TopAppBar / Adaptive 导航壳）、`feature/*` 关键页面状态渲染（加载/空态/数据态/错误态）与交互 | `./gradlew connectedDebugAndroidTest` |
-| **L3：API 35+ 真机/模拟器烟测** | Android Instrumentation + 烟测脚本 | 16KB 页对齐校验、`PltHookBackend` IO 隔离生效验证、Demo 客体 APK 冷启动、LSPlant + `libxposed API 102`（`Chain`）模块 Hook 生效验证 | 真机/AVD API 35+ |
+| **L3：API 34+ 真机/模拟器烟测** | Android Instrumentation + 烟测脚本 | 16KB 页对齐校验、`PltHookBackend` IO 隔离生效验证、Demo 客体 APK 冷启动、LSPlant + `libxposed API 102`（`Chain`）模块 Hook 生效验证 | 真机/AVD API 34+ |
 
 ---
 
@@ -20,7 +20,7 @@
 
 ---
 
-## 3. API 35+ 16KB Page Size 烟测检查项
+## 3. API 34+ 16KB Page Size 烟测检查项
 
 每次修改 `engine:native-io` 或 `engine:xposed` 的 CMake / Native 代码后，必须在打包产物上执行 ELF 对齐核验：
 

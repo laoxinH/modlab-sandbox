@@ -2,11 +2,11 @@
 
 ## 1. 架构目标与原则
 
-ModLab Sandbox 是面向 **Android 15–17+ (`arm64-v8a`)** 的无 Root 应用虚拟容器与 Xposed 运行时，以现代 **`libxposed API 101–102`（`102.0.0`）** 为一等公民与推荐开发标准，同时提供基于同一 **LSPlant `6.4-afa9007` + ShadowHook + `XposedChainDispatcher`** 引擎的受控、隔离式旧版 Xposed API 82–93 兼容层。设计遵循四大原则：
+ModLab Sandbox 是面向 **Android 14–17+ (`arm64-v8a`)** 的无 Root 应用虚拟容器与 Xposed 运行时，以现代 **`libxposed API 101–102`（`102.0.0`）** 为一等公民与推荐开发标准，同时提供基于同一 **LSPlant `6.4-afa9007` + ShadowHook + `XposedChainDispatcher`** 引擎的受控、隔离式旧版 Xposed API 82–93 兼容层。设计遵循四大原则：
 
 1. **单向依赖与契约隔离**：UI/Domain 只面向 `engine:api`，底层引擎变更不波及业务页面。
 2. **引擎内部解耦**：`binder`、`native-io`、`xposed`、`stealth` 平级独立，仅由 `engine:sandbox` 编排；其中 `native-io` 内部进一步通过 `PltHookBackend` 隔离具体 PLT Hook 后端（默认静态 `LSPLT`，保留 `BYTEHOOK` 回退），`stealth` 保持纯 Kotlin/Android 零 `.so` 并默认受用户开关控制。
-3. **版本前瞻性**：不做历史 Android 5–14 兼容（`minSdk = 35`、`compileSdk = 37`、`targetSdk = 35`），所有反射与 Binder 拦截围绕 Android 15+ 设计并按参数类型匹配。
+3. **版本前瞻性**：不做历史 Android 5–13 兼容（`minSdk = 34`、`compileSdk = 37`、`targetSdk = 35`），所有反射与 Binder 拦截围绕 Android 14+ 设计并按参数类型匹配。
 4. **多 Agent 并行友好**：每个模块拥有清晰的文件边界、独立单测和稳定接口。
 
 ---
@@ -33,7 +33,7 @@ ModLab Sandbox 是面向 **Android 15–17+ (`arm64-v8a`)** 的无 Root 应用�
    - 在 `ModLabApplication.attachBaseContext()` 尽早执行 `HiddenApiBypass`，`onCreate()` 安装进程内唯一共享的 `ActivityThreadHandlerProxy`、`StubRuntimeHooks.lifecycleHook` 与 `VirtualActiveServices`（`StubServiceDispatcher`）。
    - `CrashLoopCircuitBreaker` 按 `slotIndex + packageName` 持久化冷启动时间戳：若 10 秒内连续异常重启 ≥ 3 次，主动触发熔断（`ENG_PROC_CRASH_LOOP`），在 `StubActivity.onCreate()` 先执行 `finishAndRemoveTask()`，随后经 IPC 通知宿主释放槽位并提示用户，杜绝加固壳导致的无限黑屏循环。
 4. **6 步客体进程初始化（`GuestProcessBootstrapper`）**：
-   - **步骤 1**：调用 `HiddenApiBypass.addHiddenApiExemptions("")` 解除 Android 15+ 非 SDK 接口限制。
+   - **步骤 1**：调用 `HiddenApiBypass.addHiddenApiExemptions("")` 解除 Android 14+ 非 SDK 接口限制。
    - **步骤 2**：预创建沙盒内部、外部私有目录（`external/Android/data/<pkg>/{files,cache}`、`external/Android/obb/<pkg>`）及已启用共享公共目录的空挂载点（如 `users/<userId>/external/Download`），向 `engine:native-io` 推送包含 User 0 与 `userId` 双路径映射、`exemptIoPrefixes` 与虚拟 `/data/app` 路径规则（开启 `spoofProcessAndCodePath` 时）的路径快照；当 `StealthPolicy` 启用时下发 `ProcStealthConfig` 并调用 `prctl(PR_SET_NAME)` 伪装短进程名（否则显式 `clearProcStealth()`），通过 `PltHookBackend`（默认静态 `LSPLT`）激活 33 个 POSIX IO PLT/GOT 钩子（含 `close`）。
    - **步骤 3**：将客体所有 `ContentProvider` authority 注册至 `:pN` 的 `StubIntentRewriter`，安装 `engine:binder` 的 **23 个核心 SystemService Proxy**（含 `PackageManagerProxy` 原包签名注入/可疑包过滤、`AutofillManagerProxy`、`InputMethodManagerProxy`、`AppWidgetManagerProxy`、`AlarmManagerProxy`、`ContentServiceProxy` 等）及 `ServiceManagerFallbackHook` + `GenericPackageRewriteProxy`（同时清扫 `ServiceManager.sCache` 中预缓存的次级 Java AIDL 服务，如 `clipboard`）。`SandboxVirtualPackageDelegate` 严格按参数类型提取查询 `flags` 判断 `PackageManager.GET_META_DATA`（与 AOSP 语义保持一致）。
    - **步骤 4**：构建客体 `LoadedApk`（`ApplicationInfo.metaData = null` 对齐 AOSP 默认行为）、`PathClassLoader` 与隔离 `ContextImpl`（补齐 `ApplicationInfo.credentialProtectedDataDir = dataDir`），调用 `GuestContextIdentityPatcher` 将 `ContextImpl.mOpPackageName` 与 `mAttributionSource` 对齐宿主身份（保留 `mBasePackageName` 为客体包名），并将当前主线程 `Thread.currentThread().contextClassLoader` 切换为客体 `ClassLoader`（确保后续 `ServiceLoader` 与子线程均命中客体 APK）。
@@ -54,7 +54,7 @@ ModLab Sandbox 是面向 **Android 15–17+ (`arm64-v8a`)** 的无 Root 应用�
 - `NativeLibExtractor` 在解压与启动 `hydrateInstalledPackage()` 阶段主动跳过并清理 `CONFLICTING_HOST_HOOK_LIBS`（`libshadowhook.so`、`libshadowhook_nothing.so`、`libbytehook.so`），同时完整保留全部客体业务 `.so`。
 
 ### 4.3 `engine:native-io` 的 `PltHookBackend` 后端解耦（默认静态 `LSPLT`）
-为彻底消除默认 APK 与 `/proc/self/maps` 中的 `libbytehook.so` 特征并原生兼容 Android 15–17+，`engine:native-io` 在 C++20 层通过 `PltHookBackend`（`engine/native-io/src/main/cpp/plt_hook_backend.h`）隔离底层 PLT Hook 后端：
+为彻底消除默认 APK 与 `/proc/self/maps` 中的 `libbytehook.so` 特征并原生兼容 Android 14–17+，`engine:native-io` 在 C++20 层通过 `PltHookBackend`（`engine/native-io/src/main/cpp/plt_hook_backend.h`）隔离底层 PLT Hook 后端：
 
 ```text
 POSIX IO 回调（33 符号含 close）& 不可变路径快照 & /proc 虚拟化（proc_virtualizer.cpp）
@@ -63,7 +63,7 @@ POSIX IO 回调（33 符号含 close）& 不可变路径快照 & /proc 虚拟化
 ┌──────────────────────────────────┴──────────────────────────────────┐
 │ MODLAB_PLT_BACKEND=LSPLT (默认，0 libbytehook.so)                   │ MODLAB_PLT_BACKEND=BYTEHOOK (-Pmodlab.pltBackend=BYTEHOOK 回退)
 │ lsplt_backend.cpp + elf_got_patcher.cpp + proc_maps_protector.cpp   │ bytehook_backend.cpp + elf_got_fallback.cpp
-│ + dlopen_plt_monitor.cpp                                            │ • Android 15-16：ByteHook >= 1.1.2 AUTOMATIC 模式
+│ + dlopen_plt_monitor.cpp                                            │ • Android 14-16：ByteHook >= 1.1.2 AUTOMATIC 模式
 │ • dl_iterate_phdr 扫描 ELF64 GOT/PLT，4KB/16KB 页自适应             │ • Android 17+：自动回退 elf_got_fallback
 │ • ProcMapsProtector 读取原段权限精确恢复（不降级 rw-）              │
 │ • DlopenPltMonitor 仅监听 libnativeloader.so + 非系统/客体库        │
@@ -102,11 +102,11 @@ POSIX IO 回调（33 符号含 close）& 不可变路径快照 & /proc 虚拟化
   - `BroadcastPermissionSanitizer` 剥离虚拟应用自定义权限防止 AMS 静默丢弃；`VirtualBroadcastReceiverSupport` 还原 Android 14+ `BroadcastReceiver.getSentFromPackage()` 真实虚拟发送方；`StaticReceiverRegistrar` 将 Manifest 静态 `<receiver>` 动态注册至进程内，支持 1ms 级跨槽直达；`PackageManagerProxy` 补齐 `getPackageUid` / `getPackageUidAsUser` 与真实 `firstInstallTime` / `lastUpdateTime` 及 v2/v3 APK 签名回退。
 - **通知点击直达与跨容器系统选择器 / 外部链接加固**：
   - `ActivityManagerProxy.interceptIntentDispatch` 支持重写 `getIntentSender` / `getIntentSenderWithFeature` 中的 `Intent[]` 数组（按 `IntentSender` 类型自动路由虚拟 Activity/Service/Broadcast 至对应 Stub），实现通知点击直达客体页面。
-  - `NotificationManagerProxy` + `NotificationSanitizer` + `GuestNotificationIconConverter` 将客体私有包资源的 `Notification.mSmallIcon`/`mLargeIcon` 转为位图 `Icon`（失败回退通用 `"android"` 系统图标）并对策略异常做安全降级，避免 Android 15–17 SystemUI 抛出 `SecurityException` / `BadParcelableException`。
+  - `NotificationManagerProxy` + `NotificationSanitizer` + `GuestNotificationIconConverter` 将客体私有包资源的 `Notification.mSmallIcon`/`mLargeIcon` 转为位图 `Icon`（失败回退通用 `"android"` 系统图标）并对策略异常做安全降级，避免 Android 14–17 SystemUI 抛出 `SecurityException` / `BadParcelableException`。
   - `GuestSlotProcessRouter.isExternalSystemIntent` 确保 `ACTION_GET_CONTENT`、`ACTION_OPEN_DOCUMENT`、`ACTION_PICK`、`MediaStore.ACTION_PICK_IMAGES`、`ACTION_CHOOSER` 与隐式 `http`/`https` 浏览器链接始终直通宿主机系统选择器/浏览器，不被虚拟组件通配符误拦截。
 - **实例级存储空间管理（`SandboxAppStorageManager`）**：
   - 按 `(packageName, userId)` 安全遍历（不跟随符号链接）计算内部私有数据、缓存与外部隔离目录字节占用；支持一键「清理缓存」（清空内部 `cache`/`code_cache`、沙盒 `cache/<pkg>` 与外部 `cache`）及二次确认「清除数据」（先强停对应运行槽位，清空隔离数据目录并重建基础目录，保留已安装 APK、Native 库与分身记录）。
-- **Android 15–17 现代系统兼容性细节**：
+- **Android 14–17 现代系统兼容性细节**：
   - 宿主 Manifest 补齐 `DETECT_SCREEN_CAPTURE` / `DETECT_SCREEN_RECORDING` / `MODIFY_AUDIO_SETTINGS`，`ActivityTaskManagerProxy` / `WindowManagerProxy` 对屏幕捕获/录屏回调做通用 `SecurityException` 安全降级；`WindowManagerProxy` 清空 `sWindowSession` 防止旧会话复用触发 Toast/窗口崩溃；多进程客体子进程自动调用 `WebView.setDataDirectorySuffix`。
 
 ### 4.8 Phase 6B 主流兼容性加固、诊断 SAF 导出与发布工程化（`v0.7.0-beta1`）
@@ -155,7 +155,7 @@ POSIX IO 回调（33 符号含 close）& 不可变路径快照 & /proc 虚拟化
 ## 5. `build-logic` 约定插件体系
 
 所有 Gradle 配置收敛在 `build-logic/convention`（基于 AGP 9 Built-in Kotlin + Gradle 9）：
-- `modlab.android.application` / `modlab.android.library`：统一 `minSdk=35`、`compileSdk=37`、`targetSdk=35`、`arm64-v8a`、JDK 21、JUnit 5。
+- `modlab.android.application` / `modlab.android.library`：统一 `minSdk=34`、`compileSdk=37`、`targetSdk=35`、`arm64-v8a`、JDK 21、JUnit 5。
 - `modlab.android.compose`：Compose Compiler + BOM (`2026.12.00`) + Material 3 (`1.5.0` Expressive)。
 - `modlab.android.hilt`：KSP 2 + Hilt。
 - `modlab.android.feature`：一键组合 Library + Compose + Hilt + Serialization + 标准 Feature 依赖。

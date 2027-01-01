@@ -5,6 +5,9 @@ import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.content.pm.Signature
 import android.content.pm.SigningInfo
+import com.modlab.sandbox.core.common.reflection.HiddenApiReflector
+import com.modlab.sandbox.core.common.reflection.JvmReflectionAccessor
+import com.modlab.sandbox.core.common.reflection.ReflectionAccessor
 import com.modlab.sandbox.core.error.AppError
 import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.core.error.EngineError
@@ -16,13 +19,19 @@ import io.mockk.unmockkStatic
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertInstanceOf
+import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
 import java.io.FileOutputStream
+import java.lang.reflect.Constructor
+import java.lang.reflect.Field
+import java.lang.reflect.Method
 import java.nio.file.Path
+import java.security.PublicKey
 import java.util.Base64
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
@@ -193,6 +202,191 @@ class OriginalSignatureExtractorAndSigningInfoTest {
         assertInstanceOf(AppResult.Success::class.java, populatedResult)
         assertNull((populatedResult as AppResult.Success).data)
     }
+
+    @Test
+    fun `SigningInfoBuilder on API 34 uses SigningDetails primary path and skips API 35 ctor`() {
+        val expectedSigningInfo = mockk<SigningInfo>()
+        var api35CtorCalls = 0
+        var capturedDetails: FakeSigningDetails? = null
+        val accessor = object : ReflectionAccessor {
+            override fun loadClass(className: String, classLoader: ClassLoader?): Class<*> =
+                if (className == "android.content.pm.SigningDetails") {
+                    FakeSigningDetails::class.java
+                } else {
+                    JvmReflectionAccessor.loadClass(className, classLoader)
+                }
+
+            override fun getDeclaredMethods(clazz: Class<*>): List<Method> =
+                JvmReflectionAccessor.getDeclaredMethods(clazz)
+
+            override fun getDeclaredConstructors(clazz: Class<*>): List<Constructor<*>> =
+                if (clazz == SigningInfo::class.java) {
+                    FakeSigningInfoHolder::class.java.declaredConstructors.toList()
+                } else {
+                    JvmReflectionAccessor.getDeclaredConstructors(clazz)
+                }
+
+            override fun getDeclaredFields(clazz: Class<*>): List<Field> =
+                JvmReflectionAccessor.getDeclaredFields(clazz)
+        }
+        val builder = SigningInfoBuilder(
+            reflector = HiddenApiReflector(accessor),
+            sdkIntProvider = { 34 },
+            signatureFactory = { mockk() },
+            signingInfoFromDetailsCreator = { ctor, details ->
+                val holder = ctor.newInstance(details) as FakeSigningInfoHolder
+                capturedDetails = holder.details
+                expectedSigningInfo
+            },
+            api35SigningInfoCreator = { _, _, _, _ ->
+                api35CtorCalls++
+                mockk()
+            },
+        )
+        val snapshot = PackageSignatureSnapshot(
+            packageName = "com.example.api34",
+            versionCode = 14L,
+            signerCertsBase64 = listOf(TEST_X509_CERT_BASE64),
+            pastSignerCertsBase64 = listOf(TEST_X509_CERT_BASE64),
+        )
+
+        val result = builder.buildSigningInfo(snapshot)
+
+        assertInstanceOf(AppResult.Success::class.java, result)
+        assertSame(expectedSigningInfo, (result as AppResult.Success).data)
+        assertEquals(0, api35CtorCalls)
+        assertNotNull(capturedDetails)
+        assertEquals(3, capturedDetails!!.schemeVersion)
+        assertEquals(1, capturedDetails!!.currentSigners.size)
+        assertEquals(1, capturedDetails!!.pastSigners?.size)
+    }
+
+    @Test
+    fun `SigningInfoBuilder on API 34 returns null without touching API 35 ctor when SigningDetails is absent`() {
+        var api35CtorCalls = 0
+        val builder = SigningInfoBuilder(
+            reflector = HiddenApiReflector(JvmReflectionAccessor),
+            sdkIntProvider = { 34 },
+            signatureFactory = { mockk() },
+            signingInfoFromDetailsCreator = { _, _ -> null },
+            api35SigningInfoCreator = { _, _, _, _ ->
+                api35CtorCalls++
+                mockk()
+            },
+        )
+        val snapshot = PackageSignatureSnapshot(
+            packageName = "com.example.api34.fallback",
+            versionCode = 14L,
+            signerCertsBase64 = listOf(TEST_X509_CERT_BASE64),
+        )
+
+        val result = builder.buildSigningInfo(snapshot)
+
+        assertInstanceOf(AppResult.Success::class.java, result)
+        assertNull((result as AppResult.Success).data)
+        assertEquals(0, api35CtorCalls)
+    }
+
+    @Test
+    fun `SigningInfoBuilder on API 35 invokes public ctor fallback when SigningDetails is unavailable`() {
+        val fakeSig = mockk<Signature>()
+        val expectedSigningInfo = mockk<SigningInfo> {
+            every { apkContentsSigners } returns arrayOf(fakeSig)
+        }
+        var capturedScheme = -1
+        var capturedKeys: List<PublicKey> = emptyList()
+        val builder = SigningInfoBuilder(
+            reflector = HiddenApiReflector(JvmReflectionAccessor),
+            sdkIntProvider = { 35 },
+            signatureFactory = { fakeSig },
+            signingInfoFromDetailsCreator = { _, _ -> null },
+            api35SigningInfoCreator = { scheme, _, keys, _ ->
+                capturedScheme = scheme
+                capturedKeys = keys
+                expectedSigningInfo
+            },
+        )
+        val snapshot = PackageSignatureSnapshot(
+            packageName = "com.example.api35",
+            versionCode = 15L,
+            signerCertsBase64 = listOf(TEST_X509_CERT_BASE64),
+        )
+
+        val result = builder.buildSigningInfo(snapshot)
+
+        assertInstanceOf(AppResult.Success::class.java, result)
+        assertSame(expectedSigningInfo, (result as AppResult.Success).data)
+        assertEquals(2, capturedScheme)
+        assertEquals(1, capturedKeys.size)
+    }
+
+    @Test
+    fun `SigningInfoBuilder on API 34 falls back to two-arg SigningDetails ctor without calling API 35 ctor`() {
+        val expectedSigningInfo = mockk<SigningInfo>()
+        var api35CtorCalls = 0
+        var capturedDetails: FakeTwoArgSigningDetails? = null
+        val accessor = object : ReflectionAccessor {
+            override fun loadClass(className: String, classLoader: ClassLoader?): Class<*> =
+                if (className == "android.content.pm.SigningDetails") {
+                    FakeTwoArgSigningDetails::class.java
+                } else {
+                    JvmReflectionAccessor.loadClass(className, classLoader)
+                }
+
+            override fun getDeclaredMethods(clazz: Class<*>): List<Method> =
+                JvmReflectionAccessor.getDeclaredMethods(clazz)
+
+            override fun getDeclaredConstructors(clazz: Class<*>): List<Constructor<*>> =
+                if (clazz == SigningInfo::class.java) {
+                    FakeTwoArgSigningInfoHolder::class.java.declaredConstructors.toList()
+                } else {
+                    JvmReflectionAccessor.getDeclaredConstructors(clazz)
+                }
+
+            override fun getDeclaredFields(clazz: Class<*>): List<Field> =
+                JvmReflectionAccessor.getDeclaredFields(clazz)
+        }
+        val builder = SigningInfoBuilder(
+            reflector = HiddenApiReflector(accessor),
+            sdkIntProvider = { 34 },
+            signatureFactory = { mockk() },
+            signingInfoFromDetailsCreator = { ctor, details ->
+                val holder = ctor.newInstance(details) as FakeTwoArgSigningInfoHolder
+                capturedDetails = holder.details
+                expectedSigningInfo
+            },
+            api35SigningInfoCreator = { _, _, _, _ ->
+                api35CtorCalls++
+                mockk()
+            },
+        )
+        val snapshot = PackageSignatureSnapshot(
+            packageName = "com.example.api34.twoarg",
+            versionCode = 14L,
+            signerCertsBase64 = listOf(TEST_X509_CERT_BASE64),
+        )
+
+        val result = builder.buildSigningInfo(snapshot)
+
+        assertInstanceOf(AppResult.Success::class.java, result)
+        assertSame(expectedSigningInfo, (result as AppResult.Success).data)
+        assertEquals(0, api35CtorCalls)
+        assertNotNull(capturedDetails)
+        assertEquals(2, capturedDetails!!.schemeVersion)
+        assertEquals(1, capturedDetails!!.currentSigners.size)
+    }
+
+    private class FakeSigningDetails(
+        val currentSigners: Array<Signature>,
+        val schemeVersion: Int,
+        val pastSigners: Array<Signature>?,
+    )
+
+    private class FakeSigningInfoHolder(val details: FakeSigningDetails)
+
+    private class FakeTwoArgSigningDetails(val currentSigners: Array<Signature>, val schemeVersion: Int)
+
+    private class FakeTwoArgSigningInfoHolder(val details: FakeTwoArgSigningDetails)
 
     private fun createSyntheticApk(name: String, entries: Map<String, ByteArray>): File {
         val file = tempDir.resolve(name).toFile()

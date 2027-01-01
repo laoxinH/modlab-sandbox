@@ -10,8 +10,10 @@ import io.mockk.slot
 import io.mockk.verify
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotSame
 import org.junit.jupiter.api.Assertions.assertSame
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class TypeBasedArgRewriterTest {
@@ -182,6 +184,28 @@ class TypeBasedArgRewriterTest {
         assertEquals(HOST_PKG, args[0])
         assertSame(comp, args[2])
         assertSame(uri, args[3])
+    }
+
+    @Test
+    fun `DefaultAndroidArgFactory skips deviceId copy on API 34 and applies it on API 35`() {
+        val builder = mockk<AttributionSource.Builder>(relaxed = true)
+        val source = mockAttribution(pkg = GUEST_PKG, uid = GUEST_UID, tag = "t", next = null)
+        var copyCount = 0
+
+        val appliedOn34 = DefaultAndroidArgFactory.applyDeviceIdIfSupported(
+            builder = builder,
+            source = source,
+            sdkInt = 34,
+        ) { _, _ -> copyCount++ }
+        val appliedOn35 = DefaultAndroidArgFactory.applyDeviceIdIfSupported(
+            builder = builder,
+            source = source,
+            sdkInt = 35,
+        ) { _, _ -> copyCount++ }
+
+        assertFalse(appliedOn34)
+        assertTrue(appliedOn35)
+        assertEquals(1, copyCount)
     }
 
     private fun mockComponent(pkg: String, cls: String): ComponentName = mockk {

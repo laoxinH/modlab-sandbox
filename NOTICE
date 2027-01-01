@@ -55,4 +55,4 @@ This product includes or dynamically links the following third-party open-source
 10. Architectural Inspiration
    - Virtual container component-stub & process-slot concepts were studied from
      BlackBox / NewBlackbox (Apache License 2.0) and clean-room re-engineered
-     for Android 15–17+ (minSdk 35, arm64-v8a, 16KB Page Size).
+     for Android 14–17+ (minSdk 34, arm64-v8a, 16KB Page Size).

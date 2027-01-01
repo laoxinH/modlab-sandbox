@@ -100,7 +100,7 @@ internal fun ModLabBrandHeroCard(modifier: Modifier = Modifier) {
                 horizontalArrangement = Arrangement.spacedBy(ModLabSpacing.ExtraSmall),
                 verticalArrangement = Arrangement.spacedBy(ModLabSpacing.ExtraSmall),
             ) {
-                ModLabTonePill(text = "Android 15+", tone = ModLabIconTone.SECONDARY)
+                ModLabTonePill(text = "Android 14+", tone = ModLabIconTone.SECONDARY)
                 ModLabTonePill(text = "64位", tone = ModLabIconTone.NEUTRAL)
                 ModLabTonePill(text = "16KB 页对齐", tone = ModLabIconTone.NEUTRAL)
                 ModLabTonePill(
@@ -262,7 +262,7 @@ private fun buildStaticAboutEntries(): List<StaticAboutEntry> = listOf(
     ),
     StaticAboutEntry(
         title = "无 Root 能力边界",
-        detail = "仅支持 64 位 Android 15+；硬件 Keystore / TEE 设备 attestation 与 " +
+        detail = "仅支持 64 位 Android 14+；硬件 Keystore / TEE 设备 attestation 与 " +
             "Play Integrity Strong 属于系统硬件边界，无法在无 Root 容器中绕过。",
         badge = null,
         icon = { ModLabIcons.Shield },

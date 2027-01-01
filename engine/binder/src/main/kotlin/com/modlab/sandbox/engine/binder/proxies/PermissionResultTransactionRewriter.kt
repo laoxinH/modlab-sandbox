@@ -1,11 +1,10 @@
 package com.modlab.sandbox.engine.binder.proxies
 
 import android.content.Intent
-import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.engine.binder.BinderReflection
 
 /**
- * Inspects Android 15-17 `ClientTransaction` items for `ActivityResultItem` entries and restores
+ * Inspects Android 14–17+ `ClientTransaction` items for `ActivityResultItem` entries and restores
  * legacy storage permission names/results rewritten by [LegacyStoragePermissionBridge].
  *
  * Uses a lock-free fast path ([LegacyStoragePermissionBridge.hasPendingRequests]) so normal
@@ -50,16 +49,15 @@ class PermissionResultTransactionRewriter(private val bridge: LegacyStoragePermi
         return list ?: readFieldOrNull(activityResultItem, itemClass, "mResults") as? List<*>
     }
 
-    private fun readTransactionItems(clientTransaction: Any): List<*>? {
+    internal fun readTransactionItems(clientTransaction: Any): List<*>? {
         val txClass = clientTransaction.javaClass
-        val android15Items = readFieldOrNull(clientTransaction, txClass, "mTransactionItems") as? List<*>
+        val android15Items = (readFieldOrNull(clientTransaction, txClass, "mTransactionItems") as? List<*>)
+            ?.takeIf { it.isNotEmpty() }
         return android15Items ?: readFieldOrNull(clientTransaction, txClass, "mActivityCallbacks") as? List<*>
     }
 
-    private fun readFieldOrNull(target: Any, clazz: Class<*>, fieldName: String): Any? = (
-        BinderReflection.getFieldValue(target, clazz, fieldName, ActivityThreadHandlerProxy.SERVICE_NAME)
-            as? AppResult.Success
-        )?.data
+    private fun readFieldOrNull(target: Any, clazz: Class<*>, fieldName: String): Any? =
+        BinderReflection.getFieldValueOrNull(target, clazz, fieldName)
 
     companion object {
         private const val ACTIVITY_RESULT_ITEM_CLASS = "android.app.servertransaction.ActivityResultItem"
