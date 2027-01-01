@@ -1,73 +1,85 @@
 package com.modlab.sandbox.feature.modules.components
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.FilledTonalButton
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.style.TextOverflow
 import com.modlab.sandbox.core.designsystem.icon.ModLabIcons
 import com.modlab.sandbox.core.designsystem.theme.ModLabSpacing
 import com.modlab.sandbox.core.model.IconBadgePolicy
 import com.modlab.sandbox.core.model.VirtualApp
-import com.modlab.sandbox.core.model.XposedModule
+import com.modlab.sandbox.feature.modules.ScopeEditorState
 import com.modlab.sandbox.feature.modules.ScopeTargetKey
 
-private const val RECOMMENDED_ICON_SIZE_MULTIPLIER = 5
-
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-internal fun ModuleRecommendedScopesSection(
-    module: XposedModule,
-    installedApps: List<VirtualApp>,
-    iconBadgePolicy: IconBadgePolicy,
-    selectedTargets: Set<ScopeTargetKey>,
-    onToggleTarget: (ScopeTargetKey) -> Unit,
-    onApplyRecommended: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    if (!module.staticScope && module.defaultScopes.isEmpty()) return
+internal fun buildScopeSections(editorState: ScopeEditorState, installedApps: List<VirtualApp>): ScopeListSections {
+    val recommendedPackages = editorState.module.defaultScopes.distinct()
+    val hasRecommendedGroup = recommendedPackages.isNotEmpty()
+    val recommendedPkgSet = recommendedPackages.toSet()
+    val needle = editorState.searchQuery.trim()
     val appsByPkg = installedApps.groupBy { it.packageName }
-    val importedMatchCount = module.defaultScopes.sumOf { pkg -> appsByPkg[pkg].orEmpty().size }
 
-    Column(
-        modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(ModLabSpacing.Small),
-    ) {
-        if (module.staticScope) {
-            StaticScopeInfoBadge()
-        }
-        if (module.defaultScopes.isNotEmpty()) {
-            RecommendedScopeCard(
-                recommendedPackages = module.defaultScopes,
-                appsByPkg = appsByPkg,
-                iconBadgePolicy = iconBadgePolicy,
-                selectedTargets = selectedTargets,
-                importedMatchCount = importedMatchCount,
-                onToggleTarget = onToggleTarget,
-                onApplyRecommended = onApplyRecommended,
-            )
+    val recommendedItems = buildList {
+        for (pkg in recommendedPackages) {
+            val matchedApps = appsByPkg[pkg].orEmpty()
+            if (matchedApps.isEmpty()) {
+                if (needle.isEmpty() || pkg.contains(needle, ignoreCase = true)) {
+                    add(RecommendedScopeItem.Unimported(pkg))
+                }
+            } else {
+                matchedApps
+                    .filter { app -> app.matchesQuery(needle) }
+                    .forEach { app -> add(RecommendedScopeItem.Imported(app)) }
+            }
         }
     }
+
+    val filteredApps = editorState.filterApps(installedApps)
+    val otherApps = if (hasRecommendedGroup) {
+        filteredApps.filterNot { it.packageName in recommendedPkgSet }
+    } else {
+        filteredApps
+    }
+
+    val importedRecommendedKeys = installedApps
+        .filter { it.packageName in recommendedPkgSet }
+        .mapTo(linkedSetOf()) { ScopeTargetKey(it.packageName, it.userId) }
+
+    val allSelected = importedRecommendedKeys.isNotEmpty() &&
+        importedRecommendedKeys.all { it in editorState.selectedTargets }
+
+    return ScopeListSections(
+        hasRecommendedGroup = hasRecommendedGroup,
+        recommendedItems = recommendedItems,
+        otherApps = otherApps,
+        importedRecommendedKeys = importedRecommendedKeys,
+        allRecommendedImportedSelected = allSelected,
+    )
+}
+
+private fun VirtualApp.matchesQuery(needle: String): Boolean {
+    if (needle.isEmpty()) return true
+    return label.contains(needle, ignoreCase = true) ||
+        packageName.contains(needle, ignoreCase = true) ||
+        displayAlias.orEmpty().contains(needle, ignoreCase = true)
 }
 
 @Composable
-private fun StaticScopeInfoBadge() {
+internal fun StaticScopeInfoBadge() {
     Surface(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = ModLabSpacing.ExtraSmall),
         shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.secondaryContainer,
         contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
@@ -90,162 +102,85 @@ private fun StaticScopeInfoBadge() {
     }
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun RecommendedScopeCard(
-    recommendedPackages: List<String>,
-    appsByPkg: Map<String, List<VirtualApp>>,
+internal fun DefaultScopeFallbackBanner() {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = ModLabSpacing.ExtraSmall),
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+    ) {
+        Row(
+            modifier = Modifier.padding(ModLabSpacing.Small),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(ModLabSpacing.Small),
+        ) {
+            Icon(
+                imageVector = ModLabIcons.Info,
+                contentDescription = null,
+                modifier = Modifier.size(ModLabSpacing.Medium),
+            )
+            Text(
+                text = "未手动勾选时将自动对下方推荐应用生效，手动勾选后按你的选择为准",
+                style = MaterialTheme.typography.labelMedium,
+            )
+        }
+    }
+}
+
+internal fun LazyListScope.renderRecommendedScopeItems(
+    editorState: ScopeEditorState,
+    sections: ScopeListSections,
     iconBadgePolicy: IconBadgePolicy,
-    selectedTargets: Set<ScopeTargetKey>,
-    importedMatchCount: Int,
     onToggleTarget: (ScopeTargetKey) -> Unit,
     onApplyRecommended: () -> Unit,
 ) {
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-    ) {
-        Column(
-            modifier = Modifier.padding(ModLabSpacing.Small),
-            verticalArrangement = Arrangement.spacedBy(ModLabSpacing.Small),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text(
-                    text = "推荐作用域 (${recommendedPackages.size})",
-                    style = MaterialTheme.typography.labelLargeEmphasized,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-                FilledTonalButton(
-                    onClick = onApplyRecommended,
-                    enabled = importedMatchCount > 0,
-                ) {
-                    Icon(
-                        imageVector = ModLabIcons.Bolt,
-                        contentDescription = null,
-                        modifier = Modifier.size(ButtonDefaults.IconSize),
-                    )
-                    Spacer(modifier = Modifier.width(ButtonDefaults.IconSpacing))
-                    Text(text = "一键应用推荐作用域", style = MaterialTheme.typography.labelMedium)
-                }
-            }
-            for (pkg in recommendedPackages) {
-                val matchedApps = appsByPkg[pkg].orEmpty()
-                if (matchedApps.isEmpty()) {
-                    UnimportedRecommendedRow(packageName = pkg)
-                } else {
-                    for (app in matchedApps) {
-                        val key = ScopeTargetKey(app.packageName, app.userId)
-                        ImportedRecommendedRow(
-                            app = app,
-                            iconBadgePolicy = iconBadgePolicy,
-                            selected = key in selectedTargets,
-                            onToggle = { onToggleTarget(key) },
-                        )
+    if (sections.recommendedItems.isEmpty()) return
+    val showQuickApply = !editorState.module.staticScope && sections.importedRecommendedKeys.isNotEmpty()
+    item(key = "scope_recommended_header") {
+        ScopeGroupHeader(
+            title = "推荐应用 (${sections.recommendedItems.size})",
+            isPrimary = true,
+            trailingAction = if (showQuickApply) {
+                {
+                    TextButton(
+                        onClick = onApplyRecommended,
+                        enabled = !sections.allRecommendedImportedSelected,
+                    ) {
+                        Text(text = "应用推荐")
                     }
                 }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ImportedRecommendedRow(
-    app: VirtualApp,
-    iconBadgePolicy: IconBadgePolicy,
-    selected: Boolean,
-    onToggle: () -> Unit,
-) {
-    Surface(
-        onClick = onToggle,
-        modifier = Modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.small,
-        color = if (selected) {
-            MaterialTheme.colorScheme.primaryContainer
-        } else {
-            MaterialTheme.colorScheme.surfaceContainerHigh
-        },
-        contentColor = if (selected) {
-            MaterialTheme.colorScheme.onPrimaryContainer
-        } else {
-            MaterialTheme.colorScheme.onSurface
-        },
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = ModLabSpacing.Small, vertical = ModLabSpacing.ExtraSmall),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(ModLabSpacing.Small),
-        ) {
-            ScopeTargetAppIcon(app = app, badgePolicy = iconBadgePolicy)
-            val instanceTag = if (app.isClone) {
-                app.displayAlias ?: "分身 ${app.userId}"
             } else {
-                "主应用"
-            }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = app.displayTitle,
-                    style = MaterialTheme.typography.labelLarge,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = "$instanceTag · ${app.packageName}",
-                    style = MaterialTheme.typography.bodySmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            Icon(
-                imageVector = if (selected) ModLabIcons.Check else ModLabIcons.Add,
-                contentDescription = if (selected) "已选中推荐目标" else "勾选推荐目标",
-                modifier = Modifier.size(ModLabSpacing.Medium),
-            )
-        }
+                null
+            },
+        )
     }
-}
-
-@Composable
-private fun UnimportedRecommendedRow(packageName: String) {
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.small,
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = ModLabSpacing.Small, vertical = ModLabSpacing.ExtraSmall),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(ModLabSpacing.Small),
-        ) {
-            Surface(
-                modifier = Modifier.size(ModLabSpacing.Small * RECOMMENDED_ICON_SIZE_MULTIPLIER),
-                shape = MaterialTheme.shapes.medium,
-                color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-            ) {
-                Icon(
-                    imageVector = ModLabIcons.Apps,
-                    contentDescription = null,
-                    modifier = Modifier.padding(ModLabSpacing.Small),
+    itemsIndexed(
+        items = sections.recommendedItems,
+        key = { _, item -> item.key },
+    ) { index, item ->
+        when (item) {
+            is RecommendedScopeItem.Imported -> {
+                val targetKey = ScopeTargetKey(item.app.packageName, item.app.userId)
+                ScopeAppTargetRow(
+                    app = item.app,
+                    badgePolicy = iconBadgePolicy,
+                    index = index,
+                    count = sections.recommendedItems.size,
+                    selected = targetKey in editorState.selectedTargets,
+                    onToggle = { onToggleTarget(targetKey) },
                 )
             }
-            Text(
-                text = packageName,
-                style = MaterialTheme.typography.bodySmall,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            Text(
-                text = "未导入沙盒",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.outline,
-            )
+
+            is RecommendedScopeItem.Unimported -> {
+                UnimportedRecommendedScopeRow(
+                    packageName = item.packageName,
+                    index = index,
+                    count = sections.recommendedItems.size,
+                )
+            }
         }
     }
 }
