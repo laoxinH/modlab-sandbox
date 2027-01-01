@@ -19,4 +19,10 @@ interface ArtHookBackend {
     fun deoptimize(target: Executable): AppResult<Unit>
 
     fun isHooked(target: Executable): Boolean
+
+    /**
+     * Synchronizes Java-side `declaringClass` and `accessFlags` metadata on an LSPlant backup
+     * mirror from its original [target] mirror so Java reflection consumers see consistent metadata.
+     */
+    fun syncBackupMetadata(backup: Executable, target: Executable) = Unit
 }

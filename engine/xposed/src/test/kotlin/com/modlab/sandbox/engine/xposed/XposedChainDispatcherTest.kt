@@ -25,6 +25,8 @@ class XposedChainDispatcherTest {
             return "safe"
         }
 
+        fun formatItems(tag: String, vararg items: String): String = "$tag:[${items.joinToString(",")}]"
+
         companion object {
             @JvmStatic
             fun staticAdd(a: Int, b: Int): Int = a + b
@@ -35,6 +37,7 @@ class XposedChainDispatcherTest {
         val hookedSlots = ConcurrentHashMap<Executable, Pair<Any, Method>>()
         val hookedTargets = mutableListOf<Executable>()
         val unhookedTargets = mutableListOf<Executable>()
+        val syncedBackups = mutableListOf<Pair<Executable, Executable>>()
 
         override fun isAvailable(): Boolean = true
 
@@ -55,6 +58,10 @@ class XposedChainDispatcherTest {
         override fun deoptimize(target: Executable): AppResult<Unit> = AppResult.Success(Unit)
 
         override fun isHooked(target: Executable): Boolean = hookedSlots.containsKey(target)
+
+        override fun syncBackupMetadata(backup: Executable, target: Executable) {
+            syncedBackups.add(backup to target)
+        }
 
         fun simulateCall(target: Executable, thisObj: Any?, vararg args: Any?): Any? {
             val (hookerObj, callback) = requireNotNull(hookedSlots[target]) { "Target not hooked" }
@@ -294,5 +301,33 @@ class XposedChainDispatcherTest {
         assertEquals(105, outerResult)
         assertEquals(1, hookInvocations, "User Xposed hook must fire once on outer call without re-entry recursion")
         assertFalse(XposedInternalBypass.isBypassed(), "Bypass guard must unwind cleanly")
+    }
+
+    @Test
+    fun `syncs backup metadata once per hooked slot and preserves varargs array arguments on proceed`() {
+        val backend = FakeArtHookBackend()
+        val dispatcher = XposedChainDispatcher(backend)
+        val mod = newInterface("com.mod.varargs", dispatcher, backend)
+        val varargsMethod = SampleTarget::class.java.getDeclaredMethod(
+            "formatItems",
+            String::class.java,
+            Array<String>::class.java,
+        )
+
+        val h1 = mod.hook(varargsMethod).intercept { chain ->
+            val items = chain.getArg(1) as Array<*>
+            val updated = arrayOf("first", *items.map { it.toString() }.toTypedArray())
+            chain.proceed(arrayOf(chain.getArg(0), updated))
+        }
+        assertEquals(listOf(varargsMethod to varargsMethod), backend.syncedBackups)
+
+        val output = backend.simulateCall(varargsMethod, SampleTarget(), "hdr", arrayOf("a", "b"))
+        assertEquals("hdr:[first,a,b]", output)
+
+        h1.unhook()
+        mod.hook(varargsMethod).intercept { chain -> chain.proceed() }
+        // Re-hooking retained slot must not re-run backend.hook or syncBackupMetadata.
+        assertEquals(1, backend.syncedBackups.size)
+        assertEquals("hdr:[x]", backend.simulateCall(varargsMethod, SampleTarget(), "hdr", arrayOf("x")))
     }
 }

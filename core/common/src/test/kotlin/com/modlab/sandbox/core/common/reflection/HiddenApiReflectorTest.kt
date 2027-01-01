@@ -225,15 +225,23 @@ class HiddenApiReflectorTest {
     }
 
     @Test
-    fun `HiddenApiBypassAccessor mergeUnique preserves native primary members before fallback`() {
-        val merged = HiddenApiBypassAccessor.mergeUnique(
-            primary = listOf("mApplicationInfo:native", "mClassLoader:native"),
-            fallback = listOf("mApplicationInfo:synthetic", "mHiddenOnly:synthetic"),
-            keyOf = { it.substringBefore(':') },
+    fun `HiddenApiBypassAccessor returns real declared members without synthetic bypass traversal`() {
+        val methods = HiddenApiBypassAccessor.getDeclaredMethods(ReflectionChildFixture::class.java)
+        val constructors = HiddenApiBypassAccessor.getDeclaredConstructors(ReflectionChildFixture::class.java)
+        val fields = HiddenApiBypassAccessor.getDeclaredFields(ReflectionChildFixture::class.java)
+
+        assertTrue(methods.any { it.name == "startWork" && it.declaringClass == ReflectionChildFixture::class.java })
+        assertTrue(constructors.any { it.parameterCount == 1 && it.parameterTypes[0] == String::class.java })
+        assertTrue(fields.any { it.name == "tag" && it.declaringClass == ReflectionChildFixture::class.java })
+
+        val defaultReflector = HiddenApiReflector()
+        val foundMethod = defaultReflector.findMethod(
+            ReflectionChildFixture::class.java,
+            "inheritedOp",
+            Int::class.javaPrimitiveType!!,
         )
-        assertEquals(
-            listOf("mApplicationInfo:native", "mClassLoader:native", "mHiddenOnly:synthetic"),
-            merged,
-        )
+        assertInstanceOf(AppResult.Success::class.java, foundMethod)
+        val foundField = defaultReflector.findField(ReflectionChildFixture::class.java, "baseSecret")
+        assertInstanceOf(AppResult.Success::class.java, foundField)
     }
 }

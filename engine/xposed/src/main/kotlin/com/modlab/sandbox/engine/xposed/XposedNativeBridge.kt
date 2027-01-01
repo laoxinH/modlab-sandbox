@@ -74,6 +74,11 @@ object XposedNativeBridge : ArtHookBackend {
     override fun isHooked(target: Executable): Boolean =
         isLoaded && runCatching { nativeIsHooked(target) }.getOrDefault(false)
 
+    override fun syncBackupMetadata(backup: Executable, target: Executable) {
+        if (!isLoaded) return
+        runCatching { nativeSyncBackupMetadata(backup, target) }
+    }
+
     fun makeClassInheritable(targetClass: Class<*>): AppResult<Unit> {
         if (!isLoaded) {
             return failure("LSPlant.MakeClassInheritable", XposedNativeStatus.ERR_INTERNAL, "Native library not loaded")
@@ -128,6 +133,8 @@ object XposedNativeBridge : ArtHookBackend {
     private external fun nativeDeoptimize(targetMethod: Executable): Int
 
     private external fun nativeIsHooked(targetMethod: Executable): Boolean
+
+    private external fun nativeSyncBackupMetadata(backupMethod: Executable, targetMethod: Executable): Boolean
 
     private external fun nativeMakeClassInheritable(targetClass: Class<*>): Int
 }
