@@ -22,7 +22,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 /**
- * Reflection adapter for Android 15+ `ActivityThread.mH`, `ClientTransaction`, and `LaunchActivityItem`.
+ * Reflection adapter for Android 14–17+ `ActivityThread.mH`, `ClientTransaction`, and `LaunchActivityItem`.
  */
 interface ActivityThreadHandlerAdapter {
     fun resolveMainHandler(): AppResult<Handler>
@@ -190,10 +190,8 @@ internal object DefaultActivityThreadHandlerAdapter : ActivityThreadHandlerAdapt
         return android15Items ?: readFieldOrNull(clientTransaction, txClass, "mActivityCallbacks") as? List<*>
     }
 
-    private fun readFieldOrNull(target: Any, clazz: Class<*>, fieldName: String): Any? = (
-        BinderReflection.getFieldValue(target, clazz, fieldName, ActivityThreadHandlerProxy.SERVICE_NAME)
-            as? AppResult.Success
-        )?.data
+    private fun readFieldOrNull(target: Any, clazz: Class<*>, fieldName: String): Any? =
+        BinderReflection.getFieldValueOrNull(target, clazz, fieldName)
 
     private fun missingError(methodName: String, message: String): AppResult.Failure = AppResult.Failure(
         EngineError.Binder(
@@ -206,7 +204,7 @@ internal object DefaultActivityThreadHandlerAdapter : ActivityThreadHandlerAdapt
 }
 
 /**
- * Intercepts Android 15+ `ActivityThread.mH` `EXECUTE_TRANSACTION` messages containing `LaunchActivityItem`.
+ * Intercepts Android 14–17+ `ActivityThread.mH` `EXECUTE_TRANSACTION` messages containing `LaunchActivityItem`.
  *
  * Exposes [launchCallback] for `engine:sandbox` to swap stub activities back to real guest activities.
  */

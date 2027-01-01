@@ -10,15 +10,18 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Lightweight Android 15+ hidden-API reflection utility for `engine:binder`.
+ * Lightweight Android 14+ hidden-API reflection utility for `engine:binder`.
  *
  * Uses [HiddenApiBridge.exemptAll] once on first access and converts all reflection failures
  * into structured [EngineError.Binder] results without throwing raw [RuntimeException].
  */
 internal object BinderReflection {
+    private data class FieldLookupKey(val clazz: Class<*>, val fieldName: String)
+
     private val hiddenApiExempted = AtomicBoolean(false)
     private val classCache = ConcurrentHashMap<String, Class<*>>()
-    private val fieldCache = ConcurrentHashMap<String, Field>()
+    private val fieldCache = ConcurrentHashMap<FieldLookupKey, Field>()
+    private val missingFieldCache = ConcurrentHashMap.newKeySet<FieldLookupKey>()
     private val methodCache = ConcurrentHashMap<String, Method>()
 
     @Volatile
@@ -68,12 +71,8 @@ internal object BinderReflection {
     }
 
     fun findField(clazz: Class<*>, fieldName: String, serviceName: String): AppResult<Field> {
-        ensureHiddenApiExempt()
-        val key = "${clazz.name}#$fieldName"
-        fieldCache[key]?.let { return AppResult.Success(it) }
-        val resolved = resolveFieldInHierarchy(clazz, fieldName)
+        val resolved = findFieldOrNull(clazz, fieldName)
         return if (resolved != null) {
-            fieldCache[key] = resolved
             AppResult.Success(resolved)
         } else {
             AppResult.Failure(
@@ -85,6 +84,33 @@ internal object BinderReflection {
                     context = mapOf("className" to clazz.name, "fieldName" to fieldName),
                 ),
             )
+        }
+    }
+
+    /**
+     * Zero-allocation fast path for optional/version-conditional fields (such as Android 15+
+     * `ClientTransaction.mTransactionItems` or `LaunchActivityItem.mActivityToken` on Android 14).
+     * Both positive and negative lookups are cached per `(Class, fieldName)`.
+     */
+    fun getFieldValueOrNull(target: Any?, clazz: Class<*>, fieldName: String): Any? {
+        val field = findFieldOrNull(clazz, fieldName) ?: return null
+        return runCatching { field.get(target) }.getOrNull()
+    }
+
+    internal fun isFieldCachedMissing(clazz: Class<*>, fieldName: String): Boolean =
+        missingFieldCache.contains(FieldLookupKey(clazz, fieldName))
+
+    private fun findFieldOrNull(clazz: Class<*>, fieldName: String): Field? {
+        ensureHiddenApiExempt()
+        val key = FieldLookupKey(clazz, fieldName)
+        return fieldCache[key] ?: if (missingFieldCache.contains(key)) {
+            null
+        } else {
+            resolveFieldInHierarchy(clazz, fieldName)?.also { fieldCache[key] = it }
+                ?: run {
+                    missingFieldCache.add(key)
+                    null
+                }
         }
     }
 

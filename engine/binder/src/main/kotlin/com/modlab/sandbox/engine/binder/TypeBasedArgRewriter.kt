@@ -97,7 +97,7 @@ internal object DefaultAndroidArgFactory : AndroidArgFactory {
 }
 
 /**
- * Type-based argument rewriter engine avoiding fragile hardcoded parameter indices across Android 15-17+.
+ * Type-based argument rewriter engine avoiding fragile hardcoded parameter indices across Android 14–17+.
  */
 internal class ArgRewriterEngine(private val factory: AndroidArgFactory = DefaultAndroidArgFactory) {
     fun rewritePackageNameArgs(args: Array<Any?>, guestPackage: String, hostPackage: String): Int {

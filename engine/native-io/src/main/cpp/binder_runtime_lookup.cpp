@@ -145,7 +145,7 @@ std::uintptr_t FindAndroidRuntimeJniMethod(
         for (const auto& seg : mod.segments) {
             if ((seg.flags & PF_R) == 0) continue;
             std::uintptr_t cursor = (seg.start + sizeof(void*) - 1) & ~(sizeof(void*) - 1);
-            while (cursor + 2 * sizeof(void*) < seg.end) {
+            while (seg.end >= 3 * sizeof(void*) && cursor <= seg.end - 3 * sizeof(void*)) {
                 const auto* entry = reinterpret_cast<const std::uintptr_t*>(cursor);
                 if (entry[0] == name_addr && HasSegmentFlag(mod, entry[1], PF_R) &&
                     HasSegmentFlag(mod, entry[2], PF_X)) {

@@ -14,6 +14,7 @@ import com.modlab.sandbox.engine.binder.BinderHookResult
 import com.modlab.sandbox.engine.binder.BinderProxyDelegates
 import com.modlab.sandbox.engine.binder.BinderProxyRegistry
 import com.modlab.sandbox.engine.binder.BinderProxyState
+import com.modlab.sandbox.engine.binder.BinderReflection
 import com.modlab.sandbox.engine.binder.LaunchActivityEvent
 import com.modlab.sandbox.engine.binder.LaunchActivityResolution
 import io.mockk.mockk
@@ -380,6 +381,23 @@ class ActivityThreadHandlerProxyTest {
         assertSame(intent, event.intent)
         assertSame(info, event.activityInfo)
         assertSame(token, event.activityToken)
+        assertTrue(BinderReflection.isFieldCachedMissing(api34LaunchItem.javaClass, "mActivityToken"))
+        assertFalse(BinderReflection.isFieldCachedMissing(api34Tx.javaClass, "mActivityToken"))
+    }
+
+    @Test
+    fun `BinderReflection caches missing API 35 ClientTransaction fields on API 34`() {
+        val item = Any()
+        val api34Tx = object {
+            @Suppress("unused")
+            val mActivityCallbacks = listOf(item)
+        }
+
+        assertFalse(BinderReflection.isFieldCachedMissing(api34Tx.javaClass, "mTransactionItems"))
+        assertEquals(listOf(item), DefaultActivityThreadHandlerAdapter.readTransactionItems(api34Tx))
+        assertTrue(BinderReflection.isFieldCachedMissing(api34Tx.javaClass, "mTransactionItems"))
+        assertFalse(BinderReflection.isFieldCachedMissing(api34Tx.javaClass, "mActivityCallbacks"))
+        assertEquals(listOf(item), NewIntentTransactionUnwrapper.readTransactionItems(api34Tx))
     }
 
     private fun mockMessage(what: Int, obj: Any?): Message {

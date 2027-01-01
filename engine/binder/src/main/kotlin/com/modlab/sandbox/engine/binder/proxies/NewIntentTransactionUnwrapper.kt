@@ -1,19 +1,18 @@
 package com.modlab.sandbox.engine.binder.proxies
 
 import android.content.Intent
-import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.engine.binder.BinderReflection
 
 /**
  * Optional callback plugged by `engine:sandbox` to unwrap stub-wrapped `Intent`s delivered via
- * `NewIntentItem` (`Activity.onNewIntent`) on Android 15-17+.
+ * `NewIntentItem` (`Activity.onNewIntent`) on Android 14–17+.
  */
 fun interface NewIntentUnwrapper {
     fun unwrap(intent: Intent): Intent?
 }
 
 /**
- * Inspects Android 15-17 `ClientTransaction` items for `NewIntentItem` entries and unwraps any
+ * Inspects Android 14–17+ `ClientTransaction` items for `NewIntentItem` entries and unwraps any
  * ModLab stub-wrapped `ReferrerIntent`s in-place so `Activity.onNewIntent(intent)` receives the
  * authentic guest `Intent` and extras (e.g. notification `PendingIntent` payloads and deep links).
  */
@@ -83,8 +82,6 @@ internal object NewIntentTransactionUnwrapper {
         return android15Items ?: readFieldOrNull(clientTransaction, txClass, "mActivityCallbacks") as? List<*>
     }
 
-    private fun readFieldOrNull(target: Any, clazz: Class<*>, fieldName: String): Any? = (
-        BinderReflection.getFieldValue(target, clazz, fieldName, ActivityThreadHandlerProxy.SERVICE_NAME)
-            as? AppResult.Success
-        )?.data
+    private fun readFieldOrNull(target: Any, clazz: Class<*>, fieldName: String): Any? =
+        BinderReflection.getFieldValueOrNull(target, clazz, fieldName)
 }
