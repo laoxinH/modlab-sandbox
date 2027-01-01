@@ -59,8 +59,8 @@ data class SettingsUiState(
             RuntimeEnvironmentSpec(
                 id = RuntimeSpecId.ANDROID_BASELINE,
                 title = "系统运行基线",
-                value = "Android 15–17+ (minSdk 35)",
-                detail = "现代 Android API 35–37+ 沙盒适配",
+                value = "Android 14–17+ (minSdk 34)",
+                detail = "现代 Android API 34–37+ 沙盒适配",
             ),
             RuntimeEnvironmentSpec(
                 id = RuntimeSpecId.ABI_PAGE_SIZE,

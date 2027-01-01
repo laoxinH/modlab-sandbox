@@ -10,7 +10,7 @@
 
 ### 1. 平台基线与架构红线
 
-- **系统与 ABI**：仅面向 **Android 15–17+**（`minSdk = 35`、`compileSdk = 37`、`targetSdk = 35`）与 **`arm64-v8a`**。严禁引入 `Build.VERSION.SDK_INT < 35` 历史兼容分支或 32 位兼容包袱。
+- **系统与 ABI**：仅面向 **Android 14–17+**（`minSdk = 34`、`compileSdk = 37`、`targetSdk = 35`）与 **`arm64-v8a`**。严禁引入 `Build.VERSION.SDK_INT < 34` 历史兼容分支或 32 位兼容包袱。
 - **16KB 页对齐**：所有 Native `.so` 必须启用 `-Wl,-z,max-page-size=16384` 与 `-fvisibility=hidden`，严禁引入 4KB 未对齐预编译库；默认 `LSPLT` 构建产物中严禁出现 `libbytehook.so`。
 - **100% 通用容器原则**：严禁针对特定第三方 App、加固壳或闭源模块编写包名/类名硬编码特判。所有适配必须沉淀为通用机制。
 - **现代 Hook 技术栈**：
@@ -137,7 +137,7 @@ powershell -ExecutionPolicy Bypass -File ./scripts/verify_16kb_and_smoke.ps1 \
   -ApkPath ./app/build/outputs/apk/releaseVerify/app-releaseVerify.apk
 ```
 
-涉及以下改动的 PR，**必须在 PR 描述中附带 Android 15–17 (`arm64-v8a`) 真机验证记录**：
+涉及以下改动的 PR，**必须在 PR 描述中附带 Android 14–17 (`arm64-v8a`) 真机验证记录**：
 
 - `engine:native-io`（C++ Hook / `/proc` 虚拟化 / `seccomp` / 信号处理）
 - `engine:xposed`（LSPlant / ShadowHook / `libxposed 102`）

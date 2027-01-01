@@ -2,6 +2,8 @@
 
 本规范由 `Spotless (ktlint)`、`Detekt 2`、`Android Lint` 与 `clang-format` 自动化强制执行。
 
+> **系统与 ABI 编码基线**：项目统一面向 **Android 14–17+**（`minSdk = 34`、`compileSdk = 37`、`targetSdk = 35`）与纯 **`arm64-v8a`**。所有仅存在于 API 35+ 的公开 SDK 调用必须配合 `Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM` 显式守卫并通过 Android Lint `NewApi` 零报错检查；严禁引入 `Build.VERSION.SDK_INT < 34` 的死分支或 `armeabi-v7a` 兼容代码。
+
 ---
 
 ## 1. 代码规模红线（硬门禁）

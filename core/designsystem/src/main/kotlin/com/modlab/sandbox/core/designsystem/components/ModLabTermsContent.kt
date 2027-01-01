@@ -36,7 +36,7 @@ object ModLabTermsContent {
     fun sections(): List<ModLabTermsSection> = listOf(
         ModLabTermsSection(
             title = "工具定位与合规使用",
-            body = "ModLab Sandbox 是一款开源的 Android 15+（64 位）无 Root 应用隔离沙盒与现代 Xposed API 102 容器，" +
+            body = "ModLab Sandbox 是一款开源的 Android 14+（64 位）无 Root 应用隔离沙盒与现代 Xposed API 102 容器，" +
                 "仅面向个人学习、应用多开体验、隐私隔离与插件开发调试。请勿将其用于绕过金融风控、侵害他人合法权益或违反当地法律法规的用途。",
             icon = ModLabIcons.Shield,
             tone = ModLabIconTone.PRIMARY,
