@@ -67,7 +67,7 @@ class ModulesViewModelTest {
     }
 
     @Test
-    fun `separates host and local modules and filters by source`() = runTest(testDispatcher) {
+    fun `separates host and local modules and filters by source and status`() = runTest(testDispatcher) {
         val hostMod = TestFixtures.xposedModule(
             packageName = "com.xp.host",
             name = "Host Logger",
@@ -86,18 +86,71 @@ class ModulesViewModelTest {
         val viewModel = ModulesViewModel(moduleController, appController, repository, dispatchers)
         advanceUntilIdle()
 
+        assertEquals(ModuleStatusFilter.ENABLED, viewModel.uiState.value.statusFilter)
+        assertEquals(1, viewModel.uiState.value.sourceEnabledCount)
+        assertEquals(1, viewModel.uiState.value.sourceDisabledCount)
         assertEquals(listOf("com.xp.host"), viewModel.uiState.value.visibleHostModules.map { it.packageName })
-        assertEquals(listOf("com.xp.local"), viewModel.uiState.value.visibleLocalModules.map { it.packageName })
+        assertTrue(viewModel.uiState.value.visibleLocalModules.isEmpty())
         assertEquals(1, viewModel.uiState.value.enabledCount)
 
+        viewModel.onEvent(ModulesUiEvent.SelectStatusFilter(ModuleStatusFilter.DISABLED))
+        assertTrue(viewModel.uiState.value.visibleHostModules.isEmpty())
+        assertEquals(listOf("com.xp.local"), viewModel.uiState.value.visibleLocalModules.map { it.packageName })
+
         viewModel.onEvent(ModulesUiEvent.SelectSourceFilter(ModuleSourceFilter.HOST_INSTALLED))
-        assertEquals(1, viewModel.uiState.value.visibleHostModules.size)
-        assertTrue(viewModel.uiState.value.visibleLocalModules.isEmpty())
+        assertEquals(1, viewModel.uiState.value.sourceEnabledCount)
+        assertEquals(0, viewModel.uiState.value.sourceDisabledCount)
+        assertTrue(viewModel.uiState.value.visibleModules.isEmpty())
 
         viewModel.onEvent(ModulesUiEvent.SelectSourceFilter(ModuleSourceFilter.LOCAL_IMPORTED))
-        assertTrue(viewModel.uiState.value.visibleHostModules.isEmpty())
+        assertEquals(0, viewModel.uiState.value.sourceEnabledCount)
+        assertEquals(1, viewModel.uiState.value.sourceDisabledCount)
         assertEquals(1, viewModel.uiState.value.visibleLocalModules.size)
     }
+
+    @Test
+    fun `moves toggled module immediately between enabled and disabled lists in stable order`() =
+        runTest(testDispatcher) {
+            val alpha = TestFixtures.xposedModule("com.xp.alpha", "Alpha", isEnabled = false)
+            val beta = TestFixtures.xposedModule("com.xp.beta", "Beta", isEnabled = false)
+            val gamma = TestFixtures.xposedModule("com.xp.gamma", "Gamma", isEnabled = true)
+            val moduleController = FakeXposedModuleController(initialModules = listOf(gamma, beta, alpha))
+            val viewModel = ModulesViewModel(
+                moduleController,
+                FakeSandboxAppController(),
+                FakeScopeRepository(moduleController),
+                dispatchers,
+            )
+            advanceUntilIdle()
+
+            // Default ENABLED tab shows only Gamma; disabling immediately removes it and syncs counts
+            assertEquals(listOf("com.xp.gamma"), viewModel.uiState.value.visibleModules.map { it.packageName })
+            viewModel.onEvent(ModulesUiEvent.ToggleModuleEnabled("com.xp.gamma", enabled = false))
+            advanceUntilIdle()
+            assertEquals(0, viewModel.uiState.value.sourceEnabledCount)
+            assertEquals(3, viewModel.uiState.value.sourceDisabledCount)
+            assertTrue(viewModel.uiState.value.visibleModules.isEmpty())
+
+            // Switch to DISABLED -> all 3 appear in stable alphabetical order
+            viewModel.onEvent(ModulesUiEvent.SelectStatusFilter(ModuleStatusFilter.DISABLED))
+            assertEquals(
+                listOf("com.xp.alpha", "com.xp.beta", "com.xp.gamma"),
+                viewModel.uiState.value.visibleModules.map { it.packageName },
+            )
+
+            // Enable Alpha -> immediately removed from DISABLED and appears in ENABLED
+            viewModel.onEvent(ModulesUiEvent.ToggleModuleEnabled("com.xp.alpha", enabled = true))
+            advanceUntilIdle()
+            assertEquals(1, viewModel.uiState.value.sourceEnabledCount)
+            assertEquals(2, viewModel.uiState.value.sourceDisabledCount)
+            assertEquals(
+                listOf("com.xp.beta", "com.xp.gamma"),
+                viewModel.uiState.value.visibleModules.map { it.packageName },
+            )
+
+            viewModel.onEvent(ModulesUiEvent.SelectStatusFilter(ModuleStatusFilter.ENABLED))
+            assertEquals(listOf("com.xp.alpha"), viewModel.uiState.value.visibleModules.map { it.packageName })
+        }
 
     @Test
     fun `refreshes host modules and imports local module APK`() = runTest(testDispatcher) {

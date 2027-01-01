@@ -2,8 +2,11 @@ package com.modlab.sandbox.feature.apps.components
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -27,11 +30,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.modlab.sandbox.core.designsystem.components.ModLabIconTone
 import com.modlab.sandbox.core.designsystem.components.ModLabSegmentedListItem
-import com.modlab.sandbox.core.designsystem.components.ModLabTonalIconBadge
 import com.modlab.sandbox.core.designsystem.components.ModLabTonePill
 import com.modlab.sandbox.core.designsystem.icon.ModLabIcons
 import com.modlab.sandbox.core.designsystem.theme.ModLabSpacing
+import com.modlab.sandbox.core.model.IconBadgePolicy
 import com.modlab.sandbox.core.model.VirtualApp
+import com.modlab.sandbox.feature.apps.ManualUpdateChangeKind
 import com.modlab.sandbox.feature.apps.PendingManualUpdateState
 
 /**
@@ -42,6 +46,7 @@ import com.modlab.sandbox.feature.apps.PendingManualUpdateState
 @Composable
 internal fun ManualUpdateSheet(
     state: PendingManualUpdateState,
+    iconBadgePolicy: IconBadgePolicy,
     onToggleTarget: (Int) -> Unit,
     onToggleAll: (Boolean) -> Unit,
     onConfirm: () -> Unit,
@@ -55,12 +60,13 @@ internal fun ManualUpdateSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .navigationBarsPadding()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = ModLabSpacing.Medium)
                 .padding(bottom = ModLabSpacing.Large),
             verticalArrangement = Arrangement.spacedBy(ModLabSpacing.Medium),
         ) {
-            ManualUpdateHeader(state = state)
+            ManualUpdateHeader(state = state, iconBadgePolicy = iconBadgePolicy)
             ManualUpdateWarnings(state = state)
             if (state.isMultiInstance) {
                 MultiInstanceTargetSelector(
@@ -69,11 +75,14 @@ internal fun ManualUpdateSheet(
                     onToggleAll = onToggleAll,
                 )
             } else {
+                val instance = state.instances.first()
                 SingleInstanceUpdateSummary(
-                    instance = state.instances.first(),
+                    instance = instance,
                     targetVersionName = state.targetVersionName,
+                    changeKind = state.changeKindFor(instance),
                 )
             }
+            ManualUpdateDetailsSection(state = state)
             ManualUpdateActionRow(
                 state = state,
                 onCancel = onDismiss,
@@ -85,13 +94,13 @@ internal fun ManualUpdateSheet(
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun ManualUpdateHeader(state: PendingManualUpdateState) {
+private fun ManualUpdateHeader(state: PendingManualUpdateState, iconBadgePolicy: IconBadgePolicy) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(ModLabSpacing.Medium),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        ModLabTonalIconBadge(icon = ModLabIcons.Download, tone = ModLabIconTone.PRIMARY)
+        VirtualAppIcon(app = state.instances.first(), iconBadgePolicy = iconBadgePolicy)
         Column(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(ModLabSpacing.ExtraSmall),
@@ -154,8 +163,13 @@ private fun ManualUpdateAlertPill(text: String) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun SingleInstanceUpdateSummary(instance: VirtualApp, targetVersionName: String) {
+private fun SingleInstanceUpdateSummary(
+    instance: VirtualApp,
+    targetVersionName: String,
+    changeKind: ManualUpdateChangeKind,
+) {
     Surface(
         shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
@@ -175,16 +189,23 @@ private fun SingleInstanceUpdateSummary(instance: VirtualApp, targetVersionName:
                 )
                 ModLabTonePill(text = "u${instance.userId}", tone = ModLabIconTone.NEUTRAL)
             }
-            Text(
-                text = "版本变更：v${instance.versionName} → v$targetVersionName",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(ModLabSpacing.Small),
+                verticalArrangement = Arrangement.spacedBy(ModLabSpacing.ExtraSmall),
+            ) {
+                ManualUpdateChangePill(changeKind = changeKind)
+                Text(
+                    text = "v${instance.versionName} → v$targetVersionName",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.align(Alignment.CenterVertically),
+                )
+            }
         }
     }
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
 @Composable
 private fun MultiInstanceTargetSelector(
     state: PendingManualUpdateState,
@@ -232,11 +253,18 @@ private fun MultiInstanceTargetSelector(
                         )
                     },
                     supportingContent = {
-                        Text(
-                            text = "v${instance.versionName} → v${state.targetVersionName}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(ModLabSpacing.Small),
+                            verticalArrangement = Arrangement.spacedBy(ModLabSpacing.ExtraSmall),
+                        ) {
+                            ManualUpdateChangePill(changeKind = state.changeKindFor(instance))
+                            Text(
+                                text = "v${instance.versionName} → v${state.targetVersionName}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.align(Alignment.CenterVertically),
+                            )
+                        }
                     },
                     trailingContent = {
                         ModLabTonePill(

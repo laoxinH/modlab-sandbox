@@ -294,10 +294,15 @@ class XposedRuntimeEngine(
             AppResult.Success(Unit)
         } catch (t: Throwable) {
             xposedInterface.hookRegistry.detachAll()
+            val errorCode = if (t is UnsupportedModernModuleApiException) {
+                XposedModuleMetadataParser.CODE_UNSUPPORTED_API
+            } else {
+                "ENG_XP_MODULE_LOAD_FAILED"
+            }
             AppResult.Failure(
                 EngineError.Xposed(
                     modulePackage = modulePkg,
-                    code = "ENG_XP_MODULE_LOAD_FAILED",
+                    code = errorCode,
                     message = "Failed to load module $modulePkg for ${request.targetPackageName}: ${t.message}",
                     cause = t,
                     context = mapOf("targetPackage" to request.targetPackageName),
@@ -330,7 +335,7 @@ class XposedRuntimeEngine(
         xposedInterface: ModLabXposedInterface,
     ): List<XposedModuleInterface> = candidate.metadata.entryClasses.map { className ->
         val loadedClass = moduleClassLoader.loadClass(className)
-        val ctor = loadedClass.getDeclaredConstructor()
+        val ctor = resolveNoArgConstructor(loadedClass, className)
         ctor.isAccessible = true
         val instance = ctor.newInstance()
         require(instance is XposedModuleInterface) {
@@ -341,6 +346,21 @@ class XposedRuntimeEngine(
         }
         instance
     }
+
+    private fun resolveNoArgConstructor(loadedClass: Class<*>, className: String) = try {
+        loadedClass.getDeclaredConstructor()
+    } catch (ex: NoSuchMethodException) {
+        val hasApi100Ctor = loadedClass.declaredConstructors.any { it.parameterCount == 2 }
+        val detail = if (hasApi100Ctor) {
+            "Entry class $className lacks a no-arg constructor (compiled for incompatible libxposed API 100)"
+        } else {
+            "Entry class $className lacks a no-arg constructor required by libxposed API 101–102"
+        }
+        throw UnsupportedModernModuleApiException(detail, ex)
+    }
+
+    private class UnsupportedModernModuleApiException(message: String, cause: Throwable) :
+        IllegalStateException(message, cause)
 
     private fun dispatchInitialLifecycleCallbacks(
         instances: List<XposedModuleInterface>,

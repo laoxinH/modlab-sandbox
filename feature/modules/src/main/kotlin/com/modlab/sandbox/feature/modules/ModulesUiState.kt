@@ -21,6 +21,22 @@ enum class ModuleSourceFilter {
     LOCAL_IMPORTED,
 }
 
+enum class ModuleStatusFilter {
+    ENABLED,
+    DISABLED,
+}
+
+@Immutable
+data class ModulesEmptyStateModel(
+    val hasAnyModules: Boolean,
+    val isSearchActive: Boolean,
+    val statusFilter: ModuleStatusFilter,
+    val enabledCountInSource: Int,
+    val disabledCountInSource: Int,
+    val isRefreshingHost: Boolean,
+    val isImporting: Boolean,
+)
+
 @Immutable
 sealed interface ModulesSnackbar {
     data class Info(val message: String) : ModulesSnackbar
@@ -61,6 +77,7 @@ data class ModulesUiState(
     val modules: List<XposedModule> = emptyList(),
     val installedApps: List<VirtualApp> = emptyList(),
     val sourceFilter: ModuleSourceFilter = ModuleSourceFilter.ALL,
+    val statusFilter: ModuleStatusFilter = ModuleStatusFilter.ENABLED,
     val searchQuery: String = "",
     val iconBadgePolicy: IconBadgePolicy = IconBadgePolicy(),
     val busyModules: Set<String> = emptySet(),
@@ -83,26 +100,37 @@ data class ModulesUiState(
     val localModules: List<XposedModule>
         get() = modules.filter { it.source == ModuleSource.LOCAL_IMPORTED }
 
-    val visibleHostModules: List<XposedModule>
+    val sourceFilteredModules: List<XposedModule>
         get() = when (sourceFilter) {
-            ModuleSourceFilter.ALL,
-            ModuleSourceFilter.HOST_INSTALLED,
-            -> hostModules.filterMatchesQuery(searchQuery)
-
-            ModuleSourceFilter.LOCAL_IMPORTED -> emptyList()
+            ModuleSourceFilter.ALL -> modules
+            ModuleSourceFilter.HOST_INSTALLED -> hostModules
+            ModuleSourceFilter.LOCAL_IMPORTED -> localModules
         }
+
+    val sourceEnabledCount: Int
+        get() = sourceFilteredModules.count { it.isEnabled }
+
+    val sourceDisabledCount: Int
+        get() = sourceFilteredModules.count { !it.isEnabled }
+
+    val visibleModules: List<XposedModule>
+        get() {
+            val scoped = if (isSearchActive) {
+                sourceFilteredModules
+            } else {
+                sourceFilteredModules.filter { it.matchesStatusFilter(statusFilter) }
+            }
+            return scoped.filterMatchesQuery(searchQuery)
+        }
+
+    val visibleHostModules: List<XposedModule>
+        get() = visibleModules.filter { it.source == ModuleSource.HOST_INSTALLED }
 
     val visibleLocalModules: List<XposedModule>
-        get() = when (sourceFilter) {
-            ModuleSourceFilter.ALL,
-            ModuleSourceFilter.LOCAL_IMPORTED,
-            -> localModules.filterMatchesQuery(searchQuery)
-
-            ModuleSourceFilter.HOST_INSTALLED -> emptyList()
-        }
+        get() = visibleModules.filter { it.source == ModuleSource.LOCAL_IMPORTED }
 
     val hasVisibleModules: Boolean
-        get() = visibleHostModules.isNotEmpty() || visibleLocalModules.isNotEmpty()
+        get() = visibleModules.isNotEmpty()
 
     val enabledCount: Int
         get() = modules.count { it.isEnabled }
@@ -119,6 +147,11 @@ data class ModulesUiState(
     fun findSandboxApp(packageName: String): VirtualApp? =
         installedApps.firstOrNull { it.packageName == packageName && it.userId == VirtualApp.DEFAULT_USER_ID }
             ?: installedApps.firstOrNull { it.packageName == packageName }
+}
+
+private fun XposedModule.matchesStatusFilter(statusFilter: ModuleStatusFilter): Boolean = when (statusFilter) {
+    ModuleStatusFilter.ENABLED -> isEnabled
+    ModuleStatusFilter.DISABLED -> !isEnabled
 }
 
 private fun List<XposedModule>.filterMatchesQuery(query: String): List<XposedModule> {
@@ -154,6 +187,8 @@ sealed interface ModulesUiEvent {
     data class RemoveModuleFromSandbox(val module: XposedModule) : ModulesUiEvent
 
     data class SelectSourceFilter(val filter: ModuleSourceFilter) : ModulesUiEvent
+
+    data class SelectStatusFilter(val filter: ModuleStatusFilter) : ModulesUiEvent
 
     data class UpdateSearchQuery(val query: String) : ModulesUiEvent
 

@@ -22,9 +22,9 @@ class DualSourceModuleLoaderTest {
             DualSourceModuleLoader(hostProvider).discoverHostModules(),
         ).data as HostModuleDiscoveryReport
 
-        assertEquals(2, report.discovered.size)
+        assertEquals(3, report.discovered.size)
         assertEquals(
-            setOf("com.host.mod", "com.legacy.mod", "com.regular.app", "com.old.mod"),
+            setOf("com.host.mod", "com.range.mod", "com.legacy.mod", "com.regular.app", "com.old.mod"),
             report.installedHostPackages,
         )
         assertEquals(1, report.parseFailures.size)
@@ -36,6 +36,14 @@ class DualSourceModuleLoaderTest {
         assertEquals(ModuleSource.HOST_INSTALLED, modern.module.source)
         assertEquals(102, modern.module.apiVersion)
         assertEquals(false, modern.metadata.isLegacy)
+
+        val rangeMod = report.discovered.first { it.module.packageName == "com.range.mod" }
+        assertEquals("Range Mod", rangeMod.module.name)
+        assertEquals(ModuleSource.HOST_INSTALLED, rangeMod.module.source)
+        assertEquals(102, rangeMod.module.apiVersion)
+        assertEquals(100, rangeMod.metadata.minApiVersion)
+        assertEquals(102, rangeMod.metadata.targetApiVersion)
+        assertEquals(false, rangeMod.metadata.isLegacy)
 
         val legacy = report.discovered.first { it.module.packageName == "com.legacy.mod" }
         assertEquals("Legacy Label", legacy.module.name)
@@ -69,8 +77,18 @@ class DualSourceModuleLoaderTest {
                 XposedModuleMetadataParser.ENTRY_JAVA_INIT to "com.old.Entry",
             ),
         )
+        val rangeApk = XposedModuleMetadataParserTest.writeZip(
+            tempDir.resolve("host-range-100-102.apk").toFile(),
+            mapOf(
+                XposedModuleMetadataParser.ENTRY_MODULE_PROP to
+                    "minApiVersion=100\ntargetApiVersion=102\nname=Range Mod",
+                XposedModuleMetadataParser.ENTRY_JAVA_INIT to "com.range.mod.Entry",
+                XposedModuleMetadataParser.ENTRY_SCOPE_LIST to "com.guest.app",
+            ),
+        )
         return listOf(
             InstalledPackageRecord("com.host.mod", "Host Label", "1.2.0", validApk.absolutePath),
+            InstalledPackageRecord("com.range.mod", "Range Label", "1.0.0", rangeApk.absolutePath),
             InstalledPackageRecord("com.legacy.mod", "Legacy Label", "2.0.0", legacyInitApk.absolutePath),
             InstalledPackageRecord("com.regular.app", "Regular", "1.0.0", regularApk.absolutePath),
             InstalledPackageRecord("com.old.mod", "Unsupported 100", "0.9.0", api100Apk.absolutePath),

@@ -52,6 +52,9 @@ class XposedRuntimeEngineTest {
         }
     }
 
+    @Suppress("UnusedPrivateProperty")
+    class Api100TwoArgModule(private val base: Any, private val param: Any) : XposedModuleInterface
+
     private class InMemoryArtBackend : ArtHookBackend {
         val hooked = mutableSetOf<Executable>()
         var initCount = 0
@@ -237,6 +240,39 @@ class XposedRuntimeEngineTest {
         )
         assertEquals(0, backend.initCount)
         assertFalse(engine.isInitialized())
+    }
+
+    @Test
+    fun `rejects spoofed API 100 entry missing no-arg constructor with ENG_XP_UNSUPPORTED_API`() {
+        val backend = InMemoryArtBackend()
+        val engine = XposedRuntimeEngine(
+            backend = backend,
+            classLoaderFactory = { _, _, parent -> parent },
+        )
+        assertInstanceOf(AppResult.Success::class.java, engine.initialize())
+
+        val request = GuestModuleLoadRequest(
+            targetPackageName = "com.guest.target",
+            processName = "com.guest.target",
+            targetAppInfo = mockk<ApplicationInfo>(relaxed = true),
+            targetClassLoader = javaClass.classLoader!!,
+            candidates = listOf(
+                candidate("com.mod.spoofed100", Api100TwoArgModule::class.java, listOf("com.guest.target")),
+            ),
+            explicitScopes = listOf(ModuleScope("com.mod.spoofed100", "com.guest.target")),
+            moduleAppInfoFactory = { mockk<ApplicationInfo>(relaxed = true) },
+        )
+
+        val report = assertInstanceOf(
+            AppResult.Success::class.java,
+            engine.loadModulesForTarget(request),
+        ).data as ModuleLoadReport
+
+        assertTrue(report.loadedModulePackages.isEmpty())
+        val failure = report.failures.single()
+        assertEquals(XposedModuleMetadataParser.CODE_UNSUPPORTED_API, failure.code)
+        assertTrue(failure.message.contains("API 100"))
+        assertTrue(failure.message.contains("no-arg constructor"))
     }
 
     private fun buildTargetLoadRequest(): GuestModuleLoadRequest = GuestModuleLoadRequest(

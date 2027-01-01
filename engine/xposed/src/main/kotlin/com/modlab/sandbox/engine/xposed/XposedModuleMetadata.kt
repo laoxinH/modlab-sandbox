@@ -89,7 +89,8 @@ class XposedModuleMetadataParser {
         }
         val props = parseProperties(modulePropText)
         val minApi = props[KEY_MIN_API_VERSION]?.toIntOrNull()
-        val targetApi = props[KEY_TARGET_API_VERSION]?.toIntOrNull() ?: minApi
+        val rawTargetApi = props[KEY_TARGET_API_VERSION]
+        val targetApi = if (rawTargetApi == null) minApi else rawTargetApi.toIntOrNull()
         val apiValidation = validateApiVersion(minApi, targetApi, packageNameHint)
         val entryClasses = parseLineList(javaInitText)
         return when {
@@ -121,16 +122,23 @@ class XposedModuleMetadataParser {
             message = "Missing or non-numeric minApiVersion in $ENTRY_MODULE_PROP",
         )
 
-        minApi < MIN_SUPPORTED_API || minApi > MAX_SUPPORTED_API -> failure(
+        targetApi == null || targetApi < minApi -> failure(
+            modulePackage = packageNameHint,
+            code = CODE_INVALID_API_VERSION,
+            message = "Invalid libxposed API range in $ENTRY_MODULE_PROP: " +
+                "minApiVersion=$minApi, targetApiVersion=$targetApi",
+        )
+
+        minApi < MIN_LIBXPOSED_DECLARED_API || minApi > MAX_SUPPORTED_API -> failure(
             modulePackage = packageNameHint,
             code = CODE_UNSUPPORTED_API,
             message = "Unsupported libxposed minApiVersion=$minApi (supported: $MIN_SUPPORTED_API..$MAX_SUPPORTED_API)",
         )
 
-        targetApi != null && targetApi < MIN_SUPPORTED_API -> failure(
+        targetApi < MIN_SUPPORTED_API -> failure(
             modulePackage = packageNameHint,
             code = CODE_UNSUPPORTED_API,
-            message = "Unsupported libxposed targetApiVersion=$targetApi (minimum: $MIN_SUPPORTED_API)",
+            message = "Unsupported libxposed API range $minApi..$targetApi (framework requires >= $MIN_SUPPORTED_API)",
         )
 
         else -> null
@@ -202,6 +210,7 @@ class XposedModuleMetadataParser {
         const val KEY_NAME = "name"
         const val KEY_VERSION = "version"
 
+        const val MIN_LIBXPOSED_DECLARED_API = 100
         const val MIN_SUPPORTED_API = XposedInterface.API_101
         const val MAX_SUPPORTED_API = XposedInterface.API_102
         const val LEGACY_MIN_API_VERSION = XposedModule.LEGACY_MIN_API_VERSION

@@ -112,6 +112,8 @@ class ModulesViewModel private constructor(
         when (event) {
             is ModulesUiEvent.SelectSourceFilter -> mutableUiState.update { it.copy(sourceFilter = event.filter) }
 
+            is ModulesUiEvent.SelectStatusFilter -> mutableUiState.update { it.copy(statusFilter = event.filter) }
+
             is ModulesUiEvent.UpdateSearchQuery -> mutableUiState.update { it.copy(searchQuery = event.query) }
 
             is ModulesUiEvent.ShowInfoMessage -> showInfo(event.message)
@@ -172,8 +174,8 @@ class ModulesViewModel private constructor(
                 }
                 .collect { modules ->
                     val sorted = modules.sortedWith(
-                        compareByDescending<XposedModule> { it.isEnabled }
-                            .thenBy { it.name.lowercase() },
+                        compareBy<XposedModule> { it.name.lowercase() }
+                            .thenBy { it.packageName },
                     )
                     mutableUiState.update { state ->
                         state.copy(isLoading = false, modules = sorted)

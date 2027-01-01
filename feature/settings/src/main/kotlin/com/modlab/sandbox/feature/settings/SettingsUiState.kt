@@ -71,8 +71,8 @@ data class SettingsUiState(
             RuntimeEnvironmentSpec(
                 id = RuntimeSpecId.XPOSED_RUNTIME,
                 title = "ART / Xposed 运行时",
-                value = "LSPlant + libxposed API 102",
-                detail = "现代 Chain 拦截器链与模块异常隔离",
+                value = "LSPlant + API 101–102 / 旧版 82–93",
+                detail = "现代 Chain 拦截器链、隔离旧版兼容层与模块异常隔离",
             ),
             nativeIoBackendSpec(engineHealth?.nativeIoBackend),
         )
