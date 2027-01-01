@@ -114,9 +114,14 @@ data class ModulesUiState(
         get() = sourceFilteredModules.count { !it.isEnabled }
 
     val visibleModules: List<XposedModule>
-        get() = sourceFilteredModules
-            .filter { it.matchesStatusFilter(statusFilter) }
-            .filterMatchesQuery(searchQuery)
+        get() {
+            val scoped = if (isSearchActive) {
+                sourceFilteredModules
+            } else {
+                sourceFilteredModules.filter { it.matchesStatusFilter(statusFilter) }
+            }
+            return scoped.filterMatchesQuery(searchQuery)
+        }
 
     val visibleHostModules: List<XposedModule>
         get() = visibleModules.filter { it.source == ModuleSource.HOST_INSTALLED }

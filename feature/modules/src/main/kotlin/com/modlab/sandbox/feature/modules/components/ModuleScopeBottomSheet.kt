@@ -87,6 +87,7 @@ fun ModuleScopeBottomSheet(
                 moduleName = editorState.module.name,
                 selectedCount = editorState.selectedTargets.size,
                 totalApps = installedApps.size,
+                isStaticScope = editorState.module.staticScope,
                 onSelectAll = onSelectAll,
                 onClearAll = onClearAll,
             )
@@ -111,12 +112,14 @@ fun ModuleScopeBottomSheet(
     }
 }
 
+@Suppress("LongParameterList")
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun ScopeSheetHeader(
     moduleName: String,
     selectedCount: Int,
     totalApps: Int,
+    isStaticScope: Boolean,
     onSelectAll: () -> Unit,
     onClearAll: () -> Unit,
 ) {
@@ -137,7 +140,7 @@ private fun ScopeSheetHeader(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            if (totalApps > 0) {
+            if (totalApps > 0 && !isStaticScope) {
                 Row(horizontalArrangement = Arrangement.spacedBy(ModLabSpacing.ExtraSmall)) {
                     TextButton(onClick = onSelectAll) { Text(text = "全选") }
                     TextButton(onClick = onClearAll) { Text(text = "清空") }

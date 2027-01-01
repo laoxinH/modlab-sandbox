@@ -95,7 +95,7 @@ private fun EngineHealthSnapshot.xposedMetric(guestIdle: Boolean): DiagnosticMet
         id = DiagnosticMetricId.XPOSED,
         title = "Xposed 模块引擎",
         valueLabel = LABEL_STANDBY,
-        supportingText = "支持标准 Xposed API 102 模块运行（LSPlant）",
+        supportingText = "支持 libxposed API 101–102 及旧版 API 82–93 模块运行（LSPlant）",
         status = DiagnosticStatus.STANDBY,
     )
 
@@ -110,7 +110,7 @@ private fun EngineHealthSnapshot.xposedMetric(guestIdle: Boolean): DiagnosticMet
     else -> guestBooleanMetric(
         id = DiagnosticMetricId.XPOSED,
         title = "Xposed 模块引擎",
-        supportingText = "支持标准 Xposed API 102 模块运行（LSPlant）",
+        supportingText = "支持 libxposed API 101–102 及旧版 API 82–93 模块运行（LSPlant）",
         isReady = isXposedReady,
         readyLabel = "已就绪",
         failedLabel = "未就绪",

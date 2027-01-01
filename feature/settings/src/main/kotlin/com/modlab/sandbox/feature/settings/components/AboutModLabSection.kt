@@ -90,7 +90,7 @@ internal fun ModLabBrandHeroCard(modifier: Modifier = Modifier) {
                         )
                     }
                     Text(
-                        text = "无 Root 应用隔离沙盒与现代 Xposed 模块容器",
+                        text = "无 Root 应用隔离沙盒与 Xposed 模块容器",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -104,7 +104,11 @@ internal fun ModLabBrandHeroCard(modifier: Modifier = Modifier) {
                 ModLabTonePill(text = "64位", tone = ModLabIconTone.NEUTRAL)
                 ModLabTonePill(text = "16KB 页对齐", tone = ModLabIconTone.NEUTRAL)
                 ModLabTonePill(
-                    text = "API ${ModLabVersion.XPOSED_API_VERSION}",
+                    text = "API 101–${ModLabVersion.XPOSED_API_VERSION}",
+                    tone = ModLabIconTone.TERTIARY,
+                )
+                ModLabTonePill(
+                    text = "旧版 82–93",
                     tone = ModLabIconTone.TERTIARY,
                 )
             }
@@ -249,7 +253,7 @@ private fun buildStaticAboutEntries(): List<StaticAboutEntry> = listOf(
     StaticAboutEntry(
         title = "核心引擎技术栈",
         detail = "LSPLT 静态 PLT/GOT · LSPlant ART Hook · ShadowHook · " +
-            "Binder Stub 回环 · libxposed API ${ModLabVersion.XPOSED_API_VERSION}",
+            "Binder Stub 回环 · libxposed API 101–${ModLabVersion.XPOSED_API_VERSION} / 旧版 API 82–93",
         badge = "Apache-2.0",
         icon = { ModLabIcons.Code },
     ),
