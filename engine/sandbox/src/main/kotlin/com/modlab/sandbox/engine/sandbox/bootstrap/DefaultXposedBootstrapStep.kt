@@ -80,6 +80,7 @@ class DefaultXposedBootstrapStep(
         explicitScopes = request.explicitScopes,
         userId = request.packageRecord.userId,
         isFirstPackage = true,
+        sandboxRoot = request.sandboxRoot,
         appComponentFactory = environment.appComponentFactory,
         moduleAppInfoFactory = { candidate -> assetPreparer.resolveApplicationInfo(candidate, request.sandboxRoot) },
         moduleLibrarySearchPathFactory = { candidate, appInfo ->

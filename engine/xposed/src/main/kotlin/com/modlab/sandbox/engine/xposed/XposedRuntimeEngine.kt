@@ -8,71 +8,13 @@ import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.core.error.EngineError
 import com.modlab.sandbox.core.model.ModuleScope
 import com.modlab.sandbox.core.model.VirtualApp
-import dalvik.system.PathClassLoader
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedInterfaceWrapper
 import io.github.libxposed.api.XposedModuleInterface
-import java.io.File
 import java.lang.reflect.Executable
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
-
-fun interface ModuleClassLoaderFactory {
-    fun create(apkPath: String, librarySearchPath: String?, parent: ClassLoader): ClassLoader
-}
-
-/**
- * Isolating parent [ClassLoader] for Xposed modules loaded inside an R8-obfuscated host.
- *
- * Exposes ONLY `io.github.libxposed.api.*` from the host framework classloader while delegating
- * JDK/Android framework classes to the bootstrap classloader. This prevents parent-first collisions
- * between host R8-obfuscated class names (e.g. `rg1`, `a`, `b`) and identically obfuscated classes
- * inside third-party module APKs.
- */
-class ModuleApiFilterClassLoader(
-    private val apiParent: ClassLoader,
-    bootParent: ClassLoader? = defaultBootClassLoader(),
-) : ClassLoader(bootParent) {
-    override fun loadClass(name: String, resolve: Boolean): Class<*> {
-        if (name.startsWith(LIBXPOSED_API_PREFIX)) {
-            return apiParent.loadClass(name)
-        }
-        return super.loadClass(name, resolve)
-    }
-
-    companion object {
-        private const val LIBXPOSED_API_PREFIX = "io.github.libxposed.api."
-
-        private fun defaultBootClassLoader(): ClassLoader? =
-            String::class.java.classLoader ?: getSystemClassLoader()?.parent
-    }
-}
-
-object DefaultModuleClassLoaderFactory : ModuleClassLoaderFactory {
-    override fun create(apkPath: String, librarySearchPath: String?, parent: ClassLoader): ClassLoader {
-        val apkFile = File(apkPath)
-        if (apkFile.isFile && apkFile.canWrite()) {
-            apkFile.setReadOnly()
-        }
-        val effectiveLibPath = buildLibrarySearchPath(apkPath, librarySearchPath)
-        val filteredParent = ModuleApiFilterClassLoader(apiParent = parent)
-        return PathClassLoader(apkPath, effectiveLibPath, filteredParent)
-    }
-
-    internal fun buildLibrarySearchPath(apkPath: String, extraSearchPath: String?): String {
-        val parts = linkedSetOf<String>()
-        extraSearchPath
-            ?.split(File.pathSeparatorChar)
-            ?.map(String::trim)
-            ?.filter(String::isNotEmpty)
-            ?.forEach(parts::add)
-        if (apkPath.isNotBlank()) {
-            parts.add("$apkPath!/lib/arm64-v8a")
-        }
-        return parts.joinToString(File.pathSeparator)
-    }
-}
 
 data class GuestModuleLoadRequest(
     val targetPackageName: String,
@@ -83,6 +25,7 @@ data class GuestModuleLoadRequest(
     val explicitScopes: List<ModuleScope> = emptyList(),
     val userId: Int = VirtualApp.DEFAULT_USER_ID,
     val isFirstPackage: Boolean = true,
+    val sandboxRoot: String = "",
     val appComponentFactory: AppComponentFactory? = null,
     val moduleAppInfoFactory: (DiscoveredXposedModule) -> ApplicationInfo = { candidate ->
         ApplicationInfo().apply {
@@ -137,6 +80,7 @@ class XposedRuntimeEngine(
 
     private val initialized = AtomicBoolean(false)
     private val loadedModules = ConcurrentHashMap<String, LoadedModuleSession>()
+    private val legacyModules = ConcurrentHashMap<String, LegacyXposedModuleLoader.LegacyModuleSession>()
     private val moduleLogSinkRef = AtomicReference(moduleLogSink)
     private val delegatingLogSink = ModuleAwareXposedLogSink { modulePackage, priority, tag, message, throwable ->
         moduleLogSinkRef.get()?.log(modulePackage, priority, tag, message, throwable)
@@ -144,6 +88,11 @@ class XposedRuntimeEngine(
             logSink.log(priority, tag, message, throwable)
         }
     }
+    private val legacyModuleLoader = LegacyXposedModuleLoader(
+        dispatcher = dispatcher,
+        logSink = delegatingLogSink,
+        classLoaderFactory = classLoaderFactory,
+    )
 
     fun setModuleLogSink(sink: ModuleAwareXposedLogSink?) {
         moduleLogSinkRef.set(sink)
@@ -202,6 +151,7 @@ class XposedRuntimeEngine(
             } else {
                 when (val initResult = backend.initialize()) {
                     is AppResult.Success -> {
+                        LegacyXposedRuntime.bind(dispatcher, delegatingLogSink)
                         initialized.set(true)
                         AppResult.Success(Unit)
                     }
@@ -278,27 +228,46 @@ class XposedRuntimeEngine(
     }
 
     fun unloadModule(modulePackageName: String): AppResult<Unit> {
-        val session = loadedModules.remove(modulePackageName)
-            ?: return AppResult.Success(Unit)
-        session.detach()
+        loadedModules.remove(modulePackageName)?.detach()
+        legacyModules.remove(modulePackageName)?.detach()
         return AppResult.Success(Unit)
     }
 
     fun unloadAll() {
         val keys = loadedModules.keys.toList()
         keys.forEach { key -> loadedModules.remove(key)?.detach() }
+        legacyModules.keys.toList().forEach { key -> legacyModules.remove(key)?.detach() }
     }
 
-    fun loadedModulePackages(): Set<String> = loadedModules.keys.toSet()
+    fun loadedModulePackages(): Set<String> = loadedModules.keys.toSet() + legacyModules.keys.toSet()
+
+    private fun loadSingleModule(
+        candidate: DiscoveredXposedModule,
+        request: GuestModuleLoadRequest,
+        dispatchPackageReady: Boolean,
+    ): AppResult<Unit> = when {
+        candidate.metadataError != null -> AppResult.Failure(candidate.metadataError)
+        candidate.metadata.isLegacy -> loadLegacyModule(candidate, request)
+        else -> loadModernModule(candidate, request, dispatchPackageReady)
+    }
+
+    private fun loadLegacyModule(candidate: DiscoveredXposedModule, request: GuestModuleLoadRequest): AppResult<Unit> =
+        when (val loaded = legacyModuleLoader.load(candidate, request)) {
+            is AppResult.Failure -> loaded
+
+            is AppResult.Success -> {
+                legacyModules.put(candidate.module.packageName, loaded.data)?.detach()
+                AppResult.Success(Unit)
+            }
+        }
 
     @Suppress("TooGenericExceptionCaught")
-    private fun loadSingleModule(
+    private fun loadModernModule(
         candidate: DiscoveredXposedModule,
         request: GuestModuleLoadRequest,
         dispatchPackageReady: Boolean,
     ): AppResult<Unit> {
         val modulePkg = candidate.module.packageName
-        candidate.metadataError?.let { return AppResult.Failure(it) }
         if (candidate.metadata.entryClasses.isEmpty()) {
             return AppResult.Failure(
                 EngineError.Xposed(
@@ -310,19 +279,7 @@ class XposedRuntimeEngine(
             )
         }
         val moduleAppInfo = request.moduleAppInfoFactory(candidate)
-        val xposedInterface = ModLabXposedInterface(
-            modulePackage = modulePkg,
-            moduleAppInfo = moduleAppInfo,
-            dispatcher = dispatcher,
-            backend = backend,
-            moduleLogSink = delegatingLogSink,
-            remotePrefsProvider = request.remotePrefsFactory?.let { factory -> { group -> factory(candidate, group) } },
-            remoteFilesLister = request.remoteFilesListerFactory?.invoke(candidate),
-            remoteFileOpener = request.remoteFileOpenerFactory?.invoke(candidate),
-            frameworkProperties = ModLabXposedInterface.resolveFrameworkProperties(
-                advertiseSystemCapCompat = candidate.module.advertiseSystemCapCompat,
-            ),
-        )
+        val xposedInterface = buildXposedInterface(candidate, moduleAppInfo, request)
         return try {
             val parentLoader = XposedModuleInterface::class.java.classLoader ?: request.targetClassLoader
             val libSearchPath = request.moduleLibrarySearchPathFactory(candidate, moduleAppInfo)
@@ -344,6 +301,24 @@ class XposedRuntimeEngine(
             )
         }
     }
+
+    private fun buildXposedInterface(
+        candidate: DiscoveredXposedModule,
+        moduleAppInfo: ApplicationInfo,
+        request: GuestModuleLoadRequest,
+    ): ModLabXposedInterface = ModLabXposedInterface(
+        modulePackage = candidate.module.packageName,
+        moduleAppInfo = moduleAppInfo,
+        dispatcher = dispatcher,
+        backend = backend,
+        moduleLogSink = delegatingLogSink,
+        remotePrefsProvider = request.remotePrefsFactory?.let { factory -> { group -> factory(candidate, group) } },
+        remoteFilesLister = request.remoteFilesListerFactory?.invoke(candidate),
+        remoteFileOpener = request.remoteFileOpenerFactory?.invoke(candidate),
+        frameworkProperties = ModLabXposedInterface.resolveFrameworkProperties(
+            advertiseSystemCapCompat = candidate.module.advertiseSystemCapCompat,
+        ),
+    )
 
     private fun instantiateEntries(
         candidate: DiscoveredXposedModule,

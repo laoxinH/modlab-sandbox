@@ -139,8 +139,16 @@ data class XposedModule(
     val isSandboxSameUidHosted: Boolean
         get() = hostingMode == ModuleHostingMode.SANDBOX_SAME_UID
 
+    val isLegacyApi: Boolean
+        get() = apiVersion in LEGACY_MIN_API_VERSION..LEGACY_MAX_API_VERSION
+
     val needsManagerOrProviderHosting: Boolean
         get() = !settingsActivityClassName.isNullOrBlank() || hasXposedServiceProvider || hasCustomContentProvider
+
+    companion object {
+        const val LEGACY_MIN_API_VERSION = 82
+        const val LEGACY_MAX_API_VERSION = 93
+    }
 }
 
 data class ModuleScope(

@@ -87,7 +87,9 @@ class HostModulePackageChangeReceiver(
 
     companion object {
         private const val TAG = "HostModulePkgReceiver"
+        private const val UTF8_BOM = "\uFEFF"
         private const val ENTRY_MODULE_PROP = "META-INF/xposed/module.prop"
+        private const val ENTRY_LEGACY_XPOSED_INIT = "assets/xposed_init"
 
         fun createIntentFilter(): IntentFilter = IntentFilter().apply {
             addAction(Intent.ACTION_PACKAGE_ADDED)
@@ -102,9 +104,19 @@ class HostModulePackageChangeReceiver(
                 PackageManager.ApplicationInfoFlags.of(0L),
             )
             val sourceApk = File(appInfo.sourceDir ?: return false)
+            hasXposedMetadataInApk(sourceApk)
+        }.getOrDefault(false)
+
+        internal fun hasXposedMetadataInApk(sourceApk: File): Boolean = runCatching {
             if (!sourceApk.isFile || !sourceApk.canRead()) return false
             ZipFile(sourceApk).use { zip ->
-                zip.getEntry(ENTRY_MODULE_PROP) != null
+                if (zip.getEntry(ENTRY_MODULE_PROP) != null) return true
+                val legacyEntry = zip.getEntry(ENTRY_LEGACY_XPOSED_INIT) ?: return false
+                zip.getInputStream(legacyEntry).bufferedReader(Charsets.UTF_8).use { reader ->
+                    reader.lineSequence().any { line ->
+                        line.removePrefix(UTF8_BOM).substringBefore('#').trim().isNotEmpty()
+                    }
+                }
             }
         }.getOrDefault(false)
     }

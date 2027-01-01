@@ -162,10 +162,23 @@ private fun ModuleMetadataRow(
             isInstalledInSandbox = isInstalledInSandbox,
         )
         MetadataPill(text = sourceLabel, containerColor = sourceBg, contentColor = sourceFg)
+        val (apiLabel, apiBg, apiFg) = if (module.isLegacyApi) {
+            Triple(
+                "旧版 API 82–93",
+                MaterialTheme.colorScheme.tertiaryContainer,
+                MaterialTheme.colorScheme.onTertiaryContainer,
+            )
+        } else {
+            Triple(
+                "API ${module.apiVersion}",
+                MaterialTheme.colorScheme.surfaceContainerHigh,
+                MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
         MetadataPill(
-            text = "API ${module.apiVersion}",
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            text = apiLabel,
+            containerColor = apiBg,
+            contentColor = apiFg,
         )
         val scopeBadge = ModulesScopeStateReducer.resolveScopeBadge(module, scopeCount)
         val (scopeBg, scopeFg) = when (scopeBadge.kind) {

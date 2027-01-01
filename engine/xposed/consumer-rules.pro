@@ -31,4 +31,18 @@
 -keep class com.modlab.sandbox.engine.xposed.ModuleRemoteStorage { *; }
 -keep class com.modlab.sandbox.engine.xposed.ModuleApiFilterClassLoader { *; }
 
+# Isolated legacy Xposed API 82-93 compatibility layer (loaded reflectively by legacy module APKs)
+-keep class de.robv.android.xposed.** { *; }
+-keep interface de.robv.android.xposed.** { *; }
+-keep class android.content.res.XResources { *; }
+-keep class android.content.res.XResources$* { *; }
+-keep class android.content.res.XModuleResources { *; }
+-keep class android.content.res.XResForwarder { *; }
+-keep class android.app.AndroidAppHelper { *; }
+-keep class external.org.apache.commons.lang3.** { *; }
+-keep class com.modlab.sandbox.engine.xposed.LegacyXposedRuntime { *; }
+-keep class com.modlab.sandbox.engine.xposed.LegacyXposedRuntime$* { *; }
+-keep class com.modlab.sandbox.engine.xposed.LegacyXposedModuleLoader { *; }
+-keep class com.modlab.sandbox.engine.xposed.LegacyXposedModuleLoader$* { *; }
+
 -keepattributes Signature,InnerClasses,EnclosingMethod,*Annotation*
