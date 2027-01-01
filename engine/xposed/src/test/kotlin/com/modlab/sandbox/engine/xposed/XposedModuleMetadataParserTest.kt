@@ -54,22 +54,56 @@ class XposedModuleMetadataParserTest {
     }
 
     @Test
-    fun `rejects apk missing module prop as legacy or non-xposed`(@TempDir tempDir: Path) {
+    fun `parses legacy api 82-93 apk with assets xposed_init including BOM and comments`(@TempDir tempDir: Path) {
+        val bom = "\uFEFF"
         val apk = writeZip(
             tempDir.resolve("legacy-api82.apk").toFile(),
-            mapOf("assets/xposed_init" to "de.robv.android.xposed.LegacyMod"),
+            mapOf(
+                XposedModuleMetadataParser.ENTRY_LEGACY_XPOSED_INIT to """
+                    $bom# legacy entry list
+                    com.legacy.mod.MainHook
+                    com.legacy.mod.ExtraHook # inline comment
+                    com.legacy.mod.MainHook
+                """.trimIndent(),
+            ),
         )
 
         val result = parser.parseApk(apk, "com.legacy.mod")
 
-        val failure = assertInstanceOf(AppResult.Failure::class.java, result)
-        val error = assertInstanceOf(EngineError.Xposed::class.java, failure.error)
-        assertEquals("ENG_XP_MISSING_MODULE_PROP", error.code)
-        assertEquals("com.legacy.mod", error.modulePackage)
+        val metadata = assertInstanceOf(AppResult.Success::class.java, result).data as XposedModuleMetadata
+        assertTrue(metadata.isLegacy)
+        assertEquals(82, metadata.minApiVersion)
+        assertEquals(93, metadata.targetApiVersion)
+        assertFalse(metadata.staticScope)
+        assertEquals(listOf("com.legacy.mod.MainHook", "com.legacy.mod.ExtraHook"), metadata.entryClasses)
+        assertTrue(metadata.defaultScopes.isEmpty())
     }
 
     @Test
-    fun `rejects unsupported api versions including api 82 api 100 and api 103`() {
+    fun `rejects apk missing module prop and non-empty assets xposed_init`(@TempDir tempDir: Path) {
+        val regularApk = writeZip(
+            tempDir.resolve("regular-app.apk").toFile(),
+            mapOf("AndroidManifest.xml" to "stub"),
+        )
+        val regularResult = parser.parseApk(regularApk, "com.regular.app")
+        val regularFailure = assertInstanceOf(AppResult.Failure::class.java, regularResult)
+        val regularError = assertInstanceOf(EngineError.Xposed::class.java, regularFailure.error)
+        assertEquals(XposedModuleMetadataParser.CODE_MISSING_MODULE_PROP, regularError.code)
+        assertEquals("com.regular.app", regularError.modulePackage)
+
+        val emptyLegacyApk = writeZip(
+            tempDir.resolve("empty-legacy.apk").toFile(),
+            mapOf(XposedModuleMetadataParser.ENTRY_LEGACY_XPOSED_INIT to "# comment only\n   "),
+        )
+        val emptyResult = parser.parseApk(emptyLegacyApk, "com.empty.legacy")
+        assertEquals(
+            XposedModuleMetadataParser.CODE_MISSING_MODULE_PROP,
+            assertInstanceOf(AppResult.Failure::class.java, emptyResult).error.code,
+        )
+    }
+
+    @Test
+    fun `rejects unsupported api versions including api 82 api 100 and api 103`(@TempDir tempDir: Path) {
         for (badApi in listOf(82, 100, 103)) {
             val result = parser.parseRawContent(
                 modulePropText = "minApiVersion=$badApi",
@@ -81,6 +115,20 @@ class XposedModuleMetadataParserTest {
             val error = assertInstanceOf(EngineError.Xposed::class.java, failure.error)
             assertEquals("ENG_XP_UNSUPPORTED_API", error.code)
         }
+
+        // Even if assets/xposed_init exists, an explicit module.prop with minApiVersion=100 is still rejected.
+        val api100Apk = writeZip(
+            tempDir.resolve("api100-with-init.apk").toFile(),
+            mapOf(
+                XposedModuleMetadataParser.ENTRY_MODULE_PROP to "minApiVersion=100",
+                XposedModuleMetadataParser.ENTRY_JAVA_INIT to "com.bad.api100.ModernEntry",
+                XposedModuleMetadataParser.ENTRY_LEGACY_XPOSED_INIT to "com.bad.api100.LegacyEntry",
+            ),
+        )
+        assertEquals(
+            XposedModuleMetadataParser.CODE_UNSUPPORTED_API,
+            assertInstanceOf(AppResult.Failure::class.java, parser.parseApk(api100Apk, "com.bad.api100")).error.code,
+        )
     }
 
     @Test
