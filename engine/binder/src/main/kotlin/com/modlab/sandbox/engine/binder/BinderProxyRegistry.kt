@@ -292,7 +292,11 @@ class BinderProxyRegistry(private val binderContext: BinderContext) {
             ),
             UserManagerProxy(binderContext, serviceManagerHook),
             ConnectivityManagerProxy(binderContext, serviceManagerHook),
-            UriGrantsManagerProxy(binderContext, serviceManagerHook),
+            UriGrantsManagerProxy(
+                binderContext = binderContext,
+                serviceManagerHook = serviceManagerHook,
+                uriTransformer = delegates.contentProviderUriTransformer,
+            ),
             ShortcutManagerProxy(binderContext, serviceManagerHook),
             LocaleManagerProxy(binderContext, serviceManagerHook),
             WifiManagerProxy(binderContext, serviceManagerHook),

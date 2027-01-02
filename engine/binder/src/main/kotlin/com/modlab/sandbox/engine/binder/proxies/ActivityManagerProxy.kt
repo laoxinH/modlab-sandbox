@@ -46,6 +46,13 @@ class ActivityManagerProxy(
         serviceName = SERVICE_NAME,
         config = coldStartConfig,
     )
+    private val providerHelper = ActivityManagerProviderHelper(
+        serviceName = SERVICE_NAME,
+        binderContext = binderContext,
+        onError = { methodName, code, message, cause ->
+            recordInvocationError(methodName, code, message, cause)
+        },
+    )
 
     init {
         registerInterceptors(
@@ -71,9 +78,18 @@ class ActivityManagerProxy(
             "publishService",
             "serviceDoneExecuting",
             "setServiceForeground",
-            "checkUriPermission",
             "getServices",
             interceptor = RewriteArgsInterceptor(),
+        )
+        registerInterceptors(
+            "grantUriPermission",
+            "revokeUriPermission",
+            interceptor = MethodInterceptor { interceptUriPermissionMutation(it) },
+        )
+        registerInterceptors(
+            "checkUriPermission",
+            "checkUriPermissions",
+            interceptor = MethodInterceptor { interceptCheckUriPermission(it) },
         )
         registerInterceptor("checkPermission") { inv ->
             legacyStorageBridge?.interceptCheckPermissionOrProceed(inv) ?: RewriteArgsInterceptor().intercept(inv)
@@ -274,8 +290,34 @@ class ActivityManagerProxy(
         }
     }
 
+    private fun interceptUriPermissionMutation(invocation: InvocationContext): Any? {
+        contentProviderProxy?.let { proxy ->
+            UriPermissionGrantHelper.rewriteUriArgs(invocation.args, proxy::encodeGuestUri)
+        }
+        invocation.rewriteArgs(RewriteOptions.PACKAGE_AND_ATTRIBUTION_ONLY)
+        return try {
+            invocation.proceed()
+        } catch (ex: SecurityException) {
+            recordInvocationError(
+                methodName = invocation.method.name,
+                code = BinderErrorCodes.SECURITY_DEGRADED,
+                message = "IActivityManager.${invocation.method.name} SecurityException degraded safely",
+                cause = ex,
+            )
+            invocation.defaultReturnValue()
+        }
+    }
+
+    private fun interceptCheckUriPermission(invocation: InvocationContext): Any? {
+        contentProviderProxy?.let { proxy ->
+            UriPermissionGrantHelper.rewriteUriArgs(invocation.args, proxy::encodeGuestUri)
+        }
+        invocation.rewriteArgs(RewriteOptions.PACKAGE_AND_ATTRIBUTION_ONLY)
+        return invocation.proceed()
+    }
+
     private fun interceptContentProviderAcquisition(invocation: InvocationContext): Any? {
-        val resolved = resolveAndRewriteProviderAuthority(invocation)
+        val resolved = providerHelper.resolveAndRewriteProviderAuthority(invocation, contentProviderResolutionDelegate)
         invocation.rewriteArgs()
         if (resolved != null && isLocalSlotStubAuthority(resolved.stubAuthority)) {
             // The stub provider for this slot lives in the same process. Presenting the host
@@ -304,7 +346,12 @@ class ActivityManagerProxy(
         }
         if (holder != null) {
             contentProviderProxy?.let { providerProxy ->
-                wrapContentProviderHolder(holder, providerProxy, invocation.method.name, resolved?.guestAuthority)
+                providerHelper.wrapContentProviderHolder(
+                    holder = holder,
+                    providerProxy = providerProxy,
+                    methodName = invocation.method.name,
+                    targetGuestAuthority = resolved?.guestAuthority,
+                )
             }
         }
         return holder
@@ -322,83 +369,6 @@ class ActivityManagerProxy(
         for (index in invocation.args.indices) {
             if (invocation.args[index] == guest) {
                 invocation.args[index] = host
-            }
-        }
-    }
-
-    private fun resolveAndRewriteProviderAuthority(invocation: InvocationContext): ResolvedStubProvider? {
-        val delegate = contentProviderResolutionDelegate ?: return null
-        val primary = findMatchingAuthority(invocation, delegate, allowGuestPackageName = false)
-        return primary ?: findMatchingAuthority(invocation, delegate, allowGuestPackageName = true)
-    }
-
-    private fun findMatchingAuthority(
-        invocation: InvocationContext,
-        delegate: ContentProviderResolutionDelegate,
-        allowGuestPackageName: Boolean,
-    ): ResolvedStubProvider? {
-        val stringIndices = invocation.args.indices.filter { invocation.args[it] is String }
-        for (index in stringIndices) {
-            val candidate = invocation.args[index] as? String ?: continue
-            val isSkipped = if (allowGuestPackageName) {
-                candidate != binderContext.guestPackageName ||
-                    (stringIndices.size >= 2 && index == stringIndices.first())
-            } else {
-                shouldSkipAuthorityCandidate(candidate)
-            }
-            if (!isSkipped) {
-                val resolved = delegate.resolveStubProvider(candidate)
-                if (resolved != null) {
-                    invocation.args[index] = resolved.stubAuthority
-                    return resolved
-                }
-            }
-        }
-        return null
-    }
-
-    private fun shouldSkipAuthorityCandidate(candidate: String): Boolean {
-        if (candidate.isBlank()) return true
-        if (candidate == binderContext.hostPackageName || candidate == binderContext.guestPackageName) return true
-        val hostProcessPrefix = "${binderContext.hostPackageName}:"
-        val guestProcessPrefix = "${binderContext.guestPackageName}:"
-        return candidate.startsWith(hostProcessPrefix) || candidate.startsWith(guestProcessPrefix)
-    }
-
-    private fun wrapContentProviderHolder(
-        holder: Any,
-        providerProxy: ContentProviderProxy,
-        methodName: String,
-        targetGuestAuthority: String?,
-    ) {
-        val providerResult = BinderReflection.getFieldValue(holder, holder.javaClass, "provider", SERVICE_NAME)
-        val rawProvider = (providerResult as? AppResult.Success)?.data ?: return
-        when (val wrapped = providerProxy.wrap(rawProvider, targetGuestAuthority = targetGuestAuthority)) {
-            is AppResult.Success -> {
-                val setResult = BinderReflection.setFieldValue(
-                    target = holder,
-                    clazz = holder.javaClass,
-                    fieldName = "provider",
-                    value = wrapped.data,
-                    serviceName = SERVICE_NAME,
-                )
-                if (setResult is AppResult.Failure) {
-                    recordInvocationError(
-                        methodName = methodName,
-                        code = BinderErrorCodes.REFLECTION_FIELD_FAILED,
-                        message = "Unable to replace ContentProviderHolder.provider",
-                        cause = setResult.error.cause,
-                    )
-                }
-            }
-
-            is AppResult.Failure -> {
-                recordInvocationError(
-                    methodName = methodName,
-                    code = wrapped.error.code,
-                    message = wrapped.error.message,
-                    cause = wrapped.error.cause,
-                )
             }
         }
     }

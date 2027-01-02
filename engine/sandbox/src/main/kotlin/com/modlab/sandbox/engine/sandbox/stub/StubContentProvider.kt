@@ -54,6 +54,16 @@ interface StubContentProviderDispatcher {
 
     fun openAssetFile(slotIndex: Int, uri: Uri, mode: String, signal: CancellationSignal?): AssetFileDescriptor?
 
+    fun openTypedAssetFile(
+        slotIndex: Int,
+        uri: Uri,
+        mimeTypeFilter: String,
+        opts: Bundle?,
+        signal: CancellationSignal?,
+    ): AssetFileDescriptor? = openAssetFile(slotIndex, uri, "r", signal)
+
+    fun getStreamTypes(slotIndex: Int, uri: Uri, mimeTypeFilter: String): Array<String>? = null
+
     fun applyBatch(
         slotIndex: Int,
         authority: String,
@@ -129,6 +139,20 @@ open class StubContentProvider : ContentProvider() {
 
     override fun openAssetFile(uri: Uri, mode: String, signal: CancellationSignal?): AssetFileDescriptor? =
         StubRuntimeHooks.awaitProviderDispatcher()?.openAssetFile(slotIndex, uri, mode, signal)
+
+    override fun openTypedAssetFile(uri: Uri, mimeTypeFilter: String, opts: Bundle?): AssetFileDescriptor? =
+        StubRuntimeHooks.awaitProviderDispatcher()?.openTypedAssetFile(slotIndex, uri, mimeTypeFilter, opts, null)
+
+    override fun openTypedAssetFile(
+        uri: Uri,
+        mimeTypeFilter: String,
+        opts: Bundle?,
+        signal: CancellationSignal?,
+    ): AssetFileDescriptor? =
+        StubRuntimeHooks.awaitProviderDispatcher()?.openTypedAssetFile(slotIndex, uri, mimeTypeFilter, opts, signal)
+
+    override fun getStreamTypes(uri: Uri, mimeTypeFilter: String): Array<String>? =
+        StubRuntimeHooks.awaitProviderDispatcher()?.getStreamTypes(slotIndex, uri, mimeTypeFilter)
 
     override fun applyBatch(operations: ArrayList<ContentProviderOperation>): Array<ContentProviderResult> =
         StubRuntimeHooks.awaitProviderDispatcher()?.applyBatch(slotIndex, "", operations) ?: emptyArray()

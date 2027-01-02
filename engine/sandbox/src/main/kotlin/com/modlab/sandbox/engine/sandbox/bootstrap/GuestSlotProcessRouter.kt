@@ -250,6 +250,12 @@ internal class GuestSlotProcessRouter(
     private fun lookupOrResolveStubAuthority(guestAuthority: String): String? =
         authorityToStubMap[guestAuthority] ?: resolveStubProvider(guestAuthority)?.stubAuthority
 
+    private fun encodeVirtualShareUri(uri: Uri): Uri? {
+        if (!uri.scheme.equals("content", ignoreCase = true)) return null
+        val stub = uri.authority?.let(::lookupOrResolveStubAuthority) ?: return null
+        return StubProviderUriCodec.encodeGuestUri(stub, uri).takeIf { it != uri }
+    }
+
     private fun rewriteIfVirtualActivity(
         intent: Intent,
         hasResultTo: Boolean = false,
@@ -262,7 +268,8 @@ internal class GuestSlotProcessRouter(
                 hostPackageName = request.hostPackageName,
             )
         if (intercepted != null) return intercepted
-        val resolved = resolveVirtualTarget(intent, VirtualComponentKind.ACTIVITY) ?: return null
+        val resolved = resolveVirtualTarget(intent, VirtualComponentKind.ACTIVITY)
+            ?: return GuestExternalShareUriRewriter.rewriteExternalIntentUris(intent, ::encodeVirtualShareUri)
         val targetSlot = resolveTargetSlot(resolved.packageName, resolved.processName, request.packageRecord.userId)
         val active = GuestContextIdentityPatcher.activeGuestActivity
         val differentGuestActivity = targetSlot == request.slotIndex &&

@@ -68,6 +68,8 @@ class ContentProviderProxy(
         return markInstalled()
     }
 
+    internal fun encodeGuestUri(uri: Uri): Uri = uriTransformer?.encodeGuestUri(uri) ?: uri
+
     /**
      * Wraps a concrete `IContentProvider` instance in an isolated dynamic proxy sharing this
      * proxy's type-based interceptors and diagnostic counters.

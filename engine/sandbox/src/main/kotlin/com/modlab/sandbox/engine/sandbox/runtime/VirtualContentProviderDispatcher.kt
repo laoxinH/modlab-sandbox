@@ -38,6 +38,7 @@ class VirtualContentProviderDispatcher(
     private val providerLookup: GuestProviderLookup = ActivityThreadProviderLookup(),
     private val reflector: HiddenApiReflector = HiddenApiReflector(),
     private val callingIdentity: GuestProviderCallingIdentity = GuestProviderCallingIdentity(reflector),
+    private val externalAccessGuard: ExternalProviderAccessGuard = ExternalProviderAccessGuard(),
     private val logger: ModLabLogger = NoOpModLabLogger,
 ) : StubContentProviderDispatcher {
     private val providersByAuthority = ConcurrentHashMap<String, ContentProvider>()
@@ -102,8 +103,9 @@ class VirtualContentProviderDispatcher(
         return provider.delete(guestUri, selection, selectionArgs)
     }
 
-    override fun call(slotIndex: Int, authority: String, method: String, arg: String?, extras: Bundle?): Bundle? =
-        if (method == GuestPrewarmContract.METHOD_PREWARM_GUEST) {
+    override fun call(slotIndex: Int, authority: String, method: String, arg: String?, extras: Bundle?): Bundle? {
+        externalAccessGuard.assertCallAllowed(method)
+        return if (method == GuestPrewarmContract.METHOD_PREWARM_GUEST) {
             handlePrewarmCall(slotIndex, extras)
         } else {
             val unpacked = StubProviderUriCodec.unpackCallMetadata(extras)
@@ -133,6 +135,7 @@ class VirtualContentProviderDispatcher(
                 null
             }
         }
+    }
 
     private fun handlePrewarmCall(slotIndex: Int, extras: Bundle?): Bundle {
         val targetPackage = extras?.getString(GuestPrewarmContract.KEY_PACKAGE_NAME).orEmpty()
@@ -182,6 +185,26 @@ class VirtualContentProviderDispatcher(
         }
     }
 
+    override fun openTypedAssetFile(
+        slotIndex: Int,
+        uri: Uri,
+        mimeTypeFilter: String,
+        opts: Bundle?,
+        signal: CancellationSignal?,
+    ): AssetFileDescriptor? {
+        val (provider, guestUri) = resolveForUri(slotIndex, uri) ?: return null
+        return if (signal != null) {
+            provider.openTypedAssetFile(guestUri, mimeTypeFilter, opts, signal)
+        } else {
+            provider.openTypedAssetFile(guestUri, mimeTypeFilter, opts)
+        }
+    }
+
+    override fun getStreamTypes(slotIndex: Int, uri: Uri, mimeTypeFilter: String): Array<String>? {
+        val (provider, guestUri) = resolveForUri(slotIndex, uri) ?: return null
+        return provider.getStreamTypes(guestUri, mimeTypeFilter)
+    }
+
     override fun applyBatch(
         slotIndex: Int,
         authority: String,
@@ -202,8 +225,20 @@ class VirtualContentProviderDispatcher(
 
     private fun resolveForUri(slotIndex: Int, uri: Uri): Pair<ContentProvider, Uri>? {
         val decoded = StubProviderUriCodec.decodeStubUri(uri)
-        val guestAuthority = decoded?.guestAuthority ?: uri.authority?.takeIf { it.isNotBlank() } ?: return null
-        val guestUri = decoded?.guestUri ?: uri
+        val rawAuthority = decoded?.guestAuthority ?: uri.authority?.takeIf { it.isNotBlank() } ?: return null
+        val guestAuthority = StubProviderUriCodec.stripUserIdPrefix(rawAuthority)
+        if (externalAccessGuard.isExternalCaller()) {
+            val report = (ensureBootstrappedForProvider(slotIndex) as? AppResult.Success)?.data
+            val userId = report?.userId ?: VirtualApp.DEFAULT_USER_ID
+            val component = componentResolver.resolveProviderByAuthority(guestAuthority, userId)
+            externalAccessGuard.assertUriAccessAllowed(decoded, guestAuthority, component)
+        }
+        val baseGuestUri = decoded?.guestUri ?: uri
+        val guestUri = if (guestAuthority != rawAuthority) {
+            baseGuestUri.buildUpon().authority(guestAuthority).build()
+        } else {
+            baseGuestUri
+        }
         val provider = resolveProvider(slotIndex, guestAuthority) ?: return null
         return provider to guestUri
     }
