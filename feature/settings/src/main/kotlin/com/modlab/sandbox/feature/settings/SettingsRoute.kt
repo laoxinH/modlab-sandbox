@@ -12,7 +12,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -20,11 +22,13 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.modlab.sandbox.core.model.IconBadgePolicy
 
 @Composable
 fun SettingsRoute(
     onNavigateToDiagnostics: () -> Unit,
     modifier: Modifier = Modifier,
+    onIconBadgePolicyChanged: (IconBadgePolicy) -> Unit = {},
     viewModel: SettingsViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -45,6 +49,16 @@ fun SettingsRoute(
             SettingsUiEvent.RefreshStoragePermission(Environment.isExternalStorageManager()),
         )
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    var lastSyncedBadgePolicy by remember { mutableStateOf<IconBadgePolicy?>(null) }
+    LaunchedEffect(uiState.isLoading, uiState.iconBadgePolicy) {
+        if (uiState.isLoading) return@LaunchedEffect
+        val previous = lastSyncedBadgePolicy
+        lastSyncedBadgePolicy = uiState.iconBadgePolicy
+        if (previous != null && previous != uiState.iconBadgePolicy) {
+            onIconBadgePolicyChanged(uiState.iconBadgePolicy)
+        }
     }
 
     LaunchedEffect(uiState.snackbarMessage) {

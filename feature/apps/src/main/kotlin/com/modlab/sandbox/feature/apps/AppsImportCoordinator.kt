@@ -43,6 +43,7 @@ internal class AppsImportCoordinator(
             is AppsUiEvent.ToggleAllManualUpdateTargets -> toggleAllManualUpdateTargets(event.selectAll)
             AppsUiEvent.ConfirmManualUpdate -> confirmManualUpdate()
             AppsUiEvent.DismissManualUpdate -> dismissManualUpdate()
+            AppsUiEvent.DismissModuleRedirect -> uiState.update { it.copy(pendingModuleRedirect = null) }
             else -> return false
         }
         return true
@@ -187,7 +188,19 @@ internal class AppsImportCoordinator(
                 is AppResult.Success -> {
                     val preview = previewResult.data
                     val existing = existingInstancesOf(preview.packageName)
-                    if (existing.isEmpty()) {
+                    val isKnownModule = preview.packageName in uiState.value.xposedModulePackages
+                    if (preview.isXposedModule || isKnownModule) {
+                        uiState.update { state ->
+                            state.copy(
+                                isImporting = false,
+                                pendingModuleRedirect = PendingModuleRedirectState(
+                                    packageName = preview.packageName,
+                                    label = preview.label,
+                                    alreadyRecognizedInModules = isKnownModule,
+                                ),
+                            )
+                        }
+                    } else if (existing.isEmpty()) {
                         installFreshApk(apkPath)
                     } else {
                         uiState.update { state ->

@@ -92,10 +92,11 @@ internal fun AppearanceSettingsSection(
                 exit = ModLabMotion.collapseSection(motionScheme, reducedMotion),
             ) {
                 SandboxIconBadgePreviewCard(
-                    selectedPosition = iconBadgePolicy.position,
+                    policy = iconBadgePolicy,
                     enabled = !isUpdating,
                     index = 3,
                     count = EXPANDED_APPEARANCE_COUNT,
+                    onSelectStyle = { onEvent(SettingsUiEvent.SetSandboxIconBadgeStyle(it)) },
                     onSelectPosition = { onEvent(SettingsUiEvent.SetSandboxIconBadgePosition(it)) },
                 )
             }

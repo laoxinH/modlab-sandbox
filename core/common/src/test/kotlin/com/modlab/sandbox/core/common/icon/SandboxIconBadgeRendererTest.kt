@@ -2,8 +2,8 @@ package com.modlab.sandbox.core.common.icon
 
 import com.modlab.sandbox.core.model.IconBadgePolicy
 import com.modlab.sandbox.core.model.IconBadgePosition
+import com.modlab.sandbox.core.model.IconBadgeStyle
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -68,34 +68,55 @@ class SandboxIconBadgeRendererTest {
     }
 
     @Test
-    fun `SandboxIconMemoryCache buildCacheKey distinguishes path, policy, position, and size`() {
-        val basePath = "/data/user/0/host/files/icons/com.demo.png"
-        val defaultKey = SandboxIconMemoryCache.buildCacheKey(
-            iconPath = basePath,
-            policy = IconBadgePolicy(enabled = true, position = IconBadgePosition.BOTTOM_END),
-            sizePx = 192,
-        )
-        assertEquals("$basePath|true|BOTTOM_END|192", defaultKey)
+    fun `SandboxIconMemoryCache buildCacheKey distinguishes path, policy, position, style, and size`() {
+        val path = "/data/user/0/host/files/icons/com.demo.png"
+        val defaultPolicy = IconBadgePolicy(true, IconBadgePosition.BOTTOM_END, IconBadgeStyle.HEX_MONOGRAM)
+        val defaultKey = SandboxIconMemoryCache.buildCacheKey(path, defaultPolicy, 192)
+        assertEquals("$path|true|BOTTOM_END|HEX_MONOGRAM|192", defaultKey)
 
+        val shieldKey = SandboxIconMemoryCache.buildCacheKey(
+            path,
+            defaultPolicy.copy(style = IconBadgeStyle.EXPRESSIVE_SHIELD),
+            192,
+        )
+        val tonalKey = SandboxIconMemoryCache.buildCacheKey(
+            path,
+            defaultPolicy.copy(style = IconBadgeStyle.TONAL_LAYERS),
+            192,
+        )
         val startKey = SandboxIconMemoryCache.buildCacheKey(
-            iconPath = basePath,
-            policy = IconBadgePolicy(enabled = true, position = IconBadgePosition.BOTTOM_START),
-            sizePx = 192,
+            path,
+            defaultPolicy.copy(position = IconBadgePosition.BOTTOM_START),
+            192,
         )
-        val disabledKey = SandboxIconMemoryCache.buildCacheKey(
-            iconPath = basePath,
-            policy = IconBadgePolicy(enabled = false, position = IconBadgePosition.BOTTOM_END),
-            sizePx = 192,
-        )
-        val smallerKey = SandboxIconMemoryCache.buildCacheKey(
-            iconPath = basePath,
-            policy = IconBadgePolicy(enabled = true, position = IconBadgePosition.BOTTOM_END),
-            sizePx = 96,
-        )
+        val disabledKey = SandboxIconMemoryCache.buildCacheKey(path, defaultPolicy.copy(enabled = false), 192)
+        val smallerKey = SandboxIconMemoryCache.buildCacheKey(path, defaultPolicy, 96)
 
-        assertNotEquals(defaultKey, startKey)
-        assertNotEquals(defaultKey, disabledKey)
-        assertNotEquals(defaultKey, smallerKey)
+        val distinctKeys = setOf(defaultKey, startKey, disabledKey, smallerKey, shieldKey, tonalKey)
+        assertEquals(6, distinctKeys.size)
+    }
+
+    @Test
+    fun `SandboxBadgePathBuilder generates symmetric points within expected radius for A B E`() {
+        val hex = SandboxBadgePathBuilder.computePointedHexVertices(cx = 100f, cy = 100f, radius = 30f)
+        assertEquals(6, hex.size)
+        assertEquals(100f, hex[0].x, EPSILON)
+        assertEquals(70f, hex[0].y, EPSILON)
+        assertEquals(100f, hex[3].x, EPSILON)
+        assertEquals(130f, hex[3].y, EPSILON)
+
+        val scallop = SandboxBadgePathBuilder.computeScallopPoints(
+            cx = 100f,
+            cy = 100f,
+            baseRadius = 28f,
+            amplitude = 2f,
+        )
+        assertEquals(96, scallop.size)
+        assertTrue(scallop.all { p -> p.x in 69.9f..130.1f && p.y in 69.9f..130.1f })
+
+        val squircle = SandboxBadgePathBuilder.computeSuperellipsePoints(cx = 100f, cy = 100f, halfSize = 28f)
+        assertEquals(72, squircle.size)
+        assertTrue(squircle.all { p -> p.x in 71.9f..128.1f && p.y in 71.9f..128.1f })
     }
 
     companion object {

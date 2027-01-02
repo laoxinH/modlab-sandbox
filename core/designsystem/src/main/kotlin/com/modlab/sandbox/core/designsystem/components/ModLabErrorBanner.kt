@@ -51,7 +51,7 @@ fun ModLabErrorBanner(
                 )
             }
             Text(
-                text = error.message,
+                text = ModLabErrorFormatter.toFriendlyMessage(error),
                 style = MaterialTheme.typography.bodyMedium,
             )
             if (onInspectDiagnostics != null || onDismiss != null) {
@@ -61,12 +61,12 @@ fun ModLabErrorBanner(
                 ) {
                     if (onDismiss != null) {
                         TextButton(onClick = onDismiss) {
-                            Text(text = "Dismiss")
+                            Text(text = "关闭")
                         }
                     }
                     if (onInspectDiagnostics != null) {
                         TextButton(onClick = onInspectDiagnostics) {
-                            Text(text = "Diagnostics")
+                            Text(text = "查看诊断")
                         }
                     }
                 }

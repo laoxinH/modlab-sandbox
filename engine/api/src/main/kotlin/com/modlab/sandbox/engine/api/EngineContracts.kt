@@ -44,6 +44,37 @@ enum class LaunchStage(val progress: Float) {
     FIRST_FRAME_RENDERED(1.0f),
 }
 
+enum class ModuleVersionChangeKind {
+    UPGRADE,
+    SAME_VERSION,
+    DOWNGRADE,
+    UNKNOWN,
+}
+
+data class LocalModuleApkPreview(
+    val apkPath: String,
+    val candidate: XposedModule,
+    val targetVersionCode: Long?,
+    val existingModule: XposedModule?,
+    val existingVersionCode: Long?,
+    val isInstalledOnHost: Boolean,
+) {
+    val versionChangeKind: ModuleVersionChangeKind
+        get() = when {
+            existingModule == null -> ModuleVersionChangeKind.UNKNOWN
+
+            targetVersionCode != null && existingVersionCode != null -> when {
+                targetVersionCode > existingVersionCode -> ModuleVersionChangeKind.UPGRADE
+                targetVersionCode < existingVersionCode -> ModuleVersionChangeKind.DOWNGRADE
+                else -> ModuleVersionChangeKind.SAME_VERSION
+            }
+
+            candidate.versionName.trim() == existingModule.versionName.trim() -> ModuleVersionChangeKind.SAME_VERSION
+
+            else -> ModuleVersionChangeKind.UNKNOWN
+        }
+}
+
 @Suppress("TooManyFunctions")
 interface SandboxAppController {
     fun observeInstalledApps(userId: Int = VirtualApp.DEFAULT_USER_ID): Flow<List<VirtualApp>>
@@ -156,11 +187,24 @@ interface XposedModuleController {
 
     suspend fun refreshHostModules(): AppResult<List<XposedModule>>
 
+    /**
+     * Read-only validation and version-comparison inspection of a local module APK prior to
+     * staging or persisting. Returns `null` when separate pre-inspection is unsupported.
+     */
+    suspend fun inspectLocalModuleApk(apkPath: String): AppResult<LocalModuleApkPreview>? = null
+
     suspend fun importLocalModule(apkPath: String): AppResult<XposedModule>
 
     suspend fun setModuleEnabled(packageName: String, enabled: Boolean): AppResult<Unit>
 
     suspend fun updateScopes(modulePackageName: String, scopes: List<ModuleScope>): AppResult<Unit>
+
+    /**
+     * Permanently removes a locally imported Xposed module record, cascades all user scopes,
+     * and deletes its staged APK inside the sandbox modules directory. Host-installed modules
+     * are rejected with a structured [com.modlab.sandbox.core.error.EngineError.Xposed].
+     */
+    suspend fun removeLocalModule(packageName: String): AppResult<Unit> = AppResult.Success(Unit)
 
     /**
      * Attempts host-side `XposedProvider.SendBinder` handshake so a host-installed `libxposed`

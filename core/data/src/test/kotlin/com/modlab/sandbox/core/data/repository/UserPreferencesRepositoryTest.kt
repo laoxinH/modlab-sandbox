@@ -11,6 +11,7 @@ import com.modlab.sandbox.core.error.AppError
 import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.core.model.IconBadgePolicy
 import com.modlab.sandbox.core.model.IconBadgePosition
+import com.modlab.sandbox.core.model.IconBadgeStyle
 import com.modlab.sandbox.core.model.SharedPublicDirectory
 import com.modlab.sandbox.core.model.StealthPolicy
 import io.mockk.coEvery
@@ -211,9 +212,17 @@ class UserPreferencesRepositoryTest {
                 reEnabled.iconBadgePolicy,
             )
 
-            val atomicPolicy = IconBadgePolicy(enabled = false, position = IconBadgePosition.BOTTOM_END)
+            val atomicPolicy = IconBadgePolicy(
+                enabled = false,
+                position = IconBadgePosition.BOTTOM_END,
+                style = IconBadgeStyle.TONAL_LAYERS,
+            )
             assertEquals(AppResult.Success(Unit), repo.setIconBadgePolicy(atomicPolicy))
             assertEquals(AppResult.Success(UserPreferences(iconBadgePolicy = atomicPolicy)), awaitItem())
+
+            assertEquals(AppResult.Success(Unit), repo.setSandboxIconBadgeStyle(IconBadgeStyle.EXPRESSIVE_SHIELD))
+            val styled = (awaitItem() as AppResult.Success).data
+            assertEquals(IconBadgeStyle.EXPRESSIVE_SHIELD, styled.sandboxIconBadgeStyle)
 
             assertEquals(AppResult.Success(Unit), repo.resetToDefaults())
             assertEquals(AppResult.Success(UserPreferences()), awaitItem())

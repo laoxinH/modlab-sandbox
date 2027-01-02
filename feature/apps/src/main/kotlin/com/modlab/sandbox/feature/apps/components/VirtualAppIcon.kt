@@ -2,7 +2,7 @@ package com.modlab.sandbox.feature.apps.components
 
 import android.graphics.Bitmap
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -21,6 +21,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import com.modlab.sandbox.core.common.icon.SandboxIconBadgeRenderer
@@ -28,10 +30,10 @@ import com.modlab.sandbox.core.common.icon.SandboxIconMemoryCache
 import com.modlab.sandbox.core.designsystem.icon.ModLabIcons
 import com.modlab.sandbox.core.designsystem.theme.ModLabSpacing
 import com.modlab.sandbox.core.model.IconBadgePolicy
-import com.modlab.sandbox.core.model.IconBadgePosition
 import com.modlab.sandbox.core.model.VirtualApp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
 
 @Composable
 fun VirtualAppIcon(app: VirtualApp, iconBadgePolicy: IconBadgePolicy, modifier: Modifier = Modifier) {
@@ -105,24 +107,12 @@ private fun VirtualAppMonogramFallback(app: VirtualApp, iconBadgePolicy: IconBad
             }
         }
         if (iconBadgePolicy.enabled) {
-            val badgeAlignment = when (iconBadgePolicy.position) {
-                IconBadgePosition.BOTTOM_END -> Alignment.BottomEnd
-                IconBadgePosition.BOTTOM_START -> Alignment.BottomStart
-            }
-            Surface(
-                modifier = Modifier
-                    .align(badgeAlignment)
-                    .size(ModLabSpacing.Medium),
-                shape = MaterialTheme.shapes.extraSmall,
-                color = colorScheme.primary,
-                contentColor = colorScheme.onPrimary,
-                border = BorderStroke(ModLabSpacing.ExtraSmall / 2, colorScheme.surface),
-            ) {
-                Icon(
-                    imageVector = ModLabIcons.Shield,
-                    contentDescription = null,
-                    modifier = Modifier.padding(ModLabSpacing.ExtraSmall / 2),
-                )
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val sizePx = size.minDimension.roundToInt().coerceAtLeast(1)
+                val bounds = SandboxIconBadgeRenderer.computeBadgeBounds(sizePx, iconBadgePolicy.position)
+                drawIntoCanvas { canvas ->
+                    SandboxIconBadgeRenderer.drawBadge(canvas.nativeCanvas, bounds, iconBadgePolicy.style)
+                }
             }
         }
     }

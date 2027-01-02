@@ -76,7 +76,7 @@ fun ModulesListContent(
                 enabledCount = uiState.sourceEnabledCount,
                 disabledCount = uiState.sourceDisabledCount,
                 onSelectFilter = { onEvent(ModulesUiEvent.SelectSourceFilter(it)) },
-                onSelectStatusFilter = { onEvent(ModulesUiEvent.SelectStatusFilter(it)) },
+                onToggleStatusFilter = { onEvent(ModulesUiEvent.ToggleStatusFilter(it)) },
                 modifier = Modifier.padding(bottom = ModLabSpacing.Small),
             )
         }
@@ -98,6 +98,7 @@ fun ModulesListContent(
                     onResetFilter = {
                         onEvent(ModulesUiEvent.UpdateSearchQuery(""))
                         onEvent(ModulesUiEvent.SelectSourceFilter(ModuleSourceFilter.ALL))
+                        onEvent(ModulesUiEvent.SelectStatusFilter(null))
                     },
                 )
             }
@@ -170,6 +171,7 @@ private fun LazyListScope.renderFlatModuleList(
             onOpenLogs = { onOpenModuleLogs(module.packageName) },
             onOpenSettings = { onOpenModuleSettings(module) },
             onOpenCompat = { onEvent(ModulesUiEvent.OpenCompatSheet(module)) },
+            onRemoveLocalModule = { onEvent(ModulesUiEvent.RequestRemoveLocalModule(module)) },
         )
     }
 }

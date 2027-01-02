@@ -49,6 +49,7 @@ import com.modlab.sandbox.feature.apps.components.AppStorageDialog
 import com.modlab.sandbox.feature.apps.components.AppsGridContent
 import com.modlab.sandbox.feature.apps.components.AppsListContent
 import com.modlab.sandbox.feature.apps.components.AppsLoadingState
+import com.modlab.sandbox.feature.apps.components.AppsModuleRedirectDialog
 import com.modlab.sandbox.feature.apps.components.BackupProgressDialog
 import com.modlab.sandbox.feature.apps.components.CreateCloneDialog
 import com.modlab.sandbox.feature.apps.components.HostAppPickerSheet
@@ -72,6 +73,7 @@ fun AppsScreen(
     onRequestExportLaunchLog: (VirtualApp) -> Unit = {},
     onRequestLaunchApp: ((VirtualApp) -> Unit)? = null,
     onRequestPinShortcut: (VirtualApp, IconBadgePolicy) -> Unit = { _, _ -> },
+    onNavigateToModules: () -> Unit = {},
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
@@ -192,6 +194,7 @@ fun AppsScreen(
         onRequestImportApk = onRequestImportApk,
         onConfirmRestoreBackupPicker = onConfirmRestoreBackupPicker,
         onNavigateToDiagnostics = onNavigateToDiagnostics,
+        onNavigateToModules = onNavigateToModules,
     )
 }
 
@@ -235,6 +238,7 @@ private fun AppsTopBarOverflowMenu(
     }
 }
 
+@Suppress("LongParameterList")
 @Composable
 private fun AppsModalOverlays(
     uiState: AppsUiState,
@@ -242,6 +246,7 @@ private fun AppsModalOverlays(
     onRequestImportApk: () -> Unit,
     onConfirmRestoreBackupPicker: (VirtualApp) -> Unit,
     onNavigateToDiagnostics: () -> Unit,
+    onNavigateToModules: () -> Unit,
 ) {
     if (uiState.isImportSourceSheetOpen) {
         ImportSourceSheet(
@@ -326,6 +331,17 @@ private fun AppsModalOverlays(
             onToggleAll = { selectAll -> onEvent(AppsUiEvent.ToggleAllManualUpdateTargets(selectAll)) },
             onConfirm = { onEvent(AppsUiEvent.ConfirmManualUpdate) },
             onDismiss = { onEvent(AppsUiEvent.DismissManualUpdate) },
+        )
+    }
+
+    uiState.pendingModuleRedirect?.let { redirectState ->
+        AppsModuleRedirectDialog(
+            state = redirectState,
+            onGoToModules = {
+                onEvent(AppsUiEvent.DismissModuleRedirect)
+                onNavigateToModules()
+            },
+            onDismiss = { onEvent(AppsUiEvent.DismissModuleRedirect) },
         )
     }
 

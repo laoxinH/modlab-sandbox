@@ -57,6 +57,7 @@ fun ModuleListItem(
     onOpenLogs: () -> Unit = {},
     onOpenSettings: () -> Unit = {},
     onOpenCompat: () -> Unit = {},
+    onRemoveLocalModule: () -> Unit = {},
 ) {
     val shapes = ListItemDefaults.segmentedShapes(index = index, count = count)
     val cardColor = if (module.isEnabled) {
@@ -95,11 +96,13 @@ fun ModuleListItem(
                 hasCompatActive = module.isSandboxSameUidHosted ||
                     module.advertiseSystemCapCompat ||
                     (isInstalledInSandbox && !module.isSandboxSameUidHosted),
+                isLocalImported = module.source == ModuleSource.LOCAL_IMPORTED,
                 isBusy = isBusy,
                 onOpenScopes = onOpenScopes,
                 onOpenSettings = onOpenSettings,
                 onOpenLogs = onOpenLogs,
                 onOpenCompat = onOpenCompat,
+                onRemoveLocalModule = onRemoveLocalModule,
             )
         }
     }
@@ -297,11 +300,13 @@ private fun ClickableMetadataPill(text: String, containerColor: Color, contentCo
 private fun ModuleActionBar(
     hasSettingsEntry: Boolean,
     hasCompatActive: Boolean,
+    isLocalImported: Boolean,
     isBusy: Boolean,
     onOpenScopes: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenLogs: () -> Unit,
     onOpenCompat: () -> Unit,
+    onRemoveLocalModule: () -> Unit,
 ) {
     FlowRow(
         modifier = Modifier.fillMaxWidth(),
@@ -335,6 +340,15 @@ private fun ModuleActionBar(
             emphasized = hasCompatActive,
             onClick = onOpenCompat,
         )
+        if (isLocalImported) {
+            ModuleActionChip(
+                label = "移除",
+                icon = ModLabIcons.Delete,
+                enabled = !isBusy,
+                destructive = true,
+                onClick = onRemoveLocalModule,
+            )
+        }
     }
 }
 
@@ -345,15 +359,21 @@ private fun ModuleActionChip(
     enabled: Boolean,
     onClick: () -> Unit,
     emphasized: Boolean = false,
+    destructive: Boolean = false,
 ) {
-    val colors = if (emphasized) {
-        AssistChipDefaults.assistChipColors(
+    val colors = when {
+        destructive -> AssistChipDefaults.assistChipColors(
+            labelColor = MaterialTheme.colorScheme.error,
+            leadingIconContentColor = MaterialTheme.colorScheme.error,
+        )
+
+        emphasized -> AssistChipDefaults.assistChipColors(
             containerColor = MaterialTheme.colorScheme.secondaryContainer,
             labelColor = MaterialTheme.colorScheme.onSecondaryContainer,
             leadingIconContentColor = MaterialTheme.colorScheme.onSecondaryContainer,
         )
-    } else {
-        AssistChipDefaults.assistChipColors()
+
+        else -> AssistChipDefaults.assistChipColors()
     }
     AssistChip(
         onClick = onClick,

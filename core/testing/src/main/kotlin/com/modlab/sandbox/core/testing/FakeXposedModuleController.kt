@@ -9,6 +9,7 @@ import com.modlab.sandbox.core.model.ModuleHostingMode
 import com.modlab.sandbox.core.model.ModuleScope
 import com.modlab.sandbox.core.model.ModuleSource
 import com.modlab.sandbox.core.model.XposedModule
+import com.modlab.sandbox.engine.api.LocalModuleApkPreview
 import com.modlab.sandbox.engine.api.XposedModuleController
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -34,9 +35,11 @@ class FakeXposedModuleController(
     private val moduleImporter: (apkPath: String) -> XposedModule = ::defaultImportModule,
 ) : XposedModuleController {
     val deliveredHostBinders: CopyOnWriteArrayList<String> = CopyOnWriteArrayList()
+    val removedLocalPackages: CopyOnWriteArrayList<String> = CopyOnWriteArrayList()
     private val modulesState = MutableStateFlow(initialModules)
     private val scopesState = MutableStateFlow(initialScopes)
     private val discoveryFailuresState = MutableStateFlow<Map<String, ModuleDiscoveryFailure>>(emptyMap())
+    private val apkVersionCodes = mutableMapOf<String, Long>()
     private val errorInjector = FakeErrorInjector<XposedModuleOperation>()
     private val calls = CopyOnWriteArrayList<XposedModuleOperation>()
 
@@ -57,13 +60,46 @@ class FakeXposedModuleController(
         val discovered = hostModulesToDiscover
         modulesState.update { current ->
             val localOnly = current.filter { it.source == ModuleSource.LOCAL_IMPORTED }
+            val localPackages = localOnly.mapTo(hashSetOf()) { it.packageName }
             val existingEnabled = current.associate { it.packageName to it.isEnabled }
-            val mergedHost = discovered.map { mod ->
-                mod.copy(isEnabled = existingEnabled[mod.packageName] ?: mod.isEnabled)
-            }
+            val mergedHost = discovered
+                .filterNot { it.packageName in localPackages }
+                .map { mod ->
+                    mod.copy(isEnabled = existingEnabled[mod.packageName] ?: mod.isEnabled)
+                }
             mergedHost + localOnly
         }
         return AppResult.Success(discovered)
+    }
+
+    fun setApkVersionCode(apkPath: String, versionCode: Long) {
+        apkVersionCodes[apkPath] = versionCode
+    }
+
+    override suspend fun inspectLocalModuleApk(apkPath: String): AppResult<LocalModuleApkPreview> {
+        errorInjector.consumeError(XposedModuleOperation.IMPORT_LOCAL)?.let { return AppResult.Failure(it) }
+        if (apkPath.isBlank()) {
+            return AppResult.Failure(
+                AppError.Validation(
+                    field = "apkPath",
+                    code = "APP_VALID_MOD_001",
+                    message = "Module APK path must not be blank",
+                ),
+            )
+        }
+        val candidate = moduleImporter(apkPath)
+        val existing = modulesState.value.firstOrNull { it.packageName == candidate.packageName }
+        return AppResult.Success(
+            LocalModuleApkPreview(
+                apkPath = apkPath,
+                candidate = candidate,
+                targetVersionCode = apkVersionCodes[apkPath],
+                existingModule = existing,
+                existingVersionCode = existing?.let { apkVersionCodes[it.apkPath] },
+                isInstalledOnHost = existing?.source == ModuleSource.HOST_INSTALLED ||
+                    candidate.packageName in installedHostPackages,
+            ),
+        )
     }
 
     override suspend fun importLocalModule(apkPath: String): AppResult<XposedModule> {
@@ -129,6 +165,31 @@ class FakeXposedModuleController(
     }
 
     override suspend fun isHostPackageInstalled(packageName: String): Boolean = packageName in installedHostPackages
+
+    override suspend fun removeLocalModule(packageName: String): AppResult<Unit> {
+        val target = modulesState.value.firstOrNull { it.packageName == packageName }
+            ?: return AppResult.Failure(
+                EngineError.Xposed(
+                    modulePackage = packageName,
+                    code = "FAKE_MODULE_NOT_FOUND",
+                    message = "Module $packageName not found",
+                ),
+            )
+        if (target.source != ModuleSource.LOCAL_IMPORTED) {
+            return AppResult.Failure(
+                EngineError.Xposed(
+                    modulePackage = packageName,
+                    code = "FAKE_MODULE_NOT_LOCAL",
+                    message = "仅支持移除本地导入模块",
+                ),
+            )
+        }
+        modulesState.update { current -> current.filterNot { it.packageName == packageName } }
+        scopesState.update { current -> current - packageName }
+        discoveryFailuresState.update { current -> current - packageName }
+        removedLocalPackages += packageName
+        return AppResult.Success(Unit)
+    }
 
     override suspend fun updateModuleCompatOptions(
         packageName: String,

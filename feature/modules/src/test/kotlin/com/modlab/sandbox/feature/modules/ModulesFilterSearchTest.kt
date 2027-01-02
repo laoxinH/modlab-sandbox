@@ -69,7 +69,13 @@ class ModulesFilterSearchTest {
             )
             advanceUntilIdle()
 
-            assertEquals(ModuleStatusFilter.ENABLED, viewModel.uiState.value.statusFilter)
+            assertEquals(null, viewModel.uiState.value.statusFilter)
+            assertEquals(
+                listOf("com.xp.enabled", "com.xp.disabled.target", "com.xp.local.target"),
+                viewModel.uiState.value.visibleModules.map { it.packageName },
+            )
+
+            viewModel.onEvent(ModulesUiEvent.ToggleStatusFilter(ModuleStatusFilter.ENABLED))
             assertEquals(listOf("com.xp.enabled"), viewModel.uiState.value.visibleModules.map { it.packageName })
 
             viewModel.onEvent(ModulesUiEvent.UpdateSearchQuery("target"))

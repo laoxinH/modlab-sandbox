@@ -45,6 +45,7 @@ fun AppsRoute(
     onRequestLaunchApp: ((VirtualApp) -> Unit)? = null,
     onRequestPinShortcut: (VirtualApp, IconBadgePolicy) -> Unit = { _, _ -> },
     onRequestViewCrashLog: ((VirtualApp) -> Unit)? = null,
+    onNavigateToModules: () -> Unit = {},
     viewModel: AppsViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -121,6 +122,7 @@ fun AppsRoute(
         modifier = modifier,
         onRequestLaunchApp = onRequestLaunchApp,
         onRequestPinShortcut = onRequestPinShortcut,
+        onNavigateToModules = onNavigateToModules,
     )
 }
 

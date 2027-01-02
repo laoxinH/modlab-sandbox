@@ -12,12 +12,14 @@ import com.modlab.sandbox.core.data.preferences.toUserPreferences
 import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.core.model.IconBadgePolicy
 import com.modlab.sandbox.core.model.IconBadgePosition
+import com.modlab.sandbox.core.model.IconBadgeStyle
 import com.modlab.sandbox.core.model.SharedPublicDirectory
 import com.modlab.sandbox.core.model.StealthPolicy
 import kotlinx.coroutines.flow.Flow
 import javax.inject.Inject
 import javax.inject.Singleton
 
+@Suppress("TooManyFunctions")
 interface UserPreferencesRepository {
     fun observePreferences(): Flow<AppResult<UserPreferences>>
 
@@ -43,6 +45,8 @@ interface UserPreferencesRepository {
 
     suspend fun setSandboxIconBadgePosition(position: IconBadgePosition): AppResult<Unit> = AppResult.Success(Unit)
 
+    suspend fun setSandboxIconBadgeStyle(style: IconBadgeStyle): AppResult<Unit> = AppResult.Success(Unit)
+
     suspend fun setShowModulesInAppList(show: Boolean): AppResult<Unit> = AppResult.Success(Unit)
 
     suspend fun completeOnboarding(
@@ -53,6 +57,7 @@ interface UserPreferencesRepository {
     suspend fun resetToDefaults(): AppResult<Unit>
 }
 
+@Suppress("TooManyFunctions")
 @Singleton
 class DefaultUserPreferencesRepository @Inject constructor(
     private val dataStore: DataStore<Preferences>,
@@ -135,6 +140,7 @@ class DefaultUserPreferencesRepository @Inject constructor(
     ) { prefs ->
         prefs[UserPreferenceKeys.SHOW_SANDBOX_ICON_BADGE] = policy.enabled
         prefs[UserPreferenceKeys.SANDBOX_ICON_BADGE_POSITION] = policy.position.name
+        prefs[UserPreferenceKeys.SANDBOX_ICON_BADGE_STYLE] = policy.style.name
     }
 
     override suspend fun setShowSandboxIconBadge(enabled: Boolean): AppResult<Unit> = editPreferences(
@@ -147,6 +153,12 @@ class DefaultUserPreferencesRepository @Inject constructor(
         keyName = UserPreferenceKeys.SANDBOX_ICON_BADGE_POSITION.name,
     ) { prefs ->
         prefs[UserPreferenceKeys.SANDBOX_ICON_BADGE_POSITION] = position.name
+    }
+
+    override suspend fun setSandboxIconBadgeStyle(style: IconBadgeStyle): AppResult<Unit> = editPreferences(
+        keyName = UserPreferenceKeys.SANDBOX_ICON_BADGE_STYLE.name,
+    ) { prefs ->
+        prefs[UserPreferenceKeys.SANDBOX_ICON_BADGE_STYLE] = style.name
     }
 
     override suspend fun setShowModulesInAppList(show: Boolean): AppResult<Unit> = editPreferences(

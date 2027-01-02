@@ -2,15 +2,14 @@ package com.modlab.sandbox.core.common.icon
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
-import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Paint
-import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
 import com.modlab.sandbox.core.model.IconBadgePolicy
 import com.modlab.sandbox.core.model.IconBadgePosition
+import com.modlab.sandbox.core.model.IconBadgeStyle
 
 /**
  * Pure JVM geometric bounds for the composited sandbox icon badge inside a square icon canvas.
@@ -30,27 +29,43 @@ data class BadgeRect(val left: Float, val top: Float, val right: Float, val bott
 }
 
 /**
- * Pure Android [Bitmap]/[Canvas] compositor for the ModLab sandbox corner badge.
+ * Pure Android [Bitmap]/[Canvas] compositor for the ModLab Expressive sandbox corner badges.
  *
- * Shared across `feature:apps` (app list), `engine:sandbox` (`TaskDescription`),
- * and `app` (desktop shortcuts and launch splash) to guarantee visual consistency.
+ * Shared 1:1 across `feature:apps` (app list & fallback), `feature:settings` (live preview),
+ * `engine:sandbox` (`TaskDescription`), and `app` (desktop shortcuts and launch splash).
  */
 object SandboxIconBadgeRenderer {
     const val DEFAULT_OUTPUT_SIZE_PX = 192
     internal const val BADGE_SIZE_RATIO = 0.34f
     internal const val BADGE_INSET_RATIO = 0.03f
 
-    private const val BADGE_CORNER_RADIUS_RATIO = 0.34f
-    private const val BADGE_STROKE_RATIO = 0.11f
-    private const val INNER_RADIUS_STROKE_FACTOR = 0.65f
-    private const val GLYPH_PADDING_X_RATIO = 0.25f
-    private const val GLYPH_PADDING_Y_RATIO = 0.27f
-    private const val GLYPH_VALLEY_RATIO = 0.56f
-    private const val GLYPH_STROKE_RATIO = 0.15f
+    private const val OUTER_CONTOUR_SCALE = 0.455f
+    private const val INNER_RING_RATIO = 0.84f
+    private const val SHADOW_RADIUS_RATIO = 0.055f
+    private const val SHADOW_DY_RATIO = 0.025f
 
-    private const val BADGE_RING_COLOR = 0xFFF8F9FA.toInt()
-    private const val BADGE_FILL_START_COLOR = 0xFF2855B8.toInt()
-    private const val BADGE_FILL_END_COLOR = 0xFF006A6A.toInt()
+    private const val WHITE_RING_COLOR = 0xFFFFFFFF.toInt()
+    private const val SHADOW_COLOR = 0x42000000
+
+    // Plan A: HEX_MONOGRAM
+    private const val HEX_GRAD_START = 0xFF2F6BFF.toInt()
+    private const val HEX_GRAD_MID = 0xFF2146A8.toInt()
+    private const val HEX_GRAD_END = 0xFF0E7490.toInt()
+    private const val HEX_GLYPH_TOP = 0xFFFFFFFF.toInt()
+    private const val HEX_GLYPH_BOTTOM = 0xFFD8F3FF.toInt()
+    private const val HEX_DOT_COLOR = 0xFF7DE8FF.toInt()
+
+    // Plan B: EXPRESSIVE_SHIELD
+    private const val SCALLOP_GRAD_START = 0xFF3B6BF5.toInt()
+    private const val SCALLOP_GRAD_END = 0xFF5B42B8.toInt()
+    private const val SHIELD_CORE_COLOR = 0xFF2855B8.toInt()
+    private const val SCALLOP_AMPLITUDE_RATIO = 0.075f
+
+    // Plan E: TONAL_LAYERS
+    private const val TONAL_CONTAINER_COLOR = 0xFFD9E2FF.toInt()
+    private const val TONAL_BACK_SQUARE_COLOR = 0x732855B8
+    private const val TONAL_FRONT_SQUARE_COLOR = 0xFF001F5C.toInt()
+    private const val TONAL_CENTER_DOT_COLOR = 0xFF67E8F9.toInt()
 
     /**
      * Computes exact pixel bounds for the corner badge inside a square icon of [iconSizePx].
@@ -85,9 +100,171 @@ object SandboxIconBadgeRenderer {
         val output = scaleSourceToMutableBitmap(source, outputSizePx)
         if (policy.enabled) {
             val bounds = computeBadgeBounds(outputSizePx, policy.position)
-            drawBadge(Canvas(output), bounds)
+            drawBadge(Canvas(output), bounds, policy.style)
         }
         return output
+    }
+
+    /**
+     * Draws the selected [style] badge directly into [canvas] inside [bounds].
+     */
+    fun drawBadge(canvas: Canvas, bounds: BadgeRect, style: IconBadgeStyle = IconBadgeStyle.HEX_MONOGRAM) {
+        when (style) {
+            IconBadgeStyle.HEX_MONOGRAM -> drawHexMonogramBadge(canvas, bounds)
+            IconBadgeStyle.EXPRESSIVE_SHIELD -> drawExpressiveShieldBadge(canvas, bounds)
+            IconBadgeStyle.TONAL_LAYERS -> drawTonalLayersBadge(canvas, bounds)
+        }
+    }
+
+    private fun drawHexMonogramBadge(canvas: Canvas, bounds: BadgeRect) {
+        val cx = bounds.centerX
+        val cy = bounds.centerY
+        val d = bounds.width
+        val outerRadius = d * OUTER_CONTOUR_SCALE
+        val innerRadius = outerRadius * INNER_RING_RATIO
+
+        canvas.drawPath(SandboxBadgePathBuilder.buildRoundedHexPath(cx, cy, outerRadius), createRingPaint(d))
+
+        val innerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            shader = LinearGradient(
+                cx - innerRadius,
+                cy - innerRadius,
+                cx + innerRadius,
+                cy + innerRadius,
+                intArrayOf(HEX_GRAD_START, HEX_GRAD_MID, HEX_GRAD_END),
+                floatArrayOf(0f, 0.55f, 1f),
+                Shader.TileMode.CLAMP,
+            )
+        }
+        canvas.drawPath(SandboxBadgePathBuilder.buildRoundedHexPath(cx, cy, innerRadius), innerPaint)
+
+        val glyphPath = SandboxBadgePathBuilder.buildGeometricMonogramPath(cx, cy, d)
+        val glyphPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            shader = LinearGradient(
+                cx,
+                cy - d * 0.16f,
+                cx,
+                cy + d * 0.2f,
+                HEX_GLYPH_TOP,
+                HEX_GLYPH_BOTTOM,
+                Shader.TileMode.CLAMP,
+            )
+        }
+        canvas.drawPath(glyphPath, glyphPaint)
+
+        val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = HEX_DOT_COLOR
+        }
+        canvas.drawCircle(cx, cy - d * 0.185f, d * 0.052f, dotPaint)
+    }
+
+    private fun drawExpressiveShieldBadge(canvas: Canvas, bounds: BadgeRect) {
+        val cx = bounds.centerX
+        val cy = bounds.centerY
+        val d = bounds.width
+        val outerBase = d * OUTER_CONTOUR_SCALE * 0.94f
+        val innerBase = outerBase * INNER_RING_RATIO
+
+        val outerPath = SandboxBadgePathBuilder.buildScallopPath(
+            cx = cx,
+            cy = cy,
+            baseRadius = outerBase,
+            amplitude = outerBase * SCALLOP_AMPLITUDE_RATIO,
+        )
+        canvas.drawPath(outerPath, createRingPaint(d))
+
+        val innerPath = SandboxBadgePathBuilder.buildScallopPath(
+            cx = cx,
+            cy = cy,
+            baseRadius = innerBase,
+            amplitude = innerBase * SCALLOP_AMPLITUDE_RATIO,
+        )
+        val innerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            shader = LinearGradient(
+                cx - innerBase,
+                cy - innerBase,
+                cx + innerBase,
+                cy + innerBase,
+                SCALLOP_GRAD_START,
+                SCALLOP_GRAD_END,
+                Shader.TileMode.CLAMP,
+            )
+        }
+        canvas.drawPath(innerPath, innerPaint)
+
+        val shieldPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = WHITE_RING_COLOR
+        }
+        canvas.drawPath(SandboxBadgePathBuilder.buildShieldPath(cx, cy, d), shieldPaint)
+
+        val diamondPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = SHIELD_CORE_COLOR
+        }
+        canvas.drawPath(
+            SandboxBadgePathBuilder.buildDiamondPath(cx, cy - d * 0.01f, d * 0.072f, d * 0.088f),
+            diamondPaint,
+        )
+    }
+
+    private fun drawTonalLayersBadge(canvas: Canvas, bounds: BadgeRect) {
+        val cx = bounds.centerX
+        val cy = bounds.centerY
+        val d = bounds.width
+        val outerHalf = d * OUTER_CONTOUR_SCALE * 0.95f
+        val innerHalf = outerHalf * INNER_RING_RATIO
+
+        canvas.drawPath(SandboxBadgePathBuilder.buildSuperellipsePath(cx, cy, outerHalf), createRingPaint(d))
+
+        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = TONAL_CONTAINER_COLOR
+        }
+        canvas.drawPath(SandboxBadgePathBuilder.buildSuperellipsePath(cx, cy, innerHalf), bgPaint)
+
+        val squareSize = d * 0.30f
+        val cornerRadius = d * 0.075f
+        val offset = d * 0.068f
+        val backRect = RectF(
+            cx - squareSize / 2f - offset,
+            cy - squareSize / 2f - offset,
+            cx + squareSize / 2f - offset,
+            cy + squareSize / 2f - offset,
+        )
+        val backPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = TONAL_BACK_SQUARE_COLOR
+        }
+        canvas.drawRoundRect(backRect, cornerRadius, cornerRadius, backPaint)
+
+        val frontRect = RectF(
+            cx - squareSize / 2f + offset,
+            cy - squareSize / 2f + offset,
+            cx + squareSize / 2f + offset,
+            cy + squareSize / 2f + offset,
+        )
+        val frontPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = TONAL_FRONT_SQUARE_COLOR
+        }
+        canvas.drawRoundRect(frontRect, cornerRadius, cornerRadius, frontPaint)
+
+        val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = TONAL_CENTER_DOT_COLOR
+        }
+        canvas.drawCircle(frontRect.centerX(), frontRect.centerY(), d * 0.056f, dotPaint)
+    }
+
+    private fun createRingPaint(diameter: Float): Paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = WHITE_RING_COLOR
+        setShadowLayer(diameter * SHADOW_RADIUS_RATIO, 0f, diameter * SHADOW_DY_RATIO, SHADOW_COLOR)
     }
 
     private fun scaleSourceToMutableBitmap(source: Bitmap, outputSizePx: Int): Bitmap {
@@ -108,66 +285,5 @@ object SandboxIconBadgeRenderer {
             }
         }
         return output
-    }
-
-    private fun drawBadge(canvas: Canvas, bounds: BadgeRect) {
-        val diameter = bounds.width
-        val outerRadius = diameter * BADGE_CORNER_RADIUS_RATIO
-        val strokeWidth = diameter * BADGE_STROKE_RATIO
-        val outerRect = RectF(bounds.left, bounds.top, bounds.right, bounds.bottom)
-
-        val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.FILL
-            color = BADGE_RING_COLOR
-        }
-        canvas.drawRoundRect(outerRect, outerRadius, outerRadius, ringPaint)
-
-        val innerRect = RectF(
-            outerRect.left + strokeWidth,
-            outerRect.top + strokeWidth,
-            outerRect.right - strokeWidth,
-            outerRect.bottom - strokeWidth,
-        )
-        val innerRadius = (outerRadius - strokeWidth * INNER_RADIUS_STROKE_FACTOR).coerceAtLeast(0f)
-        val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.FILL
-            shader = LinearGradient(
-                innerRect.left,
-                innerRect.top,
-                innerRect.right,
-                innerRect.bottom,
-                BADGE_FILL_START_COLOR,
-                BADGE_FILL_END_COLOR,
-                Shader.TileMode.CLAMP,
-            )
-        }
-        canvas.drawRoundRect(innerRect, innerRadius, innerRadius, fillPaint)
-        drawMonogramGlyph(canvas, innerRect)
-    }
-
-    private fun drawMonogramGlyph(canvas: Canvas, innerRect: RectF) {
-        val padX = innerRect.width() * GLYPH_PADDING_X_RATIO
-        val padY = innerRect.height() * GLYPH_PADDING_Y_RATIO
-        val left = innerRect.left + padX
-        val right = innerRect.right - padX
-        val top = innerRect.top + padY
-        val bottom = innerRect.bottom - padY
-        val valleyY = top + (bottom - top) * GLYPH_VALLEY_RATIO
-
-        val path = Path().apply {
-            moveTo(left, bottom)
-            lineTo(left, top)
-            lineTo(innerRect.centerX(), valleyY)
-            lineTo(right, top)
-            lineTo(right, bottom)
-        }
-        val glyphPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            color = Color.WHITE
-            strokeWidth = innerRect.width() * GLYPH_STROKE_RATIO
-            strokeCap = Paint.Cap.ROUND
-            strokeJoin = Paint.Join.ROUND
-        }
-        canvas.drawPath(path, glyphPaint)
     }
 }

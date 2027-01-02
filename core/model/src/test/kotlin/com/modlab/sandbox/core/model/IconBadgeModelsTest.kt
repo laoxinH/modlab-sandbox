@@ -23,14 +23,32 @@ class IconBadgeModelsTest {
     }
 
     @Test
-    fun `IconBadgePolicy defaults to enabled at BOTTOM_END and supports custom overrides`() {
+    fun `IconBadgeStyle fromStoredName parses known values and falls back to HEX_MONOGRAM`() {
+        assertEquals(IconBadgeStyle.HEX_MONOGRAM, IconBadgeStyle.fromStoredName("HEX_MONOGRAM"))
+        assertEquals(IconBadgeStyle.EXPRESSIVE_SHIELD, IconBadgeStyle.fromStoredName("EXPRESSIVE_SHIELD"))
+        assertEquals(IconBadgeStyle.TONAL_LAYERS, IconBadgeStyle.fromStoredName("TONAL_LAYERS"))
+        assertEquals(IconBadgeStyle.HEX_MONOGRAM, IconBadgeStyle.fromStoredName("LEGACY"))
+        assertEquals(IconBadgeStyle.HEX_MONOGRAM, IconBadgeStyle.fromStoredName(null))
+        assertEquals("六角 M", IconBadgeStyle.HEX_MONOGRAM.displayName)
+        assertEquals("花瓣盾", IconBadgeStyle.EXPRESSIVE_SHIELD.displayName)
+        assertEquals("轻色叠影", IconBadgeStyle.TONAL_LAYERS.displayName)
+    }
+
+    @Test
+    fun `IconBadgePolicy defaults to enabled HEX_MONOGRAM at BOTTOM_END and supports custom overrides`() {
         val defaultPolicy = IconBadgePolicy()
         assertTrue(defaultPolicy.enabled)
         assertEquals(IconBadgePosition.BOTTOM_END, defaultPolicy.position)
+        assertEquals(IconBadgeStyle.HEX_MONOGRAM, defaultPolicy.style)
 
-        val customPolicy = defaultPolicy.copy(enabled = false, position = IconBadgePosition.BOTTOM_START)
+        val customPolicy = defaultPolicy.copy(
+            enabled = false,
+            position = IconBadgePosition.BOTTOM_START,
+            style = IconBadgeStyle.EXPRESSIVE_SHIELD,
+        )
         assertFalse(customPolicy.enabled)
         assertEquals(IconBadgePosition.BOTTOM_START, customPolicy.position)
+        assertEquals(IconBadgeStyle.EXPRESSIVE_SHIELD, customPolicy.style)
     }
 
     @Test

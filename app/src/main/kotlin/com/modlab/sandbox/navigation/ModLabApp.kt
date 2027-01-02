@@ -1,6 +1,5 @@
 package com.modlab.sandbox.navigation
 
-import android.widget.Toast
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
@@ -22,7 +21,6 @@ import androidx.navigation.toRoute
 import com.modlab.sandbox.core.designsystem.components.ModLabAdaptiveNavigationScaffold
 import com.modlab.sandbox.core.designsystem.motion.LocalModLabReducedMotion
 import com.modlab.sandbox.core.designsystem.motion.ModLabMotion
-import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.core.model.IconBadgePolicy
 import com.modlab.sandbox.core.model.VirtualApp
 import com.modlab.sandbox.diagnostics.CrashLogViewerActivity
@@ -31,7 +29,8 @@ import com.modlab.sandbox.feature.diagnostics.DiagnosticsRoute
 import com.modlab.sandbox.feature.modules.ModulesRoute
 import com.modlab.sandbox.feature.settings.SettingsRoute
 import com.modlab.sandbox.launch.GuestLaunchSplashActivity
-import com.modlab.sandbox.shortcut.SandboxShortcutPinHelper
+import com.modlab.sandbox.shortcut.rememberShortcutBadgeSyncAction
+import com.modlab.sandbox.shortcut.rememberShortcutPinAction
 
 @Composable
 fun ModLabApp(
@@ -51,6 +50,9 @@ fun ModLabApp(
     }
     val navigateToDiagnostics: () -> Unit = {
         navigateToTopLevel(TopLevelDestination.DIAGNOSTICS)
+    }
+    val navigateToModules: () -> Unit = {
+        navigateToTopLevel(TopLevelDestination.MODULES)
     }
     val navigateToModuleLogs: (String) -> Unit = { modulePackage ->
         navController.navigateToDiagnosticsLogs(modulePackage)
@@ -82,19 +84,8 @@ fun ModLabApp(
     val requestViewGlobalCrashLog: () -> Unit = {
         context.startActivity(CrashLogViewerActivity.createIntent(context = context))
     }
-    val requestPinShortcut: (VirtualApp, IconBadgePolicy) -> Unit = { app, badgePolicy ->
-        val label = SandboxShortcutPinHelper.formatShortcutLabel(
-            label = app.label,
-            displayAlias = app.displayAlias,
-            userId = app.userId,
-            fallbackPackage = app.packageName,
-        )
-        val feedback = when (val result = SandboxShortcutPinHelper.requestPinShortcut(context, app, badgePolicy)) {
-            is AppResult.Success -> "已请求添加「$label」到桌面"
-            is AppResult.Failure -> result.error.message
-        }
-        Toast.makeText(context, feedback, Toast.LENGTH_SHORT).show()
-    }
+    val requestPinShortcut: (VirtualApp, IconBadgePolicy) -> Unit = rememberShortcutPinAction(context)
+    val syncShortcutsBadge: (IconBadgePolicy) -> Unit = rememberShortcutBadgeSyncAction(context)
 
     ModLabAdaptiveNavigationScaffold(
         destinations = navDestinations,
@@ -107,26 +98,31 @@ fun ModLabApp(
         ModLabNavHost(
             navController = navController,
             onNavigateToDiagnostics = navigateToDiagnostics,
+            onNavigateToModules = navigateToModules,
             onOpenModuleLogs = navigateToModuleLogs,
             onRequestLaunchApp = requestLaunchApp,
             onRequestPinShortcut = requestPinShortcut,
             onRequestViewCrashLog = requestViewCrashLog,
             onRequestViewGlobalCrashLog = requestViewGlobalCrashLog,
+            onIconBadgePolicyChanged = syncShortcutsBadge,
             modifier = Modifier.fillMaxSize(),
         )
     }
 }
 
+@Suppress("LongParameterList")
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun ModLabNavHost(
     navController: NavHostController,
     onNavigateToDiagnostics: () -> Unit,
+    onNavigateToModules: () -> Unit,
     onOpenModuleLogs: (String) -> Unit,
     onRequestLaunchApp: (VirtualApp) -> Unit,
     onRequestPinShortcut: (VirtualApp, IconBadgePolicy) -> Unit,
     onRequestViewCrashLog: (VirtualApp) -> Unit,
     onRequestViewGlobalCrashLog: () -> Unit,
+    onIconBadgePolicyChanged: (IconBadgePolicy) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val motionScheme = MaterialTheme.motionScheme
@@ -162,6 +158,7 @@ private fun ModLabNavHost(
                 onRequestLaunchApp = onRequestLaunchApp,
                 onRequestPinShortcut = onRequestPinShortcut,
                 onRequestViewCrashLog = onRequestViewCrashLog,
+                onNavigateToModules = onNavigateToModules,
             )
         }
         composable<ModulesDestination> {
@@ -183,7 +180,10 @@ private fun ModLabNavHost(
             )
         }
         composable<SettingsDestination> {
-            SettingsRoute(onNavigateToDiagnostics = onNavigateToDiagnostics)
+            SettingsRoute(
+                onNavigateToDiagnostics = onNavigateToDiagnostics,
+                onIconBadgePolicyChanged = onIconBadgePolicyChanged,
+            )
         }
     }
 }

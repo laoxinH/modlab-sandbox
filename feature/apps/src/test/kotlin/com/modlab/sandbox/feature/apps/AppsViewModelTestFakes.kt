@@ -7,6 +7,7 @@ import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.core.model.HostInstalledApp
 import com.modlab.sandbox.core.model.IconBadgePolicy
 import com.modlab.sandbox.core.model.IconBadgePosition
+import com.modlab.sandbox.core.model.IconBadgeStyle
 import com.modlab.sandbox.core.model.SharedPublicDirectory
 import com.modlab.sandbox.core.model.StealthPolicy
 import com.modlab.sandbox.core.model.VirtualApp
@@ -58,6 +59,11 @@ internal class FakeAppsPreferencesRepository(initial: UserPreferences = UserPref
 
     override suspend fun setSandboxIconBadgePosition(position: IconBadgePosition): AppResult<Unit> {
         emitIconBadgePolicy(current.iconBadgePolicy.copy(position = position))
+        return AppResult.Success(Unit)
+    }
+
+    override suspend fun setSandboxIconBadgeStyle(style: IconBadgeStyle): AppResult<Unit> {
+        emitIconBadgePolicy(current.iconBadgePolicy.copy(style = style))
         return AppResult.Success(Unit)
     }
 

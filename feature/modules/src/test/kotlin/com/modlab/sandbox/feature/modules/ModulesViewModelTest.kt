@@ -86,14 +86,23 @@ class ModulesViewModelTest {
         val viewModel = ModulesViewModel(moduleController, appController, repository, dispatchers)
         advanceUntilIdle()
 
-        assertEquals(ModuleStatusFilter.ENABLED, viewModel.uiState.value.statusFilter)
+        assertNull(viewModel.uiState.value.statusFilter)
         assertEquals(1, viewModel.uiState.value.sourceEnabledCount)
         assertEquals(1, viewModel.uiState.value.sourceDisabledCount)
         assertEquals(listOf("com.xp.host"), viewModel.uiState.value.visibleHostModules.map { it.packageName })
-        assertTrue(viewModel.uiState.value.visibleLocalModules.isEmpty())
+        assertEquals(listOf("com.xp.local"), viewModel.uiState.value.visibleLocalModules.map { it.packageName })
         assertEquals(1, viewModel.uiState.value.enabledCount)
 
-        viewModel.onEvent(ModulesUiEvent.SelectStatusFilter(ModuleStatusFilter.DISABLED))
+        viewModel.onEvent(ModulesUiEvent.ToggleStatusFilter(ModuleStatusFilter.ENABLED))
+        assertEquals(ModuleStatusFilter.ENABLED, viewModel.uiState.value.statusFilter)
+        assertEquals(listOf("com.xp.host"), viewModel.uiState.value.visibleHostModules.map { it.packageName })
+        assertTrue(viewModel.uiState.value.visibleLocalModules.isEmpty())
+
+        viewModel.onEvent(ModulesUiEvent.ToggleStatusFilter(ModuleStatusFilter.ENABLED))
+        assertNull(viewModel.uiState.value.statusFilter)
+        assertEquals(2, viewModel.uiState.value.visibleModules.size)
+
+        viewModel.onEvent(ModulesUiEvent.ToggleStatusFilter(ModuleStatusFilter.DISABLED))
         assertTrue(viewModel.uiState.value.visibleHostModules.isEmpty())
         assertEquals(listOf("com.xp.local"), viewModel.uiState.value.visibleLocalModules.map { it.packageName })
 
@@ -123,22 +132,28 @@ class ModulesViewModelTest {
             )
             advanceUntilIdle()
 
-            // Default ENABLED tab shows only Gamma; disabling immediately removes it and syncs counts
-            assertEquals(listOf("com.xp.gamma"), viewModel.uiState.value.visibleModules.map { it.packageName })
+            // Default null filter keeps all 3 modules in stable alphabetical order with zero jump on toggle
+            assertNull(viewModel.uiState.value.statusFilter)
+            assertEquals(
+                listOf("com.xp.alpha", "com.xp.beta", "com.xp.gamma"),
+                viewModel.uiState.value.visibleModules.map { it.packageName },
+            )
             viewModel.onEvent(ModulesUiEvent.ToggleModuleEnabled("com.xp.gamma", enabled = false))
             advanceUntilIdle()
             assertEquals(0, viewModel.uiState.value.sourceEnabledCount)
             assertEquals(3, viewModel.uiState.value.sourceDisabledCount)
-            assertTrue(viewModel.uiState.value.visibleModules.isEmpty())
-
-            // Switch to DISABLED -> all 3 appear in stable alphabetical order
-            viewModel.onEvent(ModulesUiEvent.SelectStatusFilter(ModuleStatusFilter.DISABLED))
             assertEquals(
                 listOf("com.xp.alpha", "com.xp.beta", "com.xp.gamma"),
                 viewModel.uiState.value.visibleModules.map { it.packageName },
             )
 
-            // Enable Alpha -> immediately removed from DISABLED and appears in ENABLED
+            // When filtered to DISABLED, enabling Alpha immediately removes it and syncs counts
+            viewModel.onEvent(ModulesUiEvent.ToggleStatusFilter(ModuleStatusFilter.DISABLED))
+            assertEquals(
+                listOf("com.xp.alpha", "com.xp.beta", "com.xp.gamma"),
+                viewModel.uiState.value.visibleModules.map { it.packageName },
+            )
+
             viewModel.onEvent(ModulesUiEvent.ToggleModuleEnabled("com.xp.alpha", enabled = true))
             advanceUntilIdle()
             assertEquals(1, viewModel.uiState.value.sourceEnabledCount)
@@ -148,7 +163,7 @@ class ModulesViewModelTest {
                 viewModel.uiState.value.visibleModules.map { it.packageName },
             )
 
-            viewModel.onEvent(ModulesUiEvent.SelectStatusFilter(ModuleStatusFilter.ENABLED))
+            viewModel.onEvent(ModulesUiEvent.ToggleStatusFilter(ModuleStatusFilter.ENABLED))
             assertEquals(listOf("com.xp.alpha"), viewModel.uiState.value.visibleModules.map { it.packageName })
         }
 
@@ -489,6 +504,12 @@ class ModulesViewModelTest {
         advanceUntilIdle()
 
         viewModel.onEvent(ModulesUiEvent.ImportLocalModulePath("/sandbox/modules/hostmod/base.apk"))
+        advanceUntilIdle()
+
+        assertNotNull(viewModel.uiState.value.pendingLocalModuleImport)
+        assertFalse("com.example.host.module" in viewModel.uiState.value.sandboxInstalledPackages)
+
+        viewModel.onEvent(ModulesUiEvent.ConfirmPendingLocalModuleImport)
         advanceUntilIdle()
 
         assertFalse("com.example.host.module" in viewModel.uiState.value.sandboxInstalledPackages)

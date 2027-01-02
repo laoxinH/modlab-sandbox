@@ -71,11 +71,11 @@ class SettingsViewModel internal constructor(
 
             SettingsUiEvent.ConsumeSnackbar -> mutableUiState.update { it.copy(snackbarMessage = null) }
 
-            else -> handlePreferenceEvent(event)
+            else -> if (!handleAppearanceEvent(event)) handleEngineEvent(event)
         }
     }
 
-    private fun handlePreferenceEvent(event: SettingsUiEvent) {
+    private fun handleAppearanceEvent(event: SettingsUiEvent): Boolean {
         when (event) {
             is SettingsUiEvent.SelectThemeMode -> updatePreference {
                 preferencesRepository.setThemeMode(event.mode)
@@ -93,6 +93,17 @@ class SettingsViewModel internal constructor(
                 preferencesRepository.setSandboxIconBadgePosition(event.position)
             }
 
+            is SettingsUiEvent.SetSandboxIconBadgeStyle -> updatePreference {
+                preferencesRepository.setSandboxIconBadgeStyle(event.style)
+            }
+
+            else -> return false
+        }
+        return true
+    }
+
+    private fun handleEngineEvent(event: SettingsUiEvent) {
+        when (event) {
             is SettingsUiEvent.SetXposedEnabled -> updatePreference {
                 preferencesRepository.setXposedEnabled(event.enabled)
             }
