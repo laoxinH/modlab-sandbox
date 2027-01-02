@@ -111,6 +111,9 @@ class ModLabXposedModuleController @Inject constructor(
         existingByPkg: Map<String, XposedModule>,
     ): List<XposedModule> = report.discovered.map { discovered ->
         val existing = existingByPkg[discovered.module.packageName]
+        if (existing?.source == ModuleSource.LOCAL_IMPORTED) {
+            return@map existing
+        }
         discovered.module.copy(
             isEnabled = existing?.isEnabled ?: false,
             hostingMode = existing?.hostingMode ?: ModuleHostingMode.HOST_DIRECT,

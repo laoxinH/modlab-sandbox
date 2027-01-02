@@ -189,7 +189,7 @@ internal class AppsImportCoordinator(
                     val preview = previewResult.data
                     val existing = existingInstancesOf(preview.packageName)
                     val isKnownModule = preview.packageName in uiState.value.xposedModulePackages
-                    if (existing.isEmpty() && (preview.isXposedModule || isKnownModule)) {
+                    if (preview.isXposedModule || isKnownModule) {
                         uiState.update { state ->
                             state.copy(
                                 isImporting = false,

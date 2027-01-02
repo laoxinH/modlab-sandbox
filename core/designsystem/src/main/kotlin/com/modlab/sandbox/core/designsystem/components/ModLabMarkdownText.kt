@@ -286,21 +286,36 @@ private fun buildMarkdownAnnotatedString(
                     append("\u2009${token.text}\u2009")
                 }
 
-                is MarkdownInlineToken.Link -> {
-                    val annotation = if (onLinkClick != null) {
-                        LinkAnnotation.Clickable(
-                            tag = token.url,
-                            styles = linkStyles,
-                            linkInteractionListener = { onLinkClick(token.url) },
-                        )
-                    } else {
-                        LinkAnnotation.Url(url = token.url, styles = linkStyles)
-                    }
-                    withLink(annotation) { append(token.label) }
-                }
+                is MarkdownInlineToken.Link -> appendMarkdownLink(token, linkStyles, onLinkClick)
             }
         }
     }
+}
+
+private fun AnnotatedString.Builder.appendMarkdownLink(
+    token: MarkdownInlineToken.Link,
+    linkStyles: TextLinkStyles,
+    onLinkClick: ((String) -> Unit)?,
+) {
+    if (!isSafeMarkdownLinkUrl(token.url)) {
+        append(token.label)
+        return
+    }
+    val annotation = if (onLinkClick != null) {
+        LinkAnnotation.Clickable(
+            tag = token.url,
+            styles = linkStyles,
+            linkInteractionListener = { onLinkClick(token.url) },
+        )
+    } else {
+        LinkAnnotation.Url(url = token.url, styles = linkStyles)
+    }
+    withLink(annotation) { append(token.label) }
+}
+
+internal fun isSafeMarkdownLinkUrl(url: String): Boolean {
+    val trimmed = url.trim().lowercase()
+    return trimmed.startsWith("http://") || trimmed.startsWith("https://")
 }
 
 private val BODY_LINE_HEIGHT = 18.sp

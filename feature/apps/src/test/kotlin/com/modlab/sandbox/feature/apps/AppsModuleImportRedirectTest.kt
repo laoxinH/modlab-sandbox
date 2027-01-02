@@ -122,6 +122,60 @@ class AppsModuleImportRedirectTest {
             viewModel.onEvent(AppsUiEvent.DismissModuleRedirect)
             assertNull(viewModel.uiState.value.pendingModuleRedirect)
         }
+
+    @Test
+    fun `importing known Xposed module APK with existing hosted copy still redirects and skips manual update`() =
+        runTest(testDispatcher) {
+            val modulePkg = "com.example.xposed.hosted"
+            val existingHosted = TestFixtures.virtualApp(
+                packageName = modulePkg,
+                label = "Hosted Module",
+                versionName = "1.0.0",
+                versionCode = 100L,
+            )
+            val preview = SandboxApkPreview(
+                packageName = modulePkg,
+                label = "Hosted Module",
+                versionName = "2.0.0",
+                versionCode = 200L,
+                sourceApkPath = "/cache/hosted_mod_v2.apk",
+                signatureStatus = ApkSignatureStatus.MATCHED,
+                isXposedModule = true,
+            )
+            val appController = PreviewOnlyAppController(
+                preview = preview,
+                delegate = FakeSandboxAppController(initialApps = listOf(existingHosted)),
+            )
+            val moduleController = FakeXposedModuleController(
+                initialModules = listOf(
+                    TestFixtures.xposedModule(
+                        modulePkg,
+                        "Hosted Module",
+                        source = ModuleSource.HOST_INSTALLED,
+                    ),
+                ),
+            )
+            val viewModel = AppsViewModel(
+                sandboxAppController = appController,
+                userPreferencesRepository = FakeAppsPreferencesRepository(),
+                appStealthPolicyRepository = null,
+                dispatchers = dispatchers,
+                modulePackagesFlow = moduleController.observeModules().map { list ->
+                    list.mapTo(linkedSetOf()) { it.packageName }
+                },
+            )
+            advanceUntilIdle()
+
+            viewModel.onEvent(AppsUiEvent.ImportApkPath("/cache/hosted_mod_v2.apk"))
+            advanceUntilIdle()
+
+            assertFalse(appController.installCalled)
+            assertNull(viewModel.uiState.value.pendingManualUpdate)
+            val redirect = viewModel.uiState.value.pendingModuleRedirect
+            assertNotNull(redirect)
+            assertEquals(modulePkg, redirect?.packageName)
+            assertEquals(true, redirect?.alreadyRecognizedInModules)
+        }
 }
 
 private class PreviewOnlyAppController(

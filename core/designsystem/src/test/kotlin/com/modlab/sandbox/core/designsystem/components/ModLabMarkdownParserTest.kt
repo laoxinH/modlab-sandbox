@@ -1,6 +1,7 @@
 package com.modlab.sandbox.core.designsystem.components
 
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
@@ -66,5 +67,16 @@ class ModLabMarkdownParserTest {
 
         val unclosed = ModLabMarkdownParser.parseInline("未闭合 **bold 和 `code")
         assertTrue(unclosed.all { it is MarkdownInlineToken.Plain })
+    }
+
+    @Test
+    fun `isSafeMarkdownLinkUrl allows only http and https urls`() {
+        assertTrue(isSafeMarkdownLinkUrl("https://github.com/laoxinH/modlab-sandbox"))
+        assertTrue(isSafeMarkdownLinkUrl("  HTTP://example.com/path  "))
+        assertFalse(isSafeMarkdownLinkUrl("javascript:alert(1)"))
+        assertFalse(isSafeMarkdownLinkUrl("file:///etc/passwd"))
+        assertFalse(isSafeMarkdownLinkUrl("intent://scan/#Intent;scheme=zxing;end"))
+        assertFalse(isSafeMarkdownLinkUrl("mailto:test@example.com"))
+        assertFalse(isSafeMarkdownLinkUrl("   "))
     }
 }

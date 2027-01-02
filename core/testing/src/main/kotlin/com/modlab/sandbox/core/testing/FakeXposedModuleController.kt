@@ -60,10 +60,13 @@ class FakeXposedModuleController(
         val discovered = hostModulesToDiscover
         modulesState.update { current ->
             val localOnly = current.filter { it.source == ModuleSource.LOCAL_IMPORTED }
+            val localPackages = localOnly.mapTo(hashSetOf()) { it.packageName }
             val existingEnabled = current.associate { it.packageName to it.isEnabled }
-            val mergedHost = discovered.map { mod ->
-                mod.copy(isEnabled = existingEnabled[mod.packageName] ?: mod.isEnabled)
-            }
+            val mergedHost = discovered
+                .filterNot { it.packageName in localPackages }
+                .map { mod ->
+                    mod.copy(isEnabled = existingEnabled[mod.packageName] ?: mod.isEnabled)
+                }
             mergedHost + localOnly
         }
         return AppResult.Success(discovered)
