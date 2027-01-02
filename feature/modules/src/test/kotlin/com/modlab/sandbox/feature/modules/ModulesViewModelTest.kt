@@ -506,10 +506,10 @@ class ModulesViewModelTest {
         viewModel.onEvent(ModulesUiEvent.ImportLocalModulePath("/sandbox/modules/hostmod/base.apk"))
         advanceUntilIdle()
 
-        assertNotNull(viewModel.uiState.value.pendingDuplicateHostImport)
+        assertNotNull(viewModel.uiState.value.pendingLocalModuleImport)
         assertFalse("com.example.host.module" in viewModel.uiState.value.sandboxInstalledPackages)
 
-        viewModel.onEvent(ModulesUiEvent.ConfirmForceImportDuplicateLocalModule)
+        viewModel.onEvent(ModulesUiEvent.ConfirmPendingLocalModuleImport)
         advanceUntilIdle()
 
         assertFalse("com.example.host.module" in viewModel.uiState.value.sandboxInstalledPackages)

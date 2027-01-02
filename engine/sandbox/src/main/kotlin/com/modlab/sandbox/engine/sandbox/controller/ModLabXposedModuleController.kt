@@ -15,15 +15,14 @@ import com.modlab.sandbox.core.model.VirtualApp
 import com.modlab.sandbox.core.model.XposedLogEntry
 import com.modlab.sandbox.core.model.XposedLogLevel
 import com.modlab.sandbox.core.model.XposedModule
+import com.modlab.sandbox.engine.api.LocalModuleApkPreview
 import com.modlab.sandbox.engine.api.XposedModuleController
 import com.modlab.sandbox.engine.sandbox.diagnostics.XposedLogRingBuffer
 import com.modlab.sandbox.engine.sandbox.ipc.HostXposedServiceHandshakeClient
 import com.modlab.sandbox.engine.sandbox.path.SandboxPathLayout
 import com.modlab.sandbox.engine.sandbox.persistence.SandboxPersistenceAdapter
 import com.modlab.sandbox.engine.sandbox.pkg.ApkPackageParser
-import com.modlab.sandbox.engine.sandbox.pkg.VirtualComponentKind
 import com.modlab.sandbox.engine.sandbox.pkg.VirtualPackageRecord
-import com.modlab.sandbox.engine.xposed.AndroidHostPackageProvider
 import com.modlab.sandbox.engine.xposed.DualSourceModuleLoader
 import com.modlab.sandbox.engine.xposed.HostModuleDiscoveryReport
 import com.modlab.sandbox.engine.xposed.XposedModuleMetadataParser
@@ -53,6 +52,12 @@ class ModLabXposedModuleController @Inject constructor(
     private val hostHandshakeClient: HostXposedServiceHandshakeClient? = null,
     private val xposedLogRingBuffer: XposedLogRingBuffer = XposedLogRingBuffer(),
 ) : XposedModuleController {
+    private val localApkInspector = LocalModuleApkInspector(
+        moduleLoader = moduleLoader,
+        apkPackageParser = apkPackageParser,
+        logger = logger,
+        xposedLogRingBuffer = xposedLogRingBuffer,
+    )
     private val discoveryFailuresState = MutableStateFlow<Map<String, ModuleDiscoveryFailure>>(emptyMap())
     override val discoveryFailures: StateFlow<Map<String, ModuleDiscoveryFailure>> =
         discoveryFailuresState.asStateFlow()
@@ -182,17 +187,39 @@ class ModLabXposedModuleController @Inject constructor(
         )
     }
 
-    override suspend fun inspectLocalModuleForImport(apkPath: String): AppResult<XposedModule> =
+    override suspend fun inspectLocalModuleApk(apkPath: String): AppResult<LocalModuleApkPreview> =
         withContext(dispatchers.io) {
-            parseAndInspectLocalApk(apkPath)
+            when (val inspected = localApkInspector.inspectCandidate(apkPath)) {
+                is AppResult.Failure -> inspected
+
+                is AppResult.Success -> {
+                    val parsed = inspected.data
+                    val existing = (persistence.getModule(parsed.module.packageName) as? AppResult.Success)?.data
+                    val installedOnHost = existing?.source == ModuleSource.HOST_INSTALLED ||
+                        isHostPackageInstalled(parsed.module.packageName)
+                    val existingVersionCode = existing?.apkPath
+                        ?.takeIf { it.isNotBlank() }
+                        ?.let(localApkInspector::readArchiveVersionCode)
+                    AppResult.Success(
+                        LocalModuleApkPreview(
+                            apkPath = apkPath,
+                            candidate = parsed.module,
+                            targetVersionCode = parsed.versionCode,
+                            existingModule = existing,
+                            existingVersionCode = existingVersionCode,
+                            isInstalledOnHost = installedOnHost,
+                        ),
+                    )
+                }
+            }
         }
 
     override suspend fun importLocalModule(apkPath: String): AppResult<XposedModule> = withContext(dispatchers.io) {
-        when (val inspected = parseAndInspectLocalApk(apkPath)) {
+        when (val inspected = localApkInspector.inspectCandidate(apkPath)) {
             is AppResult.Failure -> inspected
 
             is AppResult.Success -> {
-                val module = inspected.data
+                val module = inspected.data.module
                 val existing = (persistence.getModule(module.packageName) as? AppResult.Success)?.data
                 val moduleToPersist = module.copy(
                     isEnabled = existing?.isEnabled ?: false,
@@ -202,71 +229,6 @@ class ModLabXposedModuleController @Inject constructor(
                 stageAndPersistModule(File(apkPath), moduleToPersist)
             }
         }
-    }
-
-    private fun parseAndInspectLocalApk(apkPath: String): AppResult<XposedModule> {
-        val sourceFile = File(apkPath)
-        val parsedRecord = (apkPackageParser.parseArchive(apkPath) as? AppResult.Success)?.data
-        val resolvedPkg = parsedRecord?.packageName ?: sourceFile.nameWithoutExtension
-        val settingsActivity = parsedRecord?.let(::resolveLocalSettingsActivity)
-        val hasServiceProvider = parsedRecord?.components?.let { components ->
-            com.modlab.sandbox.engine.sandbox.bootstrap.XposedServiceHandshakeInjector.hasXposedServiceProvider(
-                components,
-            )
-        } == true
-        val hasCustomProvider = parsedRecord?.components?.any { comp ->
-            comp.kind == VirtualComponentKind.PROVIDER &&
-                comp.authorities.any { auth ->
-                    AndroidHostPackageProvider.isCustomModuleProvider(comp.className, auth)
-                }
-        } == true
-
-        return when (
-            val inspected = moduleLoader.inspectLocalApk(
-                apkFile = sourceFile,
-                packageName = resolvedPkg,
-                displayName = parsedRecord?.label,
-                versionName = parsedRecord?.versionName,
-                settingsActivityClassName = settingsActivity,
-                hasXposedServiceProvider = hasServiceProvider,
-                hasCustomContentProvider = hasCustomProvider,
-            )
-        ) {
-            is AppResult.Failure -> {
-                recordLocalImportFailureDiagnostic(resolvedPkg, apkPath, inspected.error.code, inspected.error.message)
-                inspected
-            }
-
-            is AppResult.Success -> AppResult.Success(inspected.data.module)
-        }
-    }
-
-    private fun recordLocalImportFailureDiagnostic(
-        modulePackage: String,
-        apkPath: String,
-        errorCode: String,
-        reason: String,
-    ) {
-        logger.w(
-            TAG,
-            "Rejected local Xposed module APK during inspection",
-            mapOf("module" to modulePackage, "code" to errorCode, "apkPath" to apkPath, "reason" to reason),
-        )
-        xposedLogRingBuffer.appendBatch(
-            listOf(
-                XposedLogEntry(
-                    id = 0L,
-                    timestampMs = System.currentTimeMillis(),
-                    level = XposedLogLevel.WARN,
-                    modulePackage = modulePackage,
-                    targetPackage = "",
-                    userId = VirtualApp.DEFAULT_USER_ID,
-                    slotIndex = -1,
-                    tag = TAG,
-                    message = "[$errorCode] $reason",
-                ),
-            ),
-        )
     }
 
     override suspend fun setModuleEnabled(packageName: String, enabled: Boolean): AppResult<Unit> =
@@ -422,7 +384,6 @@ class ModLabXposedModuleController @Inject constructor(
         const val CODE_MODULE_NOT_FOUND = "ENG_XP_MODULE_NOT_FOUND"
         const val CODE_MODULE_NOT_LOCAL = "ENG_XP_NOT_LOCAL"
         const val CODE_MODULE_STAGE_IO = "ENG_XP_STAGE_IO"
-        private const val ACTION_MAIN = "android.intent.action.MAIN"
         private val SURFACED_NEW_FAILURE_CODES = setOf(
             XposedModuleMetadataParser.CODE_APK_CORRUPT,
             XposedModuleMetadataParser.CODE_INVALID_API_VERSION,
@@ -430,18 +391,7 @@ class ModLabXposedModuleController @Inject constructor(
             XposedModuleMetadataParser.CODE_MISSING_ENTRY_CLASS,
         )
 
-        internal fun resolveLocalSettingsActivity(record: VirtualPackageRecord): String? {
-            val activities = record.components.filter { it.kind == VirtualComponentKind.ACTIVITY }
-            for (category in AndroidHostPackageProvider.SETTINGS_CATEGORIES_PRIORITY) {
-                val matching = activities.filter { comp ->
-                    comp.intentFilters.any { filter ->
-                        ACTION_MAIN in filter.actions && category in filter.categories
-                    }
-                }
-                val match = matching.firstOrNull { it.enabled } ?: matching.firstOrNull()
-                if (match != null) return match.className
-            }
-            return null
-        }
+        internal fun resolveLocalSettingsActivity(record: VirtualPackageRecord): String? =
+            LocalModuleApkInspector.resolveLocalSettingsActivity(record)
     }
 }

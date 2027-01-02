@@ -105,6 +105,34 @@ class ModulesRemovalTest {
         assertNull(viewModel.uiState.value.pendingRemoveLocalModule)
         assertTrue(moduleController.removedLocalPackages.isEmpty())
     }
+
+    @Test
+    fun `removing local override refreshes host module back to HOST_INSTALLED when host still installed`() =
+        runTest(testDispatcher) {
+            val pkg = "com.xp.override"
+            val localOverride = TestFixtures.xposedModule(pkg, "Override", source = ModuleSource.LOCAL_IMPORTED)
+            val hostOriginal = TestFixtures.xposedModule(pkg, "Override", source = ModuleSource.HOST_INSTALLED)
+            val moduleController = FakeXposedModuleController(
+                initialModules = listOf(localOverride),
+                initialHostModules = listOf(hostOriginal),
+                installedHostPackages = setOf(pkg),
+            )
+            val viewModel = ModulesViewModel(
+                moduleController,
+                FakeSandboxAppController(),
+                RemovalTestModuleRepository(moduleController),
+                dispatchers,
+            )
+            advanceUntilIdle()
+
+            viewModel.onEvent(ModulesUiEvent.RequestRemoveLocalModule(localOverride))
+            viewModel.onEvent(ModulesUiEvent.ConfirmRemoveLocalModule)
+            advanceUntilIdle()
+
+            assertEquals(ModuleSource.HOST_INSTALLED, viewModel.uiState.value.modules.single().source)
+            val snackbar = viewModel.uiState.value.snackbar
+            assertTrue(snackbar is ModulesSnackbar.Info && snackbar.message.contains("已恢复为本机直连"))
+        }
 }
 
 private class RemovalTestModuleRepository(private val controller: FakeXposedModuleController) : XposedModuleRepository {

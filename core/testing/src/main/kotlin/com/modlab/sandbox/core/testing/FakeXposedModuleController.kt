@@ -9,6 +9,7 @@ import com.modlab.sandbox.core.model.ModuleHostingMode
 import com.modlab.sandbox.core.model.ModuleScope
 import com.modlab.sandbox.core.model.ModuleSource
 import com.modlab.sandbox.core.model.XposedModule
+import com.modlab.sandbox.engine.api.LocalModuleApkPreview
 import com.modlab.sandbox.engine.api.XposedModuleController
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -38,6 +39,7 @@ class FakeXposedModuleController(
     private val modulesState = MutableStateFlow(initialModules)
     private val scopesState = MutableStateFlow(initialScopes)
     private val discoveryFailuresState = MutableStateFlow<Map<String, ModuleDiscoveryFailure>>(emptyMap())
+    private val apkVersionCodes = mutableMapOf<String, Long>()
     private val errorInjector = FakeErrorInjector<XposedModuleOperation>()
     private val calls = CopyOnWriteArrayList<XposedModuleOperation>()
 
@@ -67,7 +69,11 @@ class FakeXposedModuleController(
         return AppResult.Success(discovered)
     }
 
-    override suspend fun inspectLocalModuleForImport(apkPath: String): AppResult<XposedModule> {
+    fun setApkVersionCode(apkPath: String, versionCode: Long) {
+        apkVersionCodes[apkPath] = versionCode
+    }
+
+    override suspend fun inspectLocalModuleApk(apkPath: String): AppResult<LocalModuleApkPreview> {
         errorInjector.consumeError(XposedModuleOperation.IMPORT_LOCAL)?.let { return AppResult.Failure(it) }
         if (apkPath.isBlank()) {
             return AppResult.Failure(
@@ -78,7 +84,19 @@ class FakeXposedModuleController(
                 ),
             )
         }
-        return AppResult.Success(moduleImporter(apkPath))
+        val candidate = moduleImporter(apkPath)
+        val existing = modulesState.value.firstOrNull { it.packageName == candidate.packageName }
+        return AppResult.Success(
+            LocalModuleApkPreview(
+                apkPath = apkPath,
+                candidate = candidate,
+                targetVersionCode = apkVersionCodes[apkPath],
+                existingModule = existing,
+                existingVersionCode = existing?.let { apkVersionCodes[it.apkPath] },
+                isInstalledOnHost = existing?.source == ModuleSource.HOST_INSTALLED ||
+                    candidate.packageName in installedHostPackages,
+            ),
+        )
     }
 
     override suspend fun importLocalModule(apkPath: String): AppResult<XposedModule> {

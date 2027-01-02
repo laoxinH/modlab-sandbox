@@ -185,3 +185,20 @@ private tailrec fun Context.findHostActivity(): Activity? = when (this) {
     is ContextWrapper -> baseContext.findHostActivity()
     else -> null
 }
+
+/**
+ * Returns a fire-and-forget callback that refreshes all pinned ModLab desktop shortcuts
+ * on [Dispatchers.IO] whenever the user changes the sandbox icon badge policy.
+ */
+@Composable
+fun rememberShortcutBadgeSyncAction(context: Context): (IconBadgePolicy) -> Unit {
+    val scope = rememberCoroutineScope()
+    val appContext = remember(context) { context.applicationContext }
+    return remember(appContext, scope) {
+        { policy ->
+            scope.launch(Dispatchers.IO) {
+                SandboxShortcutPinHelper.syncPinnedShortcutsBadge(appContext, policy)
+            }
+        }
+    }
+}

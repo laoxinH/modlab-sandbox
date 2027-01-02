@@ -29,6 +29,7 @@ import com.modlab.sandbox.feature.diagnostics.DiagnosticsRoute
 import com.modlab.sandbox.feature.modules.ModulesRoute
 import com.modlab.sandbox.feature.settings.SettingsRoute
 import com.modlab.sandbox.launch.GuestLaunchSplashActivity
+import com.modlab.sandbox.shortcut.rememberShortcutBadgeSyncAction
 import com.modlab.sandbox.shortcut.rememberShortcutPinAction
 
 @Composable
@@ -84,6 +85,7 @@ fun ModLabApp(
         context.startActivity(CrashLogViewerActivity.createIntent(context = context))
     }
     val requestPinShortcut: (VirtualApp, IconBadgePolicy) -> Unit = rememberShortcutPinAction(context)
+    val syncShortcutsBadge: (IconBadgePolicy) -> Unit = rememberShortcutBadgeSyncAction(context)
 
     ModLabAdaptiveNavigationScaffold(
         destinations = navDestinations,
@@ -102,6 +104,7 @@ fun ModLabApp(
             onRequestPinShortcut = requestPinShortcut,
             onRequestViewCrashLog = requestViewCrashLog,
             onRequestViewGlobalCrashLog = requestViewGlobalCrashLog,
+            onIconBadgePolicyChanged = syncShortcutsBadge,
             modifier = Modifier.fillMaxSize(),
         )
     }
@@ -119,6 +122,7 @@ private fun ModLabNavHost(
     onRequestPinShortcut: (VirtualApp, IconBadgePolicy) -> Unit,
     onRequestViewCrashLog: (VirtualApp) -> Unit,
     onRequestViewGlobalCrashLog: () -> Unit,
+    onIconBadgePolicyChanged: (IconBadgePolicy) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val motionScheme = MaterialTheme.motionScheme
@@ -176,7 +180,10 @@ private fun ModLabNavHost(
             )
         }
         composable<SettingsDestination> {
-            SettingsRoute(onNavigateToDiagnostics = onNavigateToDiagnostics)
+            SettingsRoute(
+                onNavigateToDiagnostics = onNavigateToDiagnostics,
+                onIconBadgePolicyChanged = onIconBadgePolicyChanged,
+            )
         }
     }
 }

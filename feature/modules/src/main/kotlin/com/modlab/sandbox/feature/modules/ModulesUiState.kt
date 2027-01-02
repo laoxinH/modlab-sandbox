@@ -7,6 +7,7 @@ import com.modlab.sandbox.core.model.ModuleDiscoveryFailure
 import com.modlab.sandbox.core.model.ModuleSource
 import com.modlab.sandbox.core.model.VirtualApp
 import com.modlab.sandbox.core.model.XposedModule
+import com.modlab.sandbox.engine.api.LocalModuleApkPreview
 import kotlinx.serialization.Serializable
 
 /**
@@ -69,12 +70,15 @@ data class ScopeEditorState(
     }
 }
 
+enum class LocalModuleImportPromptKind {
+    HOST_DIRECT_DUPLICATE,
+    HOST_SAME_UID_SAME_VERSION,
+    HOST_SAME_UID_UPDATE,
+    LOCAL_UPDATE,
+}
+
 @Immutable
-data class DuplicateHostModuleImportState(
-    val apkPath: String,
-    val candidate: XposedModule,
-    val existingHostModule: XposedModule?,
-)
+data class PendingLocalModuleImportState(val kind: LocalModuleImportPromptKind, val preview: LocalModuleApkPreview)
 
 @Immutable
 data class ModuleImportErrorState(val title: String, val message: String, val errorCode: String)
@@ -97,7 +101,7 @@ data class ModulesUiState(
     val scopeEditor: ScopeEditorState? = null,
     val compatSheetModulePackage: String? = null,
     val pendingRemoveLocalModule: XposedModule? = null,
-    val pendingDuplicateHostImport: DuplicateHostModuleImportState? = null,
+    val pendingLocalModuleImport: PendingLocalModuleImportState? = null,
     val importErrorDialog: ModuleImportErrorState? = null,
     val bannerError: ModLabError? = null,
     val snackbar: ModulesSnackbar? = null,
@@ -208,11 +212,11 @@ sealed interface ModulesUiEvent {
 
     data object ConfirmRemoveLocalModule : LocalImportEvent
 
-    data object DismissDuplicateHostImport : LocalImportEvent
+    data object DismissPendingLocalModuleImport : LocalImportEvent
 
-    data object OpenCompatForDuplicateHostImport : LocalImportEvent
+    data object OpenCompatForPendingLocalModuleImport : LocalImportEvent
 
-    data object ConfirmForceImportDuplicateLocalModule : LocalImportEvent
+    data object ConfirmPendingLocalModuleImport : LocalImportEvent
 
     data object DismissImportErrorDialog : LocalImportEvent
 

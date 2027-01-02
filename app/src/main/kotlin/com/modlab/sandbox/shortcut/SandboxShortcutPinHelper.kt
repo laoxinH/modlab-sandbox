@@ -54,6 +54,7 @@ object SandboxShortcutPinHelper {
     const val CODE_PIN_NOT_SUPPORTED = "APP_SHORTCUT_001"
     const val CODE_PIN_REJECTED = "APP_SHORTCUT_002"
     const val CODE_PIN_INVALID = "APP_SHORTCUT_003"
+    private const val SHORTCUT_ID_PREFIX = "modlab_sandbox_"
     private const val PERMISSION_INSTALL_SHORTCUT = "com.android.launcher.permission.INSTALL_SHORTCUT"
     private const val FALLBACK_CORNER_RATIO = 0.24f
     private const val FALLBACK_TEXT_SIZE_RATIO = 0.44f
@@ -87,6 +88,35 @@ object SandboxShortcutPinHelper {
         ShortcutManagerCompat.getShortcuts(context, ShortcutManagerCompat.FLAG_MATCH_PINNED)
             .any { it.id == shortcutId }
     }.getOrDefault(false)
+
+    /**
+     * Silently refreshes icons of all already-pinned ModLab shortcuts after a badge policy change.
+     * Returns the number of updated shortcuts, or `0` when none exist or the launcher rejects.
+     */
+    fun syncPinnedShortcutsBadge(context: Context, badgePolicy: IconBadgePolicy): Int = runCatching {
+        val pinned = ShortcutManagerCompat.getShortcuts(context, ShortcutManagerCompat.FLAG_MATCH_PINNED)
+            .filter { it.id.startsWith(SHORTCUT_ID_PREFIX) }
+        if (pinned.isEmpty()) return 0
+        val updated = pinned.mapNotNull { shortcut ->
+            val launchIntent = shortcut.intent
+            val pkg = launchIntent.getStringExtra(EXTRA_PACKAGE_NAME)?.takeIf { it.isNotBlank() }
+                ?: return@mapNotNull null
+            val userId = launchIntent.getIntExtra(EXTRA_USER_ID, VirtualApp.DEFAULT_USER_ID)
+            val app = VirtualApp(
+                packageName = pkg,
+                label = launchIntent.getStringExtra(EXTRA_APP_LABEL).orEmpty(),
+                versionName = "",
+                versionCode = 0L,
+                userId = userId,
+                displayAlias = launchIntent.getStringExtra(EXTRA_DISPLAY_ALIAS),
+                iconPath = launchIntent.getStringExtra(EXTRA_ICON_PATH),
+            )
+            buildShortcutInfo(context, app, badgePolicy)
+        }
+        if (updated.isEmpty()) return 0
+        ShortcutManagerCompat.updateShortcuts(context, updated)
+        updated.size
+    }.getOrDefault(0)
 
     fun requestPinShortcut(
         context: Context,

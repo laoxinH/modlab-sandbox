@@ -77,14 +77,29 @@ internal fun AppUpdateDialog(
                         .fillMaxWidth()
                         .heightIn(max = NOTES_MAX_HEIGHT),
                 ) {
-                    ModLabMarkdownText(
-                        markdown = release.releaseNotes,
-                        onLinkClick = { url -> runCatching { uriHandler.openUri(url) } },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .verticalScroll(rememberScrollState())
-                            .padding(ModLabSpacing.Medium),
-                    )
+                    if (release.releaseNotes.isBlank()) {
+                        Text(
+                            text = "暂无更新说明",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(ModLabSpacing.Medium),
+                        )
+                    } else {
+                        ModLabMarkdownText(
+                            markdown = release.releaseNotes,
+                            onLinkClick = { url ->
+                                if (isSafeExternalHttpUrl(url)) {
+                                    runCatching { uriHandler.openUri(url.trim()) }
+                                }
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .verticalScroll(rememberScrollState())
+                                .padding(ModLabSpacing.Medium),
+                        )
+                    }
                 }
             }
         },
@@ -116,6 +131,11 @@ internal fun AppUpdateDialog(
             }
         },
     )
+}
+
+internal fun isSafeExternalHttpUrl(url: String): Boolean {
+    val trimmed = url.trim().lowercase()
+    return trimmed.startsWith("http://") || trimmed.startsWith("https://")
 }
 
 private val NOTES_MAX_HEIGHT = 300.dp

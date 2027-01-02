@@ -40,12 +40,12 @@ import com.modlab.sandbox.core.designsystem.theme.ModLabSpacing
 import com.modlab.sandbox.core.designsystem.theme.ModLabTheme
 import com.modlab.sandbox.core.model.ModuleSource
 import com.modlab.sandbox.core.model.XposedModule
-import com.modlab.sandbox.feature.modules.components.DuplicateHostModuleImportDialog
 import com.modlab.sandbox.feature.modules.components.ModuleCompatBottomSheet
 import com.modlab.sandbox.feature.modules.components.ModuleImportErrorDialog
 import com.modlab.sandbox.feature.modules.components.ModuleScopeBottomSheet
 import com.modlab.sandbox.feature.modules.components.ModulesListContent
 import com.modlab.sandbox.feature.modules.components.ModulesLoadingState
+import com.modlab.sandbox.feature.modules.components.PendingLocalModuleImportDialog
 import com.modlab.sandbox.feature.modules.components.RemoveLocalModuleDialog
 
 @Suppress("LongParameterList")
@@ -196,12 +196,12 @@ private fun ModulesModalOverlays(uiState: ModulesUiState, onEvent: (ModulesUiEve
         )
     }
 
-    uiState.pendingDuplicateHostImport?.let { duplicateState ->
-        DuplicateHostModuleImportDialog(
-            state = duplicateState,
-            onOpenCompat = { onEvent(ModulesUiEvent.OpenCompatForDuplicateHostImport) },
-            onForceImport = { onEvent(ModulesUiEvent.ConfirmForceImportDuplicateLocalModule) },
-            onDismiss = { onEvent(ModulesUiEvent.DismissDuplicateHostImport) },
+    uiState.pendingLocalModuleImport?.let { importState ->
+        PendingLocalModuleImportDialog(
+            state = importState,
+            onOpenCompat = { onEvent(ModulesUiEvent.OpenCompatForPendingLocalModuleImport) },
+            onConfirmImport = { onEvent(ModulesUiEvent.ConfirmPendingLocalModuleImport) },
+            onDismiss = { onEvent(ModulesUiEvent.DismissPendingLocalModuleImport) },
         )
     }
 
