@@ -40,10 +40,13 @@ import com.modlab.sandbox.core.designsystem.theme.ModLabSpacing
 import com.modlab.sandbox.core.designsystem.theme.ModLabTheme
 import com.modlab.sandbox.core.model.ModuleSource
 import com.modlab.sandbox.core.model.XposedModule
+import com.modlab.sandbox.feature.modules.components.DuplicateHostModuleImportDialog
 import com.modlab.sandbox.feature.modules.components.ModuleCompatBottomSheet
+import com.modlab.sandbox.feature.modules.components.ModuleImportErrorDialog
 import com.modlab.sandbox.feature.modules.components.ModuleScopeBottomSheet
 import com.modlab.sandbox.feature.modules.components.ModulesListContent
 import com.modlab.sandbox.feature.modules.components.ModulesLoadingState
+import com.modlab.sandbox.feature.modules.components.RemoveLocalModuleDialog
 
 @Suppress("LongParameterList")
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
@@ -178,7 +181,34 @@ private fun ModulesModalOverlays(uiState: ModulesUiState, onEvent: (ModulesUiEve
             onRemoveStaleSandboxCopy = {
                 onEvent(ModulesUiEvent.RemoveModuleFromSandbox(compatModule))
             },
+            onRemoveLocalModule = {
+                onEvent(ModulesUiEvent.RequestRemoveLocalModule(compatModule))
+            },
             onDismiss = { onEvent(ModulesUiEvent.DismissCompatSheet) },
+        )
+    }
+
+    uiState.pendingRemoveLocalModule?.let { pendingModule ->
+        RemoveLocalModuleDialog(
+            module = pendingModule,
+            onConfirm = { onEvent(ModulesUiEvent.ConfirmRemoveLocalModule) },
+            onDismiss = { onEvent(ModulesUiEvent.DismissRemoveLocalModuleDialog) },
+        )
+    }
+
+    uiState.pendingDuplicateHostImport?.let { duplicateState ->
+        DuplicateHostModuleImportDialog(
+            state = duplicateState,
+            onOpenCompat = { onEvent(ModulesUiEvent.OpenCompatForDuplicateHostImport) },
+            onForceImport = { onEvent(ModulesUiEvent.ConfirmForceImportDuplicateLocalModule) },
+            onDismiss = { onEvent(ModulesUiEvent.DismissDuplicateHostImport) },
+        )
+    }
+
+    uiState.importErrorDialog?.let { errorState ->
+        ModuleImportErrorDialog(
+            state = errorState,
+            onDismiss = { onEvent(ModulesUiEvent.DismissImportErrorDialog) },
         )
     }
 

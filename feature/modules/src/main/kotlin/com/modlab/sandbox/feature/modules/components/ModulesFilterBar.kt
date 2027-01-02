@@ -21,14 +21,14 @@ import com.modlab.sandbox.feature.modules.ModuleStatusFilter
 @Composable
 fun ModulesFilterBar(
     selectedFilter: ModuleSourceFilter,
-    selectedStatusFilter: ModuleStatusFilter,
+    selectedStatusFilter: ModuleStatusFilter?,
     totalCount: Int,
     hostCount: Int,
     localCount: Int,
     enabledCount: Int,
     disabledCount: Int,
     onSelectFilter: (ModuleSourceFilter) -> Unit,
-    onSelectStatusFilter: (ModuleStatusFilter) -> Unit,
+    onToggleStatusFilter: (ModuleStatusFilter) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -55,17 +55,17 @@ fun ModulesFilterBar(
             selectedStatusFilter = selectedStatusFilter,
             enabledCount = enabledCount,
             disabledCount = disabledCount,
-            onSelectStatusFilter = onSelectStatusFilter,
+            onToggleStatusFilter = onToggleStatusFilter,
         )
     }
 }
 
 @Composable
 private fun ModulesStatusFilterBar(
-    selectedStatusFilter: ModuleStatusFilter,
+    selectedStatusFilter: ModuleStatusFilter?,
     enabledCount: Int,
     disabledCount: Int,
-    onSelectStatusFilter: (ModuleStatusFilter) -> Unit,
+    onToggleStatusFilter: (ModuleStatusFilter) -> Unit,
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -74,12 +74,12 @@ private fun ModulesStatusFilterBar(
         StatusFilterChip(
             label = "已启用 ($enabledCount)",
             selected = selectedStatusFilter == ModuleStatusFilter.ENABLED,
-            onClick = { onSelectStatusFilter(ModuleStatusFilter.ENABLED) },
+            onClick = { onToggleStatusFilter(ModuleStatusFilter.ENABLED) },
         )
         StatusFilterChip(
             label = "未启用 ($disabledCount)",
             selected = selectedStatusFilter == ModuleStatusFilter.DISABLED,
-            onClick = { onSelectStatusFilter(ModuleStatusFilter.DISABLED) },
+            onClick = { onToggleStatusFilter(ModuleStatusFilter.DISABLED) },
         )
     }
 }

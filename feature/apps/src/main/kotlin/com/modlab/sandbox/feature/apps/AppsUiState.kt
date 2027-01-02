@@ -124,6 +124,13 @@ data class PendingManualUpdateState(
 }
 
 @Immutable
+data class PendingModuleRedirectState(
+    val packageName: String,
+    val label: String,
+    val alreadyRecognizedInModules: Boolean = true,
+)
+
+@Immutable
 data class AppsUiState(
     val isLoading: Boolean = true,
     val isImporting: Boolean = false,
@@ -143,6 +150,7 @@ data class AppsUiState(
     val pendingRenameApp: VirtualApp? = null,
     val pendingRestoreConfirmApp: VirtualApp? = null,
     val pendingManualUpdate: PendingManualUpdateState? = null,
+    val pendingModuleRedirect: PendingModuleRedirectState? = null,
     val backupProgress: BackupProgressState? = null,
     val storageDialog: AppStorageDialogState? = null,
     val stealthSheet: AppStealthSheetState? = null,
@@ -221,6 +229,8 @@ sealed interface AppsUiEvent {
     data object ConfirmManualUpdate : AppsUiEvent
 
     data object DismissManualUpdate : AppsUiEvent
+
+    data object DismissModuleRedirect : AppsUiEvent
 
     data class ImportFailed(val error: ModLabError) : AppsUiEvent
 

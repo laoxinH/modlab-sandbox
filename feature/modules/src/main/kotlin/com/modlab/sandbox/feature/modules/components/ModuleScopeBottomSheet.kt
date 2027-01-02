@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -24,6 +23,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.SheetState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -32,8 +32,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.modlab.sandbox.core.designsystem.components.ModLabSearchBar
@@ -42,9 +42,9 @@ import com.modlab.sandbox.core.model.IconBadgePolicy
 import com.modlab.sandbox.core.model.VirtualApp
 import com.modlab.sandbox.feature.modules.ScopeEditorState
 import com.modlab.sandbox.feature.modules.ScopeTargetKey
+import kotlin.math.roundToInt
 
-private const val HALF_SCREEN_HEIGHT_FRACTION = 0.60f
-private val MIN_SHEET_MAX_HEIGHT = 360.dp
+private val MIN_SHEET_VISIBLE_HEIGHT = 280.dp
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -60,11 +60,8 @@ fun ModuleScopeBottomSheet(
     onSave: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val containerHeightPx = LocalWindowInfo.current.containerSize.height
-    val maxSheetHeight = with(LocalDensity.current) {
-        (containerHeightPx.toDp() * HALF_SCREEN_HEIGHT_FRACTION).coerceAtLeast(MIN_SHEET_MAX_HEIGHT)
-    }
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
+    val minHeightPx = with(LocalDensity.current) { MIN_SHEET_VISIBLE_HEIGHT.roundToPx() }
     val sections = remember(editorState, installedApps) {
         buildScopeSections(editorState = editorState, installedApps = installedApps)
     }
@@ -76,9 +73,9 @@ fun ModuleScopeBottomSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .pinnedBottomSheetHeight(sheetState = sheetState, minHeightPx = minHeightPx)
                 .navigationBarsPadding()
                 .imePadding()
-                .heightIn(max = maxSheetHeight)
                 .padding(horizontal = ModLabSpacing.Medium)
                 .padding(bottom = ModLabSpacing.Medium),
             verticalArrangement = Arrangement.spacedBy(ModLabSpacing.Small),
@@ -99,7 +96,7 @@ fun ModuleScopeBottomSheet(
                 onSearchQueryChange = onSearchQueryChange,
                 onToggleTarget = onToggleTarget,
                 onApplyRecommended = onApplyRecommended,
-                modifier = Modifier.weight(1f, fill = false),
+                modifier = Modifier.weight(1f),
             )
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             ScopeSheetFooter(
@@ -111,6 +108,25 @@ fun ModuleScopeBottomSheet(
         }
     }
 }
+
+@OptIn(ExperimentalMaterial3Api::class)
+private fun Modifier.pinnedBottomSheetHeight(sheetState: SheetState, minHeightPx: Int): Modifier =
+    layout { measurable, constraints ->
+        val fullHeight = constraints.maxHeight
+        val sheetOffset = runCatching { sheetState.requireOffset() }.getOrNull()
+        val visibleHeight = if (sheetOffset != null && sheetOffset.isFinite()) {
+            (fullHeight - sheetOffset.roundToInt()).coerceIn(minHeightPx.coerceAtMost(fullHeight), fullHeight)
+        } else {
+            fullHeight
+        }
+        val placeable = measurable.measure(
+            constraints.copy(minHeight = visibleHeight, maxHeight = visibleHeight),
+        )
+        // Always report fullHeight so ModalBottomSheet keeps stable half/full anchors with zero feedback loop.
+        layout(placeable.width, fullHeight) {
+            placeable.placeRelative(0, 0)
+        }
+    }
 
 @Suppress("LongParameterList")
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)

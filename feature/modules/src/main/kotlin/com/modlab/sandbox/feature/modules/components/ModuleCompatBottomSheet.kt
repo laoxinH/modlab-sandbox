@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.HorizontalDivider
@@ -53,6 +54,7 @@ fun ModuleCompatBottomSheet(
     onRemoveStaleSandboxCopy: () -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+    onRemoveLocalModule: () -> Unit = {},
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var activeInfoSpec by remember { mutableStateOf<ModLabOptionInfoSpec?>(null) }
@@ -138,6 +140,25 @@ fun ModuleCompatBottomSheet(
                     )
                     Text(
                         text = "清理残留沙盒副本",
+                        modifier = Modifier.padding(start = ModLabSpacing.Small),
+                    )
+                }
+            }
+            if (module.source == ModuleSource.LOCAL_IMPORTED) {
+                Spacer(modifier = Modifier.height(ModLabSpacing.ExtraSmall))
+                OutlinedButton(
+                    onClick = onRemoveLocalModule,
+                    enabled = !isBusy,
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Icon(
+                        imageVector = ModLabIcons.Delete,
+                        contentDescription = null,
+                        modifier = Modifier.size(ModLabSpacing.Large),
+                    )
+                    Text(
+                        text = "移除本地模块",
                         modifier = Modifier.padding(start = ModLabSpacing.Small),
                     )
                 }

@@ -6,6 +6,7 @@ import com.modlab.sandbox.core.common.DispatcherProvider
 import com.modlab.sandbox.core.data.preferences.UserPreferences
 import com.modlab.sandbox.core.data.repository.UserPreferencesRepository
 import com.modlab.sandbox.core.data.repository.XposedModuleRepository
+import com.modlab.sandbox.core.designsystem.components.ModLabErrorFormatter
 import com.modlab.sandbox.core.error.AppError
 import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.core.error.EngineError
@@ -86,6 +87,17 @@ class ModulesViewModel private constructor(
         onError = ::recordError,
     )
 
+    private val localImportCoordinator = ModulesLocalImportCoordinator(
+        moduleController = moduleController,
+        appController = appController,
+        compatCoordinator = compatCoordinator,
+        dispatchers = dispatchers,
+        scope = viewModelScope,
+        uiState = mutableUiState,
+        onInfo = ::showInfo,
+        onError = ::recordError,
+    )
+
     init {
         observeModules()
         observeDiscoveryFailures()
@@ -97,11 +109,10 @@ class ModulesViewModel private constructor(
         when (event) {
             ModulesUiEvent.RefreshHostModules -> refreshHostModules(silent = false)
             ModulesUiEvent.SilentResumeSyncHostModules -> syncHostModulesOnResume()
-            is ModulesUiEvent.ImportLocalModulePath -> importLocalModule(event.apkPath)
-            is ModulesUiEvent.ImportFailed -> recordError(event.error)
             is ModulesUiEvent.ToggleModuleEnabled -> toggleModuleEnabled(event.packageName, event.enabled)
             is ModulesUiEvent.ImportModuleToSandbox -> importModuleToSandbox(event.module)
             is ModulesUiEvent.RemoveModuleFromSandbox -> removeModuleFromSandbox(event.module)
+            is ModulesUiEvent.LocalImportEvent -> localImportCoordinator.handleEvent(event)
             is ModulesUiEvent.ScopeEvent -> scopeCoordinator.handleScopeEvent(event)
             is ModulesUiEvent.CompatEvent -> compatCoordinator.handleCompatEvent(event)
             else -> handleUiFeedbackEvent(event)
@@ -111,6 +122,10 @@ class ModulesViewModel private constructor(
     private fun handleUiFeedbackEvent(event: ModulesUiEvent) {
         when (event) {
             is ModulesUiEvent.SelectSourceFilter -> mutableUiState.update { it.copy(sourceFilter = event.filter) }
+
+            is ModulesUiEvent.ToggleStatusFilter -> mutableUiState.update { current ->
+                current.copy(statusFilter = if (current.statusFilter == event.filter) null else event.filter)
+            }
 
             is ModulesUiEvent.SelectStatusFilter -> mutableUiState.update { it.copy(statusFilter = event.filter) }
 
@@ -241,26 +256,6 @@ class ModulesViewModel private constructor(
         }
     }
 
-    private fun importLocalModule(apkPath: String) {
-        if (mutableUiState.value.isImporting) return
-        viewModelScope.launch(dispatchers.main) {
-            mutableUiState.update { it.copy(isImporting = true) }
-            val result = withContext(dispatchers.io) { moduleController.importLocalModule(apkPath) }
-            when (result) {
-                is AppResult.Success -> {
-                    val msg = compatCoordinator.routeImportedLocalModule(result.data)
-                    mutableUiState.update { it.copy(isImporting = false) }
-                    showInfo(msg)
-                }
-
-                is AppResult.Failure -> {
-                    mutableUiState.update { it.copy(isImporting = false) }
-                    recordError(result.error)
-                }
-            }
-        }
-    }
-
     suspend fun deliverHostXposedServiceBinder(modulePackageName: String): Boolean = when (
         val result = withContext(dispatchers.io) {
             moduleController.deliverHostXposedServiceBinder(modulePackageName)
@@ -340,16 +335,19 @@ class ModulesViewModel private constructor(
         }
     }
 
-    private fun isSevereEngineError(error: ModLabError): Boolean = when (error) {
-        is EngineError.Xposed,
-        is EngineError.Binder,
-        is EngineError.NativeIo,
-        is EngineError.Process,
-        -> true
+    private fun isSevereEngineError(error: ModLabError): Boolean {
+        if (ModLabErrorFormatter.isModuleImportValidationError(error)) return false
+        return when (error) {
+            is EngineError.Xposed,
+            is EngineError.Binder,
+            is EngineError.NativeIo,
+            is EngineError.Process,
+            -> true
 
-        is EngineError.Package,
-        is AppError,
-        -> false
+            is EngineError.Package,
+            is AppError,
+            -> false
+        }
     }
 
     companion object {

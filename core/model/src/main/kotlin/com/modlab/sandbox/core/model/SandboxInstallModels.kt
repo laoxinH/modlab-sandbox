@@ -30,6 +30,7 @@ data class SandboxApkPreview(
     val previewIconPath: String? = null,
     val isDowngrade: Boolean = false,
     val signatureStatus: ApkSignatureStatus = ApkSignatureStatus.NOT_APPLICABLE,
+    val isXposedModule: Boolean = false,
 ) {
     val displayTitle: String
         get() = installedDisplayAlias?.trim()?.takeIf { it.isNotEmpty() } ?: label

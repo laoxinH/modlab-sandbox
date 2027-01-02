@@ -182,7 +182,29 @@ class ModLabXposedModuleController @Inject constructor(
         )
     }
 
+    override suspend fun inspectLocalModuleForImport(apkPath: String): AppResult<XposedModule> =
+        withContext(dispatchers.io) {
+            parseAndInspectLocalApk(apkPath)
+        }
+
     override suspend fun importLocalModule(apkPath: String): AppResult<XposedModule> = withContext(dispatchers.io) {
+        when (val inspected = parseAndInspectLocalApk(apkPath)) {
+            is AppResult.Failure -> inspected
+
+            is AppResult.Success -> {
+                val module = inspected.data
+                val existing = (persistence.getModule(module.packageName) as? AppResult.Success)?.data
+                val moduleToPersist = module.copy(
+                    isEnabled = existing?.isEnabled ?: false,
+                    hostingMode = existing?.hostingMode ?: ModuleHostingMode.HOST_DIRECT,
+                    advertiseSystemCapCompat = existing?.advertiseSystemCapCompat ?: false,
+                )
+                stageAndPersistModule(File(apkPath), moduleToPersist)
+            }
+        }
+    }
+
+    private fun parseAndInspectLocalApk(apkPath: String): AppResult<XposedModule> {
         val sourceFile = File(apkPath)
         val parsedRecord = (apkPackageParser.parseArchive(apkPath) as? AppResult.Success)?.data
         val resolvedPkg = parsedRecord?.packageName ?: sourceFile.nameWithoutExtension
@@ -199,7 +221,7 @@ class ModLabXposedModuleController @Inject constructor(
                 }
         } == true
 
-        when (
+        return when (
             val inspected = moduleLoader.inspectLocalApk(
                 apkFile = sourceFile,
                 packageName = resolvedPkg,
@@ -210,18 +232,41 @@ class ModLabXposedModuleController @Inject constructor(
                 hasCustomContentProvider = hasCustomProvider,
             )
         ) {
-            is AppResult.Failure -> inspected
-
-            is AppResult.Success -> {
-                val existing = (persistence.getModule(resolvedPkg) as? AppResult.Success)?.data
-                val moduleToPersist = inspected.data.module.copy(
-                    isEnabled = existing?.isEnabled ?: false,
-                    hostingMode = existing?.hostingMode ?: ModuleHostingMode.HOST_DIRECT,
-                    advertiseSystemCapCompat = existing?.advertiseSystemCapCompat ?: false,
-                )
-                stageAndPersistModule(sourceFile, moduleToPersist)
+            is AppResult.Failure -> {
+                recordLocalImportFailureDiagnostic(resolvedPkg, apkPath, inspected.error.code, inspected.error.message)
+                inspected
             }
+
+            is AppResult.Success -> AppResult.Success(inspected.data.module)
         }
+    }
+
+    private fun recordLocalImportFailureDiagnostic(
+        modulePackage: String,
+        apkPath: String,
+        errorCode: String,
+        reason: String,
+    ) {
+        logger.w(
+            TAG,
+            "Rejected local Xposed module APK during inspection",
+            mapOf("module" to modulePackage, "code" to errorCode, "apkPath" to apkPath, "reason" to reason),
+        )
+        xposedLogRingBuffer.appendBatch(
+            listOf(
+                XposedLogEntry(
+                    id = 0L,
+                    timestampMs = System.currentTimeMillis(),
+                    level = XposedLogLevel.WARN,
+                    modulePackage = modulePackage,
+                    targetPackage = "",
+                    userId = VirtualApp.DEFAULT_USER_ID,
+                    slotIndex = -1,
+                    tag = TAG,
+                    message = "[$errorCode] $reason",
+                ),
+            ),
+        )
     }
 
     override suspend fun setModuleEnabled(packageName: String, enabled: Boolean): AppResult<Unit> =
@@ -260,6 +305,53 @@ class ModLabXposedModuleController @Inject constructor(
 
     override suspend fun isHostPackageInstalled(packageName: String): Boolean = withContext(dispatchers.io) {
         hostHandshakeClient?.isHostPackageInstalled(packageName) == true
+    }
+
+    override suspend fun removeLocalModule(packageName: String): AppResult<Unit> = withContext(dispatchers.io) {
+        val validationError = SandboxPathLayout.validatePackageName(packageName)
+        if (validationError != null) return@withContext AppResult.Failure(validationError)
+
+        val existing = when (val query = persistence.getModule(packageName)) {
+            is AppResult.Failure -> return@withContext query
+            is AppResult.Success -> query.data
+        } ?: return@withContext AppResult.Failure(
+            EngineError.Xposed(
+                modulePackage = packageName,
+                code = CODE_MODULE_NOT_FOUND,
+                message = "Xposed module '$packageName' not found",
+            ),
+        )
+        if (existing.source != ModuleSource.LOCAL_IMPORTED) {
+            return@withContext AppResult.Failure(
+                EngineError.Xposed(
+                    modulePackage = packageName,
+                    code = CODE_MODULE_NOT_LOCAL,
+                    message = "仅支持移除本地导入模块，本机已安装模块请在系统设置中卸载",
+                ),
+            )
+        }
+        when (val deleted = persistence.deleteModule(packageName)) {
+            is AppResult.Failure -> return@withContext deleted
+            is AppResult.Success -> Unit
+        }
+        deleteStagedLocalApk(packageName)
+        discoveryFailuresState.value = discoveryFailuresState.value - packageName
+        AppResult.Success(Unit)
+    }
+
+    private fun deleteStagedLocalApk(packageName: String) {
+        val stagedFile = File(pathLayout.moduleApkPath(packageName))
+        if (!stagedFile.exists()) return
+        val deleted = runCatching {
+            stagedFile.setWritable(true)
+            stagedFile.delete()
+        }.getOrElse { cause ->
+            logger.w(TAG, "Failed to delete staged local module APK", mapOf("module" to packageName), cause)
+            false
+        }
+        if (!deleted) {
+            logger.w(TAG, "Staged local module APK was not deleted", mapOf("path" to stagedFile.absolutePath))
+        }
     }
 
     override suspend fun updateModuleCompatOptions(
@@ -328,6 +420,7 @@ class ModLabXposedModuleController @Inject constructor(
     companion object {
         private const val TAG = "XposedModuleController"
         const val CODE_MODULE_NOT_FOUND = "ENG_XP_MODULE_NOT_FOUND"
+        const val CODE_MODULE_NOT_LOCAL = "ENG_XP_NOT_LOCAL"
         const val CODE_MODULE_STAGE_IO = "ENG_XP_STAGE_IO"
         private const val ACTION_MAIN = "android.intent.action.MAIN"
         private val SURFACED_NEW_FAILURE_CODES = setOf(

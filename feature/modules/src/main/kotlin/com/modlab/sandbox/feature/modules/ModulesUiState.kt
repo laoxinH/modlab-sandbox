@@ -30,7 +30,7 @@ enum class ModuleStatusFilter {
 data class ModulesEmptyStateModel(
     val hasAnyModules: Boolean,
     val isSearchActive: Boolean,
-    val statusFilter: ModuleStatusFilter,
+    val statusFilter: ModuleStatusFilter?,
     val enabledCountInSource: Int,
     val disabledCountInSource: Int,
     val isRefreshingHost: Boolean,
@@ -70,6 +70,16 @@ data class ScopeEditorState(
 }
 
 @Immutable
+data class DuplicateHostModuleImportState(
+    val apkPath: String,
+    val candidate: XposedModule,
+    val existingHostModule: XposedModule?,
+)
+
+@Immutable
+data class ModuleImportErrorState(val title: String, val message: String, val errorCode: String)
+
+@Immutable
 data class ModulesUiState(
     val isLoading: Boolean = true,
     val isRefreshingHost: Boolean = false,
@@ -77,7 +87,7 @@ data class ModulesUiState(
     val modules: List<XposedModule> = emptyList(),
     val installedApps: List<VirtualApp> = emptyList(),
     val sourceFilter: ModuleSourceFilter = ModuleSourceFilter.ALL,
-    val statusFilter: ModuleStatusFilter = ModuleStatusFilter.ENABLED,
+    val statusFilter: ModuleStatusFilter? = null,
     val searchQuery: String = "",
     val iconBadgePolicy: IconBadgePolicy = IconBadgePolicy(),
     val busyModules: Set<String> = emptySet(),
@@ -86,6 +96,9 @@ data class ModulesUiState(
     val inspectedFailure: ModuleDiscoveryFailure? = null,
     val scopeEditor: ScopeEditorState? = null,
     val compatSheetModulePackage: String? = null,
+    val pendingRemoveLocalModule: XposedModule? = null,
+    val pendingDuplicateHostImport: DuplicateHostModuleImportState? = null,
+    val importErrorDialog: ModuleImportErrorState? = null,
     val bannerError: ModLabError? = null,
     val snackbar: ModulesSnackbar? = null,
 ) {
@@ -115,10 +128,11 @@ data class ModulesUiState(
 
     val visibleModules: List<XposedModule>
         get() {
-            val scoped = if (isSearchActive) {
+            val activeStatus = statusFilter
+            val scoped = if (isSearchActive || activeStatus == null) {
                 sourceFilteredModules
             } else {
-                sourceFilteredModules.filter { it.matchesStatusFilter(statusFilter) }
+                sourceFilteredModules.filter { it.matchesStatusFilter(activeStatus) }
             }
             return scoped.filterMatchesQuery(searchQuery)
         }
@@ -168,6 +182,8 @@ sealed interface ModulesUiEvent {
 
     sealed interface CompatEvent : ModulesUiEvent
 
+    sealed interface LocalImportEvent : ModulesUiEvent
+
     data object RefreshHostModules : ModulesUiEvent
 
     data object SilentResumeSyncHostModules : ModulesUiEvent
@@ -176,9 +192,9 @@ sealed interface ModulesUiEvent {
 
     data object DismissDiscoveryFailureDialog : ModulesUiEvent
 
-    data class ImportLocalModulePath(val apkPath: String) : ModulesUiEvent
+    data class ImportLocalModulePath(val apkPath: String) : LocalImportEvent
 
-    data class ImportFailed(val error: ModLabError) : ModulesUiEvent
+    data class ImportFailed(val error: ModLabError) : LocalImportEvent
 
     data class ToggleModuleEnabled(val packageName: String, val enabled: Boolean) : ModulesUiEvent
 
@@ -186,9 +202,25 @@ sealed interface ModulesUiEvent {
 
     data class RemoveModuleFromSandbox(val module: XposedModule) : ModulesUiEvent
 
+    data class RequestRemoveLocalModule(val module: XposedModule) : LocalImportEvent
+
+    data object DismissRemoveLocalModuleDialog : LocalImportEvent
+
+    data object ConfirmRemoveLocalModule : LocalImportEvent
+
+    data object DismissDuplicateHostImport : LocalImportEvent
+
+    data object OpenCompatForDuplicateHostImport : LocalImportEvent
+
+    data object ConfirmForceImportDuplicateLocalModule : LocalImportEvent
+
+    data object DismissImportErrorDialog : LocalImportEvent
+
     data class SelectSourceFilter(val filter: ModuleSourceFilter) : ModulesUiEvent
 
-    data class SelectStatusFilter(val filter: ModuleStatusFilter) : ModulesUiEvent
+    data class ToggleStatusFilter(val filter: ModuleStatusFilter) : ModulesUiEvent
+
+    data class SelectStatusFilter(val filter: ModuleStatusFilter?) : ModulesUiEvent
 
     data class UpdateSearchQuery(val query: String) : ModulesUiEvent
 

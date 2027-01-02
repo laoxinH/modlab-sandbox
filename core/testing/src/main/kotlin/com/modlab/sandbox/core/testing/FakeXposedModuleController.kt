@@ -34,6 +34,7 @@ class FakeXposedModuleController(
     private val moduleImporter: (apkPath: String) -> XposedModule = ::defaultImportModule,
 ) : XposedModuleController {
     val deliveredHostBinders: CopyOnWriteArrayList<String> = CopyOnWriteArrayList()
+    val removedLocalPackages: CopyOnWriteArrayList<String> = CopyOnWriteArrayList()
     private val modulesState = MutableStateFlow(initialModules)
     private val scopesState = MutableStateFlow(initialScopes)
     private val discoveryFailuresState = MutableStateFlow<Map<String, ModuleDiscoveryFailure>>(emptyMap())
@@ -64,6 +65,20 @@ class FakeXposedModuleController(
             mergedHost + localOnly
         }
         return AppResult.Success(discovered)
+    }
+
+    override suspend fun inspectLocalModuleForImport(apkPath: String): AppResult<XposedModule> {
+        errorInjector.consumeError(XposedModuleOperation.IMPORT_LOCAL)?.let { return AppResult.Failure(it) }
+        if (apkPath.isBlank()) {
+            return AppResult.Failure(
+                AppError.Validation(
+                    field = "apkPath",
+                    code = "APP_VALID_MOD_001",
+                    message = "Module APK path must not be blank",
+                ),
+            )
+        }
+        return AppResult.Success(moduleImporter(apkPath))
     }
 
     override suspend fun importLocalModule(apkPath: String): AppResult<XposedModule> {
@@ -129,6 +144,31 @@ class FakeXposedModuleController(
     }
 
     override suspend fun isHostPackageInstalled(packageName: String): Boolean = packageName in installedHostPackages
+
+    override suspend fun removeLocalModule(packageName: String): AppResult<Unit> {
+        val target = modulesState.value.firstOrNull { it.packageName == packageName }
+            ?: return AppResult.Failure(
+                EngineError.Xposed(
+                    modulePackage = packageName,
+                    code = "FAKE_MODULE_NOT_FOUND",
+                    message = "Module $packageName not found",
+                ),
+            )
+        if (target.source != ModuleSource.LOCAL_IMPORTED) {
+            return AppResult.Failure(
+                EngineError.Xposed(
+                    modulePackage = packageName,
+                    code = "FAKE_MODULE_NOT_LOCAL",
+                    message = "仅支持移除本地导入模块",
+                ),
+            )
+        }
+        modulesState.update { current -> current.filterNot { it.packageName == packageName } }
+        scopesState.update { current -> current - packageName }
+        discoveryFailuresState.update { current -> current - packageName }
+        removedLocalPackages += packageName
+        return AppResult.Success(Unit)
+    }
 
     override suspend fun updateModuleCompatOptions(
         packageName: String,

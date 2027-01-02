@@ -156,11 +156,24 @@ interface XposedModuleController {
 
     suspend fun refreshHostModules(): AppResult<List<XposedModule>>
 
+    /**
+     * Read-only validation and metadata inspection of a local module APK prior to staging or
+     * persisting. Returns `null` when the implementation does not support separate pre-inspection.
+     */
+    suspend fun inspectLocalModuleForImport(apkPath: String): AppResult<XposedModule>? = null
+
     suspend fun importLocalModule(apkPath: String): AppResult<XposedModule>
 
     suspend fun setModuleEnabled(packageName: String, enabled: Boolean): AppResult<Unit>
 
     suspend fun updateScopes(modulePackageName: String, scopes: List<ModuleScope>): AppResult<Unit>
+
+    /**
+     * Permanently removes a locally imported Xposed module record, cascades all user scopes,
+     * and deletes its staged APK inside the sandbox modules directory. Host-installed modules
+     * are rejected with a structured [com.modlab.sandbox.core.error.EngineError.Xposed].
+     */
+    suspend fun removeLocalModule(packageName: String): AppResult<Unit> = AppResult.Success(Unit)
 
     /**
      * Attempts host-side `XposedProvider.SendBinder` handshake so a host-installed `libxposed`

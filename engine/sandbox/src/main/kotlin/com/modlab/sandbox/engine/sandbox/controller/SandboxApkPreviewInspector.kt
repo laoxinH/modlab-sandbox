@@ -13,6 +13,7 @@ import com.modlab.sandbox.engine.sandbox.pkg.VirtualPackageStore
 import com.modlab.sandbox.engine.sandbox.process.SandboxCoreCoordinator
 import com.modlab.sandbox.engine.stealth.signature.OriginalSignatureExtractor
 import java.io.File
+import java.util.zip.ZipFile
 
 /**
  * Coordinates non-destructive APK inspection and data-preserving atomic install/upgrade commits
@@ -118,6 +119,7 @@ internal class SandboxApkPreviewInspector(
                 previewIconPath = previewIconPath,
                 isDowngrade = existingVersionCode != null && parsed.versionCode < existingVersionCode,
                 signatureStatus = signatureStatus,
+                isXposedModule = hasXposedArchiveMarker(File(apkPath)),
             ),
         )
     }
@@ -150,6 +152,23 @@ internal class SandboxApkPreviewInspector(
         (signerCertsBase64 + pastSignerCertsBase64).filter { it.isNotBlank() }
 
     companion object {
+        private const val ENTRY_LIBXPOSED_PROP = "META-INF/xposed/module.prop"
+        private const val ENTRY_LEGACY_XPOSED_INIT = "assets/xposed_init"
+
+        internal fun hasXposedArchiveMarker(apkFile: File): Boolean = runCatching {
+            if (!apkFile.isFile || !apkFile.canRead()) return false
+            ZipFile(apkFile).use { zip ->
+                if (zip.getEntry(ENTRY_LIBXPOSED_PROP) != null) return true
+                val legacyEntry = zip.getEntry(ENTRY_LEGACY_XPOSED_INIT) ?: return false
+                zip.getInputStream(legacyEntry).bufferedReader(Charsets.UTF_8).useLines { lines ->
+                    lines.any { raw ->
+                        val trimmed = raw.trim()
+                        trimmed.isNotEmpty() && !trimmed.startsWith('#')
+                    }
+                }
+            }
+        }.getOrDefault(false)
+
         private fun defaultExtractSignature(
             apkFile: File,
             packageName: String,
