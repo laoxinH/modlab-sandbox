@@ -23,7 +23,7 @@ publishing {
         register<MavenPublication>("release") {
             groupId = "com.modlab.sandbox"
             artifactId = "hook-dsl"
-            version = findProperty("modlab.sdkVersion")?.toString() ?: "1.6.0"
+            version = findProperty("modlab.sdkVersion")?.toString() ?: "1.6.1"
 
             afterEvaluate {
                 from(components["release"])
