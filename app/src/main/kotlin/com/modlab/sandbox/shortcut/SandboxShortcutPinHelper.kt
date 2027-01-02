@@ -1,5 +1,6 @@
 package com.modlab.sandbox.shortcut
 
+import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -20,15 +21,35 @@ import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.core.error.runCatchingResult
 import com.modlab.sandbox.core.model.IconBadgePolicy
 import com.modlab.sandbox.core.model.VirtualApp
+import java.util.UUID
 
-/** Creates pinned launcher shortcuts routing directly through [SandboxShortcutLaunchActivity]. */
+sealed interface ShortcutPinOutcome {
+    data class Requested(val shortcutId: String, val label: String, val requestToken: String) : ShortcutPinOutcome
+
+    data class UpdatedExisting(val shortcutId: String, val label: String) : ShortcutPinOutcome
+
+    data class PermissionRequired(val label: String, val message: String) : ShortcutPinOutcome
+}
+
+internal enum class ShortcutPinDecision {
+    INVALID_TARGET,
+    UPDATE_EXISTING,
+    UNSUPPORTED_LAUNCHER,
+    PERMISSION_DENIED,
+    REQUEST_PIN,
+}
+
+/** Creates and updates pinned launcher shortcuts routing through [SandboxShortcutLaunchActivity]. */
 object SandboxShortcutPinHelper {
     const val ACTION_LAUNCH_SHORTCUT = "com.modlab.sandbox.action.LAUNCH_SHORTCUT"
+    const val ACTION_SHORTCUT_PINNED = "com.modlab.sandbox.action.SHORTCUT_PINNED"
     const val EXTRA_PACKAGE_NAME = "com.modlab.sandbox.extra.PACKAGE_NAME"
     const val EXTRA_USER_ID = "com.modlab.sandbox.extra.USER_ID"
     const val EXTRA_APP_LABEL = "com.modlab.sandbox.extra.APP_LABEL"
     const val EXTRA_DISPLAY_ALIAS = "com.modlab.sandbox.extra.DISPLAY_ALIAS"
     const val EXTRA_ICON_PATH = "com.modlab.sandbox.extra.ICON_PATH"
+    const val EXTRA_PIN_TOKEN = "com.modlab.sandbox.extra.PIN_TOKEN"
+    const val EXTRA_PIN_LABEL = "com.modlab.sandbox.extra.PIN_LABEL"
 
     const val CODE_PIN_NOT_SUPPORTED = "APP_SHORTCUT_001"
     const val CODE_PIN_REJECTED = "APP_SHORTCUT_002"
@@ -48,30 +69,122 @@ object SandboxShortcutPinHelper {
         return if (userId > VirtualApp.DEFAULT_USER_ID) "$base (分身 $userId)" else base
     }
 
-    fun requestPinShortcut(context: Context, app: VirtualApp, badgePolicy: IconBadgePolicy): AppResult<Unit> {
+    internal fun evaluatePinAction(
+        packageName: String,
+        userId: Int,
+        alreadyPinned: Boolean,
+        pinSupported: Boolean,
+        permissionStatus: ShortcutPinPermissionStatus,
+    ): ShortcutPinDecision = when {
+        packageName.isBlank() || userId < VirtualApp.DEFAULT_USER_ID -> ShortcutPinDecision.INVALID_TARGET
+        alreadyPinned -> ShortcutPinDecision.UPDATE_EXISTING
+        !pinSupported -> ShortcutPinDecision.UNSUPPORTED_LAUNCHER
+        permissionStatus == ShortcutPinPermissionStatus.DENIED -> ShortcutPinDecision.PERMISSION_DENIED
+        else -> ShortcutPinDecision.REQUEST_PIN
+    }
+
+    fun isShortcutPinned(context: Context, shortcutId: String): Boolean = runCatching {
+        ShortcutManagerCompat.getShortcuts(context, ShortcutManagerCompat.FLAG_MATCH_PINNED)
+            .any { it.id == shortcutId }
+    }.getOrDefault(false)
+
+    fun requestPinShortcut(
+        context: Context,
+        app: VirtualApp,
+        badgePolicy: IconBadgePolicy,
+    ): AppResult<ShortcutPinOutcome> {
         val ctx = mapOf("packageName" to app.packageName, "userId" to app.userId.toString())
-        if (app.packageName.isBlank() || app.userId < VirtualApp.DEFAULT_USER_ID) {
-            return AppResult.Failure(
+        val shortcutId = buildShortcutId(app.packageName, app.userId)
+        val label = formatShortcutLabel(app.label, app.displayAlias, app.userId, app.packageName)
+        val decision = evaluatePinAction(
+            packageName = app.packageName,
+            userId = app.userId,
+            alreadyPinned = app.packageName.isNotBlank() && isShortcutPinned(context, shortcutId),
+            pinSupported = ShortcutManagerCompat.isRequestPinShortcutSupported(context),
+            permissionStatus = ShortcutPinPermissionHelper.checkPermissionStatus(context),
+        )
+        return when (decision) {
+            ShortcutPinDecision.INVALID_TARGET -> AppResult.Failure(
                 AppError.Validation("virtualApp", CODE_PIN_INVALID, "无法为无效的沙盒应用实例创建桌面快捷方式", context = ctx),
             )
+
+            ShortcutPinDecision.UPDATE_EXISTING -> updateExistingShortcut(context, app, badgePolicy, shortcutId, label)
+
+            ShortcutPinDecision.UNSUPPORTED_LAUNCHER -> AppResult.Failure(
+                permissionError(CODE_PIN_NOT_SUPPORTED, "当前系统桌面不支持创建固定快捷方式", ctx),
+            )
+
+            ShortcutPinDecision.PERMISSION_DENIED -> AppResult.Success(
+                ShortcutPinOutcome.PermissionRequired(
+                    label = label,
+                    message = "未开启「桌面快捷方式」权限，系统已阻止创建桌面图标。请前往应用权限设置开启后重试。",
+                ),
+            )
+
+            ShortcutPinDecision.REQUEST_PIN -> dispatchPinRequest(context, app, badgePolicy, shortcutId, label, ctx)
         }
-        if (!ShortcutManagerCompat.isRequestPinShortcutSupported(context)) {
-            return AppResult.Failure(permissionError(CODE_PIN_NOT_SUPPORTED, "当前系统桌面不支持创建固定快捷方式", ctx))
+    }
+
+    private fun updateExistingShortcut(
+        context: Context,
+        app: VirtualApp,
+        badgePolicy: IconBadgePolicy,
+        shortcutId: String,
+        label: String,
+    ): AppResult<ShortcutPinOutcome> {
+        val ctx = mapOf("packageName" to app.packageName, "userId" to app.userId.toString())
+        return runCatchingResult(
+            errorMapper = { cause ->
+                AppError.Unexpected(cause = cause, message = "更新桌面快捷方式失败: ${cause.message}", context = ctx)
+            },
+        ) {
+            val info = buildShortcutInfo(context, app, badgePolicy)
+            ShortcutManagerCompat.updateShortcuts(context, listOf(info))
+            ShortcutPinOutcome.UpdatedExisting(shortcutId = shortcutId, label = label)
         }
+    }
+
+    private fun dispatchPinRequest(
+        context: Context,
+        app: VirtualApp,
+        badgePolicy: IconBadgePolicy,
+        shortcutId: String,
+        label: String,
+        ctx: Map<String, String>,
+    ): AppResult<ShortcutPinOutcome> {
+        val token = UUID.randomUUID().toString()
         val requestResult = runCatchingResult(
             errorMapper = { cause ->
                 AppError.Unexpected(cause = cause, message = "请求创建桌面快捷方式失败: ${cause.message}", context = ctx)
             },
         ) {
-            ShortcutManagerCompat.requestPinShortcut(context, buildShortcutInfo(context, app, badgePolicy), null)
+            val callbackIntent = Intent(ACTION_SHORTCUT_PINNED)
+                .setPackage(context.packageName)
+                .putExtra(EXTRA_PIN_TOKEN, token)
+                .putExtra(EXTRA_PIN_LABEL, label)
+            val callbackSender = PendingIntent.getBroadcast(
+                context,
+                shortcutId.hashCode(),
+                callbackIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            ).intentSender
+            val info = buildShortcutInfo(context, app, badgePolicy)
+            ShortcutManagerCompat.requestPinShortcut(context, info, callbackSender)
         }
         return when (requestResult) {
             is AppResult.Failure -> requestResult
 
             is AppResult.Success -> if (requestResult.data) {
-                AppResult.Success(Unit)
+                AppResult.Success(
+                    ShortcutPinOutcome.Requested(shortcutId = shortcutId, label = label, requestToken = token),
+                )
             } else {
-                AppResult.Failure(permissionError(CODE_PIN_REJECTED, "系统桌面未接受该快捷方式创建请求，请检查桌面权限设置", ctx))
+                AppResult.Success(
+                    ShortcutPinOutcome.PermissionRequired(
+                        label = label,
+                        message = "系统桌面未接受创建请求，请在应用权限中检查「桌面快捷方式」是否已允许。",
+                    ),
+                )
             }
         }
     }
