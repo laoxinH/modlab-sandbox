@@ -63,6 +63,7 @@ class DefaultGuestEnvironmentBuilder(
         appInfo.dataDir?.takeIf { it.isNotBlank() }?.let { dir ->
             runCatching { android.system.Os.setenv("TMPDIR", "$dir/cache", true) }
         }
+        GuestCompatChangesPatcher.alignForGuestTargetSdk(record.targetSdkVersion, logger)
         val previousInitialApp = stateBinder.currentInitialApplication()
         stateBinder.clearHostApplicationState()
 
