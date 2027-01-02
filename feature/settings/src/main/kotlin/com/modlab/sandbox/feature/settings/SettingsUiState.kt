@@ -5,6 +5,7 @@ import com.modlab.sandbox.core.data.preferences.UserPreferences
 import com.modlab.sandbox.core.error.ModLabError
 import com.modlab.sandbox.core.model.IconBadgePolicy
 import com.modlab.sandbox.core.model.IconBadgePosition
+import com.modlab.sandbox.core.model.IconBadgeStyle
 import com.modlab.sandbox.core.model.SharedPublicDirectory
 import com.modlab.sandbox.core.model.StealthPolicy
 import com.modlab.sandbox.engine.api.EngineHealthSnapshot
@@ -89,6 +90,8 @@ sealed interface SettingsUiEvent {
     data class SetShowSandboxIconBadge(val enabled: Boolean) : SettingsUiEvent
 
     data class SetSandboxIconBadgePosition(val position: IconBadgePosition) : SettingsUiEvent
+
+    data class SetSandboxIconBadgeStyle(val style: IconBadgeStyle) : SettingsUiEvent
 
     data class SetXposedEnabled(val enabled: Boolean) : SettingsUiEvent
 

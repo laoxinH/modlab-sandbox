@@ -10,6 +10,7 @@ import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.core.error.ModLabError
 import com.modlab.sandbox.core.model.IconBadgePolicy
 import com.modlab.sandbox.core.model.IconBadgePosition
+import com.modlab.sandbox.core.model.IconBadgeStyle
 import com.modlab.sandbox.core.model.SharedPublicDirectory
 import com.modlab.sandbox.core.model.StealthPolicy
 import com.modlab.sandbox.core.testing.FakeEngineDiagnosticsProvider
@@ -347,9 +348,12 @@ class SettingsViewModelTest {
 
         viewModel.onEvent(SettingsUiEvent.SetShowSandboxIconBadge(true))
         viewModel.onEvent(SettingsUiEvent.SetSandboxIconBadgePosition(IconBadgePosition.BOTTOM_END))
+        viewModel.onEvent(SettingsUiEvent.SetSandboxIconBadgeStyle(IconBadgeStyle.EXPRESSIVE_SHIELD))
         advanceUntilIdle()
         assertTrue(viewModel.uiState.value.iconBadgePolicy.enabled)
         assertEquals(IconBadgePosition.BOTTOM_END, viewModel.uiState.value.iconBadgePolicy.position)
+        assertEquals(IconBadgeStyle.EXPRESSIVE_SHIELD, viewModel.uiState.value.iconBadgePolicy.style)
+        assertEquals(IconBadgeStyle.EXPRESSIVE_SHIELD, viewModel.uiState.value.preferences.sandboxIconBadgeStyle)
     }
 }
 
@@ -399,6 +403,9 @@ private class InMemoryUserPreferencesRepository : UserPreferencesRepository {
 
     override suspend fun setSandboxIconBadgePosition(position: IconBadgePosition): AppResult<Unit> =
         mutate { copy(iconBadgePolicy = iconBadgePolicy.copy(position = position)) }
+
+    override suspend fun setSandboxIconBadgeStyle(style: IconBadgeStyle): AppResult<Unit> =
+        mutate { copy(iconBadgePolicy = iconBadgePolicy.copy(style = style)) }
 
     override suspend fun resetToDefaults(): AppResult<Unit> = mutate { UserPreferences() }
 

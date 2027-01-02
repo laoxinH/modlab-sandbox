@@ -14,7 +14,25 @@ enum class IconBadgePosition(val displayName: String) {
 }
 
 /**
- * User-configurable policy controlling whether and where the ModLab sandbox badge
+ * Visual emblem style for the ModLab sandbox corner badge composited onto virtual app icons.
+ */
+enum class IconBadgeStyle(val displayName: String, val summary: String) {
+    HEX_MONOGRAM("六角 M", "品牌六角容器与几何 M"),
+    EXPRESSIVE_SHIELD("花瓣盾", "M3 Expressive 柔星隔离盾"),
+    TONAL_LAYERS("轻色叠影", "柔和容器色，克制耐看"),
+    ;
+
+    companion object {
+        fun fromStoredName(raw: String?): IconBadgeStyle = entries.firstOrNull { it.name == raw } ?: HEX_MONOGRAM
+    }
+}
+
+/**
+ * User-configurable policy controlling whether, where, and in which style the ModLab sandbox badge
  * is composited onto virtual app icons across the app list, Recents, shortcuts, and splash.
  */
-data class IconBadgePolicy(val enabled: Boolean = true, val position: IconBadgePosition = IconBadgePosition.BOTTOM_END)
+data class IconBadgePolicy(
+    val enabled: Boolean = true,
+    val position: IconBadgePosition = IconBadgePosition.BOTTOM_END,
+    val style: IconBadgeStyle = IconBadgeStyle.HEX_MONOGRAM,
+)

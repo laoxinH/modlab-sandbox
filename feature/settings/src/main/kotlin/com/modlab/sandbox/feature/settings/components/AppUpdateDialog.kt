@@ -18,8 +18,10 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.dp
 import com.modlab.sandbox.core.designsystem.components.ModLabIconTone
+import com.modlab.sandbox.core.designsystem.components.ModLabMarkdownText
 import com.modlab.sandbox.core.designsystem.components.ModLabTonalIconBadge
 import com.modlab.sandbox.core.designsystem.components.ModLabTonePill
 import com.modlab.sandbox.core.designsystem.icon.ModLabIcons
@@ -36,6 +38,7 @@ internal fun AppUpdateDialog(
     onDismiss: () -> Unit,
 ) {
     val primaryUrl = release.apkDownloadUrl ?: release.htmlUrl
+    val uriHandler = LocalUriHandler.current
     AlertDialog(
         onDismissRequest = onDismiss,
         icon = {
@@ -74,11 +77,11 @@ internal fun AppUpdateDialog(
                         .fillMaxWidth()
                         .heightIn(max = NOTES_MAX_HEIGHT),
                 ) {
-                    Text(
-                        text = release.releaseNotes,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    ModLabMarkdownText(
+                        markdown = release.releaseNotes,
+                        onLinkClick = { url -> runCatching { uriHandler.openUri(url) } },
                         modifier = Modifier
+                            .fillMaxWidth()
                             .verticalScroll(rememberScrollState())
                             .padding(ModLabSpacing.Medium),
                     )
@@ -115,4 +118,4 @@ internal fun AppUpdateDialog(
     )
 }
 
-private val NOTES_MAX_HEIGHT = 240.dp
+private val NOTES_MAX_HEIGHT = 300.dp

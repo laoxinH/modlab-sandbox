@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import com.modlab.sandbox.core.model.IconBadgePolicy
 import com.modlab.sandbox.core.model.IconBadgePosition
+import com.modlab.sandbox.core.model.IconBadgeStyle
 import com.modlab.sandbox.core.model.SharedPublicDirectory
 import com.modlab.sandbox.core.model.StealthPolicy
 
@@ -41,6 +42,9 @@ data class UserPreferences(
     val sandboxIconBadgePosition: IconBadgePosition
         get() = iconBadgePolicy.position
 
+    val sandboxIconBadgeStyle: IconBadgeStyle
+        get() = iconBadgePolicy.style
+
     val needsOnboarding: Boolean
         get() = !onboardingCompleted || acceptedTermsVersion < CURRENT_TERMS_VERSION
 
@@ -74,6 +78,7 @@ internal object UserPreferenceKeys {
     val STEALTH_INSTALLER_PACKAGE = stringPreferencesKey("stealth_installer_package")
     val SHOW_SANDBOX_ICON_BADGE = booleanPreferencesKey("show_sandbox_icon_badge")
     val SANDBOX_ICON_BADGE_POSITION = stringPreferencesKey("sandbox_icon_badge_position")
+    val SANDBOX_ICON_BADGE_STYLE = stringPreferencesKey("sandbox_icon_badge_style")
     val SHOW_MODULES_IN_APP_LIST = booleanPreferencesKey("show_modules_in_app_list")
     val ACCEPTED_TERMS_VERSION = intPreferencesKey("accepted_terms_version")
     val ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed")
@@ -112,4 +117,5 @@ private fun Preferences.toStealthPolicy(): StealthPolicy = StealthPolicy(
 private fun Preferences.toIconBadgePolicy(): IconBadgePolicy = IconBadgePolicy(
     enabled = this[UserPreferenceKeys.SHOW_SANDBOX_ICON_BADGE] ?: true,
     position = IconBadgePosition.fromStoredName(this[UserPreferenceKeys.SANDBOX_ICON_BADGE_POSITION]),
+    style = IconBadgeStyle.fromStoredName(this[UserPreferenceKeys.SANDBOX_ICON_BADGE_STYLE]),
 )

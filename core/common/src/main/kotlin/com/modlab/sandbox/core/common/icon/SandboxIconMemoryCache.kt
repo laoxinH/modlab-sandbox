@@ -8,8 +8,8 @@ import com.modlab.sandbox.core.model.IconBadgePolicy
 /**
  * Thread-safe in-memory LRU cache of decoded and badge-composited virtual app icons.
  *
- * Cache keys incorporate `iconPath`, badge enabled flag, badge corner position, and output pixel size
- * so preference updates immediately resolve distinct entries without stale renders.
+ * Cache keys incorporate `iconPath`, badge enabled flag, badge corner position, badge style,
+ * and output pixel size so preference updates immediately resolve distinct entries without stale renders.
  */
 class SandboxIconMemoryCache(maxSizeKb: Int = DEFAULT_MAX_SIZE_KB) {
     private val cache = object : LruCache<String, Bitmap>(maxSizeKb.coerceAtLeast(MIN_CACHE_SIZE_KB)) {
@@ -97,6 +97,6 @@ class SandboxIconMemoryCache(maxSizeKb: Int = DEFAULT_MAX_SIZE_KB) {
         val shared: SandboxIconMemoryCache by lazy { SandboxIconMemoryCache() }
 
         fun buildCacheKey(iconPath: String, policy: IconBadgePolicy, sizePx: Int): String =
-            "$iconPath|${policy.enabled}|${policy.position.name}|$sizePx"
+            "$iconPath|${policy.enabled}|${policy.position.name}|${policy.style.name}|$sizePx"
     }
 }
