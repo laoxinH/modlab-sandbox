@@ -250,10 +250,12 @@ internal class GuestSlotProcessRouter(
     private fun lookupOrResolveStubAuthority(guestAuthority: String): String? =
         authorityToStubMap[guestAuthority] ?: resolveStubProvider(guestAuthority)?.stubAuthority
 
-    private fun encodeVirtualShareUri(uri: Uri): Uri? {
-        if (!uri.scheme.equals("content", ignoreCase = true)) return null
-        val stub = uri.authority?.let(::lookupOrResolveStubAuthority) ?: return null
-        return StubProviderUriCodec.encodeGuestUri(stub, uri).takeIf { it != uri }
+    private fun encodeVirtualShareUri(uri: Uri): Uri? = if (!uri.scheme.equals("content", ignoreCase = true)) {
+        null
+    } else {
+        uri.authority?.let(StubProviderUriCodec::stripUserIdPrefix)
+            ?.let(::lookupOrResolveStubAuthority)
+            ?.let { StubProviderUriCodec.encodeGuestUri(it, uri).takeIf { encoded -> encoded != uri } }
     }
 
     private fun rewriteIfVirtualActivity(

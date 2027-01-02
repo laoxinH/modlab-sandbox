@@ -210,6 +210,7 @@ class VirtualContentProviderDispatcher(
         authority: String,
         operations: ArrayList<ContentProviderOperation>,
     ): Array<ContentProviderResult> {
+        externalAccessGuard.assertBatchAllowed()
         var resolvedAuthority: String? = null
         for (operation in operations) {
             val decoded = StubProviderUriCodec.decodeStubUri(operation.uri)

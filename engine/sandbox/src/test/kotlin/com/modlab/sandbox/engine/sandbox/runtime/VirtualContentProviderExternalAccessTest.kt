@@ -118,6 +118,21 @@ class VirtualContentProviderExternalAccessTest {
         }
     }
 
+    @Test
+    fun `external UID is denied applyBatch without forwarding to guest provider`() = runTest {
+        val fileProvider = mockk<ContentProvider>(relaxed = true)
+        val dispatcher = createDispatcher(
+            callingUid = 10999,
+            myUid = 10426,
+            providerMap = mapOf("com.guest.app.fileprovider" to fileProvider),
+        )
+
+        assertThrows(SecurityException::class.java) {
+            dispatcher.applyBatch(0, "com.guest.app.fileprovider", arrayListOf())
+        }
+        verify(exactly = 0) { fileProvider.applyBatch(any(), any()) }
+    }
+
     private fun buildPackageRecord(): VirtualPackageRecord = VirtualPackageRecord(
         packageName = "com.guest.app",
         label = "Guest",

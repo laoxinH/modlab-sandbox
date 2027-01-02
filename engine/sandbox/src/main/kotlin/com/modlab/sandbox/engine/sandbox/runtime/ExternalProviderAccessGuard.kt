@@ -22,6 +22,12 @@ class ExternalProviderAccessGuard(
         }
     }
 
+    fun assertBatchAllowed() {
+        if (isExternalCaller()) {
+            throw SecurityException("External UID access to StubContentProvider.applyBatch is denied")
+        }
+    }
+
     fun assertUriAccessAllowed(
         decoded: DecodedAndroidStubUri?,
         guestAuthority: String,
