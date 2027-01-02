@@ -7,7 +7,10 @@ import com.modlab.sandbox.engine.binder.AbstractBinderProxy
 import com.modlab.sandbox.engine.binder.BinderContext
 import com.modlab.sandbox.engine.binder.BinderErrorCodes
 import com.modlab.sandbox.engine.binder.BinderReflection
+import com.modlab.sandbox.engine.binder.InvocationContext
+import com.modlab.sandbox.engine.binder.MethodInterceptor
 import com.modlab.sandbox.engine.binder.RewriteArgsInterceptor
+import com.modlab.sandbox.engine.binder.RewriteOptions
 import com.modlab.sandbox.engine.binder.ServiceManagerHook
 
 /**
@@ -20,6 +23,7 @@ import com.modlab.sandbox.engine.binder.ServiceManagerHook
 class UriGrantsManagerProxy(
     binderContext: BinderContext,
     serviceManagerHook: ServiceManagerHook = ServiceManagerHook.Default,
+    private val uriTransformer: ContentProviderUriTransformer? = null,
 ) : AbstractBinderProxy(
     serviceName = SERVICE_NAME,
     binderContext = binderContext,
@@ -34,9 +38,30 @@ class UriGrantsManagerProxy(
             "releasePersistableUriPermission",
             "clearGrantedUriPermissions",
             "getGrantedUriPermissions",
-            "grantUriPermissionFromOwner",
             interceptor = RewriteArgsInterceptor(),
         )
+        registerInterceptor(
+            "grantUriPermissionFromOwner",
+            interceptor = MethodInterceptor { interceptGrantFromOwner(it) },
+        )
+    }
+
+    private fun interceptGrantFromOwner(invocation: InvocationContext): Any? {
+        uriTransformer?.let { transformer ->
+            UriPermissionGrantHelper.rewriteUriArgs(invocation.args, transformer::encodeGuestUri)
+        }
+        invocation.rewriteArgs(RewriteOptions.PACKAGE_AND_ATTRIBUTION_ONLY)
+        return try {
+            invocation.proceed()
+        } catch (ex: SecurityException) {
+            recordInvocationError(
+                methodName = invocation.method.name,
+                code = BinderErrorCodes.SECURITY_DEGRADED,
+                message = "IUriGrantsManager.${invocation.method.name} SecurityException degraded safely",
+                cause = ex,
+            )
+            invocation.defaultReturnValue()
+        }
     }
 
     override fun onPostInstall(proxyInterface: Any, proxyBinder: IBinder): EngineError.Binder? {

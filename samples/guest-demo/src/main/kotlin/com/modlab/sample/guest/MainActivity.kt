@@ -34,6 +34,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
+import java.io.File
 
 private data class GuestProbeSnapshot(
     val packageName: String,
@@ -84,6 +86,7 @@ class MainActivity : ComponentActivity() {
                     onSendNotification = ::postClickThroughNotification,
                     onOpenPicker = ::launchSystemPicker,
                     onOpenBrowser = ::launchExternalBrowser,
+                    onShareFile = ::launchFileProviderShare,
                     onIntentSelfUpdate = { runAsyncSelfUpdate(usePackageInstaller = false) },
                     onSessionSelfUpdate = { runAsyncSelfUpdate(usePackageInstaller = true) },
                 )
@@ -200,6 +203,26 @@ class MainActivity : ComponentActivity() {
         refreshSnapshot()
     }
 
+    private fun launchFileProviderShare() {
+        crossContainerStatus = runCatching {
+            val file = File(cacheDir, SHARE_PROBE_FILE_NAME).apply {
+                writeText(SHARE_PROBE_CONTENT, Charsets.UTF_8)
+            }
+            val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
+            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(Intent.createChooser(sendIntent, "Share ModLab Probe"))
+            "SHARE_LAUNCHED_OK uri=$uri"
+        }.getOrElse { err ->
+            "SHARE_ERR ${err.javaClass.simpleName}:${err.message}"
+        }
+        Log.i(TAG, "FileProviderShare: $crossContainerStatus")
+        refreshSnapshot()
+    }
+
     private fun probeRemoteContentProvider(): String {
         val mainPid = Process.myPid()
         val uri = Uri.parse(RemoteProbeProvider.CONTENT_URI_STRING)
@@ -221,6 +244,8 @@ class MainActivity : ComponentActivity() {
         private const val NOTIFICATION_ID = 1001
         const val EXTRA_FROM_NOTIFICATION = "from_notification"
         private const val BROWSER_TEST_URL = "https://example.com"
+        private const val SHARE_PROBE_FILE_NAME = "modlab_share_probe.txt"
+        private const val SHARE_PROBE_CONTENT = "ModLab FileProvider share probe OK\n"
     }
 }
 
@@ -231,6 +256,7 @@ private fun GuestDemoScreen(
     onSendNotification: () -> Unit,
     onOpenPicker: () -> Unit,
     onOpenBrowser: () -> Unit,
+    onShareFile: () -> Unit,
     onIntentSelfUpdate: () -> Unit,
     onSessionSelfUpdate: () -> Unit,
 ) {
@@ -279,6 +305,9 @@ private fun GuestDemoScreen(
                 OutlinedButton(onClick = onOpenBrowser, modifier = Modifier.weight(1f)) {
                     Text(text = "Open Browser")
                 }
+            }
+            OutlinedButton(onClick = onShareFile, modifier = Modifier.fillMaxWidth()) {
+                Text(text = "Share File (FileProvider)")
             }
         }
     }

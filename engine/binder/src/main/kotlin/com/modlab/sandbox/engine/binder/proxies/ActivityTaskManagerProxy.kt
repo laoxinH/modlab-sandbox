@@ -45,6 +45,8 @@ class ActivityTaskManagerProxy(
     private val startIntentDelegate: ActivityStartIntentDelegate? = null,
     private val taskDescriptionProtector: TaskDescriptionProtector? = null,
     private val legacyStorageBridge: LegacyStoragePermissionBridge? = null,
+    private val grantFlagStripAdapter: UriPermissionGrantHelper.GrantFlagStripAdapter =
+        UriPermissionGrantHelper.AndroidGrantFlagStripAdapter,
 ) : AbstractBinderProxy(
     serviceName = SERVICE_NAME,
     binderContext = binderContext,
@@ -117,6 +119,23 @@ class ActivityTaskManagerProxy(
         }
         legacyStorageBridge?.rewriteRequestPermissionsStartArgs(invocation.args)
         invocation.rewriteArgs(RewriteOptions.PACKAGE_AND_ATTRIBUTION_ONLY)
+        return try {
+            invocation.proceed()
+        } catch (ex: SecurityException) {
+            retryWithoutUriGrantFlagsIfEligible(invocation, ex)
+        }
+    }
+
+    private fun retryWithoutUriGrantFlagsIfEligible(invocation: InvocationContext, ex: SecurityException): Any? {
+        val canRetry = UriPermissionGrantHelper.isLikelyUriGrantSecurityException(ex) &&
+            UriPermissionGrantHelper.stripGrantFlagsInArgs(invocation.args, grantFlagStripAdapter)
+        if (!canRetry) throw ex
+        recordInvocationError(
+            methodName = invocation.method.name,
+            code = BinderErrorCodes.SECURITY_DEGRADED,
+            message = "IActivityTaskManager.${invocation.method.name} stripped URI grant flags and retried",
+            cause = ex,
+        )
         return invocation.proceed()
     }
 

@@ -2,12 +2,14 @@ package com.modlab.sandbox.engine.sandbox.runtime
 
 import android.content.ContentProvider
 import android.content.pm.ProviderInfo
+import android.os.Bundle
 import com.modlab.sandbox.core.common.logging.ModLabLogger
 import com.modlab.sandbox.core.common.logging.NoOpModLabLogger
 import com.modlab.sandbox.core.common.reflection.HiddenApiReflector
 import com.modlab.sandbox.core.error.AppResult
 import com.modlab.sandbox.engine.sandbox.bootstrap.GuestBootstrapReport
 import com.modlab.sandbox.engine.sandbox.pkg.VirtualComponentRecord
+import com.modlab.sandbox.engine.sandbox.pkg.VirtualMetaEntry
 
 /**
  * Resolves an installed guest [ContentProvider] instance inside the current `:pM` process.
@@ -82,6 +84,7 @@ class ActivityThreadProviderLookup(
             grantUriPermissions = component.grantUriPermissions
             initOrder = component.initOrder
             multiprocess = component.multiprocess
+            metaData = component.metaData.toProviderMetaBundle()
             applicationInfo = env.applicationInfo
             enabled = true
         }
@@ -110,6 +113,21 @@ class ActivityThreadProviderLookup(
     private fun readField(target: Any, name: String): Any? {
         val field = (reflector.findField(target.javaClass, name) as? AppResult.Success)?.data ?: return null
         return (reflector.getFieldValue(field, target) as? AppResult.Success)?.data
+    }
+
+    private fun List<VirtualMetaEntry>.toProviderMetaBundle(): Bundle? {
+        if (isEmpty()) return null
+        return Bundle().also { bundle ->
+            for (entry in this) {
+                when (entry.type) {
+                    VirtualMetaEntry.TYPE_STRING -> bundle.putString(entry.key, entry.value)
+                    VirtualMetaEntry.TYPE_INT -> entry.value.toIntOrNull()?.let { bundle.putInt(entry.key, it) }
+                    VirtualMetaEntry.TYPE_BOOLEAN -> bundle.putBoolean(entry.key, entry.value.toBoolean())
+                    VirtualMetaEntry.TYPE_FLOAT -> entry.value.toFloatOrNull()?.let { bundle.putFloat(entry.key, it) }
+                    VirtualMetaEntry.TYPE_LONG -> entry.value.toLongOrNull()?.let { bundle.putLong(entry.key, it) }
+                }
+            }
+        }
     }
 
     companion object {

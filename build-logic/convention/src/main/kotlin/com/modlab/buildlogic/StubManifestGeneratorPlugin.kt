@@ -124,7 +124,7 @@ abstract class GenerateStubManifestTask : DefaultTask() {
             appendLine(
                 """        <provider android:name="com.modlab.sandbox.engine.sandbox.stub.StubContentProvider${'$'}P$slot" """ +
                     """android:authorities="${'$'}{applicationId}.sandbox.stub.p$slot" """ +
-                    """android:exported="false" android:process="$proc" />""",
+                    """android:exported="false" android:grantUriPermissions="true" android:process="$proc" />""",
             )
         }
         if (isolatedSlots > 0) {
