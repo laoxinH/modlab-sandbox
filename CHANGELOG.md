@@ -6,6 +6,26 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [1.6.1] - 2027-01-02
+
+> [!TIP]
+> **问题修复更新**：本版本修复了沙盒内应用通过 `FileProvider` 分享文件时的 `SecurityException` 闪退问题，以及 Android 15–17 三键导航栏遮挡旧版目标版本（`targetSdk <= 34`）沙盒应用底部界面的问题。直接覆盖安装即可无缝升级。
+
+### 缺陷修复与安全加固
+- **修复沙盒内应用分享 `FileProvider` 文件闪退（[#1](https://github.com/laoxinH/modlab-sandbox/issues/1)，感谢 `@lijun318567741` 反馈与思路）**：
+  - 为宿主 `StubContentProvider$P0..P15` 开启 `android:grantUriPermissions="true"`（保持 `android:exported="false"`）；
+  - 递归重写外部启动 Intent（`ACTION_SEND` / `ACTION_SEND_MULTIPLE` / `ACTION_CHOOSER` / `ACTION_VIEW` / `MediaStore.EXTRA_OUTPUT` 及嵌套 `EXTRA_INTENT` / `EXTRA_INITIAL_INTENTS`）与 `grantUriPermission` / `revokeUriPermission` / `checkUriPermission(s)` 中的虚拟 Provider URI（兼容 `userId@` 前缀规范化）；
+  - 新增 `ExternalProviderAccessGuard` 跨 UID 访问隔离，禁止外部 UID 调用 `call()`（含内部预热方法）、`applyBatch()`、裸非编码 URI 及私有 Provider；
+  - 在 `startActivity` 增加二线防闪退兜底：仅当仍抛出 URI 授权相关 `SecurityException` 时剥离 grant flags 重试一次并记录诊断事件。
+- **修复 Android 15–17 三键导航栏遮挡 `targetSdk <= 34` 沙盒应用底部页面**：
+  - 新增 `GuestCompatChangesPatcher`，在客体环境初始化阶段按客体自身 `targetSdkVersion` 对齐进程级 `AppCompatCallbacks` 的 `ENFORCE_EDGE_TO_EDGE`（`309578419`）与 `DISABLE_OPT_OUT_EDGE_TO_EDGE`（`377864165`）；
+  - 消除微信等 `targetSdk <= 34` 沙盒应用在三键导航下底部按钮/Tab 被导航栏遮挡的问题（手势导航无多余留白），同时完整保留 `targetSdk >= 35` 现代应用与宿主机自身的 Edge-to-Edge 体验。
+
+### 版本与文档同步
+- 同步更新全仓版本号至 `1.6.1`（`versionCode = 161`），涵盖 `ModLabVersion`、`app` 构建配置、`com.modlab.sandbox:hook-dsl:1.6.1`、`README.md`、`docs/MODULE_DEV_GUIDE.md` 与 `samples/module-template`。
+
+---
+
 ## [1.6.0] - 2027-01-02
 
 > [!TIP]

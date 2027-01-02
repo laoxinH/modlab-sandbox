@@ -15,7 +15,7 @@ android {
 
 dependencies {
     // External projects can replace this line with:
-    // implementation("com.modlab.sandbox:hook-dsl:1.6.0")
+    // implementation("com.modlab.sandbox:hook-dsl:1.6.1")
     implementation(projects.sdk.hookDsl)
     implementation(libs.libxposed.service.iface)
     implementation(libs.androidx.core.ktx)
